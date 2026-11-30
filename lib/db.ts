@@ -1,4 +1,4 @@
-import { PRECOMPUTED_DEMO_HASH } from "./password";
+import bcrypt from "bcryptjs";
 import { prisma } from "./prisma";
 
 export type Role = "ADMIN" | "REGULATOR" | "INDUSTRY" | "GROUNDWATER_OFFICER" | "CITIZEN";
@@ -42,13 +42,24 @@ export interface CitizenReport {
   statusHistory: StatusAuditLog[];
 }
 
-// Initial seed users with instant precomputed hash
-const INITIAL_USERS: User[] = [
+// Initial seed users for non-production local development fallback only
+const isProduction = process.env.NODE_ENV === "production";
+const DEV_SEED_PASSWORD = isProduction
+  ? ""
+  : process.env.DEMO_SEED_PASSWORD || "SmartTiruppur2026!";
+const INITIAL_USER_HASH =
+  !isProduction && DEV_SEED_PASSWORD
+    ? bcrypt.hashSync(DEV_SEED_PASSWORD, 10)
+    : "";
+
+const INITIAL_USERS: User[] = isProduction
+  ? []
+  : [
   {
     id: "usr_admin_001",
     name: "System Administrator",
     email: "admin@smarttiruppur.local",
-    passwordHash: PRECOMPUTED_DEMO_HASH,
+    passwordHash: INITIAL_USER_HASH,
     role: "ADMIN",
     industryUnitId: null,
     organization: "Smart Tiruppur Core Admin",
@@ -60,7 +71,7 @@ const INITIAL_USERS: User[] = [
     id: "usr_regulator_001",
     name: "TNPCB Regional Officer",
     email: "regulator@smarttiruppur.local",
-    passwordHash: PRECOMPUTED_DEMO_HASH,
+    passwordHash: INITIAL_USER_HASH,
     role: "REGULATOR",
     industryUnitId: null,
     organization: "Tamil Nadu Pollution Control Board",
@@ -72,7 +83,7 @@ const INITIAL_USERS: User[] = [
     id: "usr_industry_001",
     name: "Unit 001 Operations Manager",
     email: "industry@smarttiruppur.local",
-    passwordHash: PRECOMPUTED_DEMO_HASH,
+    passwordHash: INITIAL_USER_HASH,
     role: "INDUSTRY",
     industryUnitId: "unit_001",
     organization: "Arulpuram CETP Textile Dyeing Unit 001",
@@ -84,7 +95,7 @@ const INITIAL_USERS: User[] = [
     id: "usr_groundwater_001",
     name: "CGWB Hydrogeologist",
     email: "groundwater@smarttiruppur.local",
-    passwordHash: PRECOMPUTED_DEMO_HASH,
+    passwordHash: INITIAL_USER_HASH,
     role: "GROUNDWATER_OFFICER",
     industryUnitId: null,
     organization: "Central Ground Water Board - Tiruppur",
@@ -96,7 +107,7 @@ const INITIAL_USERS: User[] = [
     id: "usr_citizen_001",
     name: "Tiruppur Citizen Representative",
     email: "citizen@smarttiruppur.local",
-    passwordHash: PRECOMPUTED_DEMO_HASH,
+    passwordHash: INITIAL_USER_HASH,
     role: "CITIZEN",
     industryUnitId: null,
     organization: "Civic Environmental Forum",

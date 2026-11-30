@@ -82,10 +82,12 @@ function LoginForm() {
     }
   };
 
+  const isDemoQuickLoginEnabled = process.env.NODE_ENV !== "production";
+
   const selectDemoRole = (roleKey: string, demoEmail: string) => {
+    if (!isDemoQuickLoginEnabled) return;
     setSelectedRole(roleKey);
     setEmail(demoEmail);
-    setPassword("SmartTiruppur2026!");
     setError(null);
   };
 
@@ -373,7 +375,9 @@ function LoginForm() {
                 </p>
               </div>
 
-          {/* Quick Role Selection Pills */}
+          {/* Quick Role Selection Pills (development only; never embeds credentials) */}
+          {isDemoQuickLoginEnabled && (
+          <>
           <div style={{ marginBottom: "20px" }}>
             <div
               style={{
@@ -522,6 +526,8 @@ function LoginForm() {
             <span style={{ padding: "0 10px", color: "#a1a1aa" }}>or</span>
             <div style={{ flex: 1, height: "1px", background: "#f4f4f5" }} />
           </div>
+          </>
+          )}
 
           {/* Error Message */}
           {error && (

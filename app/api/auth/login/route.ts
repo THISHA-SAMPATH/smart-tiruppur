@@ -1,14 +1,20 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { comparePassword } from "@/lib/password";
-import { createSessionToken, SESSION_COOKIE_NAME } from "@/lib/auth";
+import { AuthConfigError, createSessionToken, SESSION_COOKIE_NAME } from "@/lib/auth";
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { email, password } = body;
+    const email = body?.email;
+    const password = body?.password;
 
-    if (!email || !password) {
+    if (
+      typeof email !== "string" ||
+      email.trim().length === 0 ||
+      typeof password !== "string" ||
+      password.length === 0
+    ) {
       return NextResponse.json(
         { error: "Email and password are required." },
         { status: 400 }
@@ -67,6 +73,13 @@ export async function POST(request: Request) {
 
     return response;
   } catch (error) {
+    if (error instanceof AuthConfigError) {
+      console.error("Login API Configuration Error:", error.message);
+      return NextResponse.json(
+        { error: "Authentication service is misconfigured." },
+        { status: 500 }
+      );
+    }
     console.error("Login API Error:", error);
     return NextResponse.json(
       { error: "An error occurred during authentication." },
