@@ -8,6 +8,8 @@ interface DppCertificateModalProps {
   onClose: () => void;
   unit: LedgerUnit | null;
   dpp: DppResponse | null;
+  isFallback?: boolean;
+  isVerified?: boolean;
 }
 
 export default function DppCertificateModal({
@@ -15,8 +17,13 @@ export default function DppCertificateModal({
   onClose,
   unit,
   dpp,
+  isFallback = false,
+  isVerified = false,
 }: DppCertificateModalProps) {
   if (!isOpen || !unit || !dpp) return null;
+
+  const effectiveFallback = Boolean(isFallback || dpp.is_fallback);
+  const effectiveVerified = Boolean(isVerified && !effectiveFallback);
 
   const handlePrint = () => {
     window.print();
@@ -66,8 +73,12 @@ export default function DppCertificateModal({
             paddingBottom: "16px",
           }}
         >
-          <span style={{ fontSize: "14px", fontWeight: 600, color: "#4f46e5" }}>
-            🇪🇺 EU Digital Product Passport Compliance Certificate
+          <span style={{ fontSize: "14px", fontWeight: 600, color: effectiveFallback ? "#b45309" : "#4f46e5" }}>
+            {effectiveFallback
+              ? "📄 Offline DPP Preview Document (Illustrative Demo Data)"
+              : effectiveVerified
+                ? "✓ Digital Product Passport Summary"
+                : "📄 Facility DPP Catalog Preview (Not Individually Verified)"}
           </span>
           <div style={{ display: "flex", gap: "12px" }}>
             <button
@@ -146,7 +157,11 @@ export default function DppCertificateModal({
                   color: "#111827",
                 }}
               >
-                EU COMPLIANCE AUDIT CERTIFICATE
+                {effectiveFallback
+                  ? "OFFLINE DPP PREVIEW (UNVERIFIED)"
+                  : effectiveVerified
+                    ? "DPP VERIFICATION SUMMARY"
+                    : "FACILITY DPP CATALOG PREVIEW"}
               </h1>
               <p style={{ margin: 0, fontSize: "12px", color: "#6b7280" }}>
                 Zero Liquid Discharge & Sustainable Garment Provenance
@@ -157,15 +172,31 @@ export default function DppCertificateModal({
                 style={{
                   display: "inline-block",
                   padding: "4px 10px",
-                  background: "#dcfce7",
-                  color: "#166534",
+                  background: effectiveFallback
+                    ? "#fef3c7"
+                    : effectiveVerified
+                      ? "#dcfce7"
+                      : "#f1f5f9",
+                  color: effectiveFallback
+                    ? "#92400e"
+                    : effectiveVerified
+                      ? "#166534"
+                      : "#334155",
                   fontSize: "12px",
                   fontWeight: 700,
                   borderRadius: "4px",
-                  border: "1px solid #86efac",
+                  border: effectiveFallback
+                    ? "1px solid #fcd34d"
+                    : effectiveVerified
+                      ? "1px solid #86efac"
+                      : "1px solid #cbd5e1",
                 }}
               >
-                ✓ VERIFIED DPP PASSPORT
+                {effectiveFallback
+                  ? "⚠ OFFLINE PREVIEW — UNVERIFIED"
+                  : effectiveVerified
+                    ? "✓ LIVE LEDGER VERIFIED"
+                    : "CATALOG PREVIEW — NOT INDIVIDUALLY VERIFIED"}
               </div>
               <p
                 style={{
@@ -179,6 +210,23 @@ export default function DppCertificateModal({
               </p>
             </div>
           </div>
+
+          {effectiveFallback && (
+            <div
+              style={{
+                background: "#fffbeb",
+                border: "1px solid #fcd34d",
+                color: "#92400e",
+                borderRadius: "6px",
+                padding: "10px 12px",
+                fontSize: "12px",
+                fontWeight: 600,
+                marginBottom: "16px",
+              }}
+            >
+              Offline / Fallback Preview: Live ledger verification is unavailable or cached data is shown. This preview is not proof of compliance or passport authenticity.
+            </div>
+          )}
 
           {/* Facility Profile */}
           <div
@@ -223,7 +271,11 @@ export default function DppCertificateModal({
               <QrCodeDisplay
                 value={`/verify?verification_id=${verificationHash}`}
                 size={54}
-                title={`EU DPP Passport: ${verificationHash}`}
+                title={
+                  effectiveFallback
+                    ? `Offline Preview QR (Unverified): ${verificationHash}`
+                    : `Passport QR: ${verificationHash}`
+                }
               />
               <div>
                 <p
@@ -279,7 +331,9 @@ export default function DppCertificateModal({
                 {dpp.reuse_and_energy.reuse_percentage}%
               </p>
               <span style={{ fontSize: "10px", color: "#166534" }}>
-                Zero Liquid Discharge Certified
+                {effectiveFallback
+                  ? "Illustrative Demo Data — Not Certified"
+                  : `CETP / ZLD: ${unit.cetp_zld_status || "Reported"}`}
               </span>
             </div>
 
@@ -305,7 +359,7 @@ export default function DppCertificateModal({
                 {dpp.reuse_and_energy.renewable_energy_percentage}%
               </p>
               <span style={{ fontSize: "10px", color: "#1e40af" }}>
-                Solar & Wind Energy Mix
+                {effectiveFallback ? "Illustrative Demo Data" : "Reported Solar & Wind Share"}
               </span>
             </div>
 
@@ -328,15 +382,17 @@ export default function DppCertificateModal({
                   margin: "4px 0 0",
                 }}
               >
-                1.42 <span style={{ fontSize: "12px" }}>gCO₂e/kg</span>
+                1.42 <span style={{ fontSize: "12px" }}>kgCO₂e</span>
               </p>
               <span style={{ fontSize: "10px", color: "#854d0e" }}>
-                EU Category A Baseline
+                {effectiveFallback
+                  ? "Illustrative Demo Benchmark (Not Measured)"
+                  : "Illustrative Cluster Benchmark"}
               </span>
             </div>
           </div>
 
-          {/* Regulatory Clearance & SHA-256 Stamp */}
+          {/* Regulatory Clearance & Verification Status */}
           <div
             style={{
               background: "#ffffff",
@@ -352,6 +408,16 @@ export default function DppCertificateModal({
             <p style={{ margin: 0, fontSize: "12px", color: "#4b5563" }}>
               {dpp.compliance_summary}
             </p>
+            <p style={{ margin: "8px 0 0", fontSize: "11px", color: "#4b5563" }}>
+              {effectiveFallback
+                ? "Catalog Certifications (Illustrative Demo Only): "
+                : "Declared Catalog Certifications: "}
+              <strong>
+                {unit.certifications && unit.certifications.length > 0
+                  ? unit.certifications.join(", ")
+                  : "None listed"}
+              </strong>
+            </p>
             <div
               style={{
                 marginTop: "12px",
@@ -365,8 +431,12 @@ export default function DppCertificateModal({
               <span style={{ fontSize: "11px", color: "#6b7280" }}>
                 Noyyal River Baseline Status: <strong>{dpp.recent_environmental_evidence.status}</strong>
               </span>
-              <span style={{ fontSize: "10px", fontFamily: "monospace", color: "#9ca3af" }}>
-                Ledger Chain SHA-256 Verified
+              <span style={{ fontSize: "10px", fontFamily: "monospace", color: "#6b7280" }}>
+                {effectiveFallback
+                  ? "Offline Preview · Not Verified Against Ledger"
+                  : effectiveVerified
+                    ? "Live Ledger Check Passed · Chain Proof Not Verified Locally"
+                    : "Catalog Preview · Verify Passport ID Online for Live Status"}
               </span>
             </div>
           </div>
@@ -383,7 +453,11 @@ export default function DppCertificateModal({
           >
             <div>
               <p style={{ fontSize: "10px", color: "#9ca3af", margin: 0 }}>
-                ISSUED UNDER NOYYALSENSE BAYESIAN GREEN LEDGER FRAMEWORK
+                {effectiveFallback
+                  ? "ILLUSTRATIVE DEMO PREVIEW — NOT ISSUED BY LIVE GREEN LEDGER"
+                  : effectiveVerified
+                    ? "LIVE LEDGER RECORD — NOYYALSENSE GREEN LEDGER"
+                    : "CATALOG PREVIEW — VERIFY PASSPORT ID ONLINE"}
               </p>
               <p style={{ fontSize: "11px", color: "#4b5563", margin: "2px 0 0", fontWeight: 600 }}>
                 Tiruppur Water Stewardship & Regulatory Authority
@@ -392,23 +466,39 @@ export default function DppCertificateModal({
             <div style={{ textAlign: "right" }}>
               <div
                 style={{
-                  width: "60px",
-                  height: "60px",
-                  border: "2px solid #4f46e5",
+                  width: "68px",
+                  height: "68px",
+                  border: `2px solid ${effectiveFallback ? "#d97706" : effectiveVerified ? "#059669" : "#64748b"}`,
                   borderRadius: "50%",
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  fontSize: "10px",
+                  fontSize: "9.5px",
                   fontWeight: 800,
-                  color: "#4f46e5",
+                  color: effectiveFallback ? "#b45309" : effectiveVerified ? "#047857" : "#475569",
                   textAlign: "center",
                   transform: "rotate(-12deg)",
                 }}
               >
-                EU DPP
-                <br />
-                APPROVED
+                {effectiveFallback ? (
+                  <>
+                    OFFLINE
+                    <br />
+                    PREVIEW
+                  </>
+                ) : effectiveVerified ? (
+                  <>
+                    LEDGER
+                    <br />
+                    VERIFIED
+                  </>
+                ) : (
+                  <>
+                    DPP
+                    <br />
+                    PREVIEW
+                  </>
+                )}
               </div>
             </div>
           </div>

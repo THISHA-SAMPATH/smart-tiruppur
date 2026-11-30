@@ -273,19 +273,30 @@ export default function UnitDetailPage() {
                       fontWeight: 800,
                       padding: "2px 8px",
                       borderRadius: "4px",
-                      background: "rgba(16, 185, 129, 0.15)",
-                      color: "#059669",
-                      border: "1px solid rgba(16, 185, 129, 0.3)",
+                      background:
+                        dppMeta.stale || dpp.is_fallback
+                          ? "rgba(245, 158, 11, 0.15)"
+                          : "rgba(148, 163, 184, 0.16)",
+                      color:
+                        dppMeta.stale || dpp.is_fallback
+                          ? "#b45309"
+                          : "#334155",
+                      border:
+                        dppMeta.stale || dpp.is_fallback
+                          ? "1px solid rgba(245, 158, 11, 0.35)"
+                          : "1px solid rgba(148, 163, 184, 0.35)",
                       letterSpacing: "0.05em",
                     }}
                   >
-                    ✓ DPP ACTIVE
+                    {dppMeta.stale || dpp.is_fallback
+                      ? "⚠ OFFLINE PREVIEW — UNVERIFIED"
+                      : "CATALOG DPP RECORD"}
                   </span>
                   <span className="mono small muted">{dpp.verification_id}</span>
                 </div>
 
                 <p style={{ margin: "0 0 10px 0", fontSize: "14.5px", color: "var(--ink)", lineHeight: 1.5 }}>
-                  {dpp.compliance_summary ?? "Zero Liquid Discharge (ZLD) fully compliant with real-time continuous sensor monitoring."}
+                  {dpp.compliance_summary ?? "No compliance summary available."}
                 </p>
 
                 <div
@@ -301,7 +312,7 @@ export default function UnitDetailPage() {
                 >
                   <span className="muted">Environmental Evidence: </span>
                   <strong style={{ color: "var(--teal)" }}>
-                    {dpp.recent_environmental_evidence?.status ?? "Verified Compliant"}
+                    {dpp.recent_environmental_evidence?.status ?? "Unavailable"}
                   </strong>
                   {dpp.recent_environmental_evidence?.confidence != null && (
                     <span className="muted"> · Confidence {(dpp.recent_environmental_evidence.confidence * 100).toFixed(0)}%</span>
