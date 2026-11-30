@@ -1,4 +1,4 @@
-import type { LedgerUnit, DppResponse, VerifyResponse } from "@/lib/types";
+import type { LedgerUnit, DppResponse } from "@/lib/types";
 
 export const FALLBACK_UNITS: LedgerUnit[] = [
   {
@@ -80,27 +80,6 @@ export function getFallbackUnitDpp(unitId: string): DppResponse {
     issue_date: new Date().toISOString(),
     verification_id: verificationHash,
     qr_url: `/units/${unit.unit_id}/qr`,
-  };
-}
-
-export function getFallbackVerify(verificationId: string): VerifyResponse {
-  const cleanId = verificationId.trim();
-  const lower = cleanId.toLowerCase();
-
-  // Try to match unit ID embedded in the verification hash
-  let matchedUnit = FALLBACK_UNITS[0];
-  for (const u of FALLBACK_UNITS) {
-    if (lower.includes(u.unit_id.toLowerCase())) {
-      matchedUnit = u;
-      break;
-    }
-  }
-
-  return {
-    verification_id: cleanId.startsWith("vrf_") ? cleanId : `vrf_${cleanId}`,
-    unit_id: matchedUnit.unit_id,
-    valid: true,
-    issue_date: new Date(Date.now() - 3600000 * 24 * 7).toISOString(),
-    compliance_status: "Verified · ZLD Compliant (EU DPP Standard)",
+    is_fallback: true,
   };
 }

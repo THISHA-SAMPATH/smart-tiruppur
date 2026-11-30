@@ -89,6 +89,7 @@ export interface DppResponse {
   issue_date: string;
   verification_id: string;
   qr_url: string;
+  is_fallback?: boolean;
 }
 
 /** The raw DPP shape returned by the ledger service. */
@@ -108,12 +109,23 @@ export interface LedgerDppResponse {
   qr_url: string;
 }
 
+export type VerificationStatus = "VERIFIED" | "INVALID" | "UNVERIFIABLE";
+
 export interface VerifyResponse {
   verification_id: string;
   unit_id: string;
   valid: boolean;
   issue_date: string;
   compliance_status: string;
+}
+
+export interface VerificationOutcome {
+  status: VerificationStatus;
+  verification_id: string;
+  data: VerifyResponse | null;
+  httpStatus: number | null;
+  error: string | null;
+  fetchedAt: string | null;
 }
 
 // ---------------------------------------------------------------------------

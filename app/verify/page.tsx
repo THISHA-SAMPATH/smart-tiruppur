@@ -2,13 +2,14 @@
 
 import { Suspense, useEffect, useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
-import { getUnitDpp, getUnits, getVerify } from "@/lib/api";
-import { resolveLedgerUrl } from "@/lib/config";
-import type { DppResponse, LedgerUnit, VerifyResponse } from "@/lib/types";
+import { getUnit, getUnitDpp, getUnits, getVerify } from "@/lib/api";
+import { createVerificationCoordinator, type VerificationCoordinator } from "@/lib/verify-state";
+import type { DppResponse, LedgerUnit, VerificationOutcome } from "@/lib/types";
 import StaleBanner from "@/components/StaleBanner";
+import VerifyOutcomeBanner from "@/components/VerifyOutcomeBanner";
 import QrCameraScannerModal, { parseQrScannedCode } from "@/components/QrCameraScannerModal";
 import DppCertificateModal from "@/components/DppCertificateModal";
-import QrCodeDisplay from "@/components/QrCodeDisplay";
+import DppDetailsPanel from "@/components/DppDetailsPanel";
 
 type LangKey = "EN" | "DE" | "FR" | "IT" | "ES";
 
@@ -44,6 +45,7 @@ const translations: Record<
     chemicalCompliance: string;
     validStatus: string;
     invalidStatus: string;
+    unverifiableStatus: string;
     lifecycleTitle: string;
     stage1: string;
     stage2: string;
@@ -74,6 +76,7 @@ const translations: Record<
     chemicalCompliance: "Chemical & REACH Compliance",
     validStatus: "Valid DPP Passport",
     invalidStatus: "Not Valid / Unverified",
+    unverifiableStatus: "Unverifiable / Service Unavailable",
     lifecycleTitle: "Garment Supply Chain & Environmental Lifecycle",
     stage1: "Yarn Sourcing (Tiruppur Cluster)",
     stage2: "Zero Liquid Discharge (ZLD) Dyeing",
@@ -103,6 +106,7 @@ const translations: Record<
     chemicalCompliance: "Chemikalien- & REACH-Konformität",
     validStatus: "Gültiger DPP-Pass",
     invalidStatus: "Ungültig / Nicht verifiziert",
+    unverifiableStatus: "Nicht überprüfbar / Dienst nicht erreichbar",
     lifecycleTitle: "Lieferkette & Umwelt-Lebenszyklus",
     stage1: "Garnbeschaffung (Tiruppur Cluster)",
     stage2: "Zero Liquid Discharge (ZLD) Färbung",
@@ -132,6 +136,7 @@ const translations: Record<
     chemicalCompliance: "Conformité Chimique & REACH",
     validStatus: "Passeport DPP Valide",
     invalidStatus: "Invalide / Non vérifié",
+    unverifiableStatus: "Invérifiable / Service indisponible",
     lifecycleTitle: "Chaîne d'Approvisionnement & Cycle Écologique",
     stage1: "Approvisionnement en Fil (Tiruppur Cluster)",
     stage2: "Teinture Zero Liquid Discharge (ZLD)",
@@ -161,6 +166,7 @@ const translations: Record<
     chemicalCompliance: "Conformità Chimica & REACH",
     validStatus: "Passaporto DPP Valido",
     invalidStatus: "Non Valido / Non verificato",
+    unverifiableStatus: "Non verificabile / Servizio non disponibile",
     lifecycleTitle: "Catena di Fornitura & Ciclo Ecologico",
     stage1: "Fornitura Filati (Tiruppur Cluster)",
     stage2: "Tintura Zero Liquid Discharge (ZLD)",
@@ -190,6 +196,7 @@ const translations: Record<
     chemicalCompliance: "Cumplimiento Químico y REACH",
     validStatus: "Pasaporte DPP Válido",
     invalidStatus: "No Válido / No verificado",
+    unverifiableStatus: "No verificable / Servicio no disponible",
     lifecycleTitle: "Cadena de Suministro y Ciclo de Vida Ambiental",
     stage1: "Abastecimiento de Hilo (Tiruppur Cluster)",
     stage2: "Tintorería Zero Liquid Discharge (ZLD)",
@@ -209,6 +216,11 @@ function BuyerView() {
   const t = translations[lang];
 
   const [units, setUnits] = useState<LedgerUnit[]>([]);
+  const [unitsMeta, setUnitsMeta] = useState({
+    stale: false,
+    fetchedAt: null as string | null,
+    error: null as string | null,
+  });
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<LedgerUnit | null>(null);
   const [dpp, setDpp] = useState<DppResponse | null>(null);
@@ -219,24 +231,39 @@ function BuyerView() {
   });
 
   const [verifyId, setVerifyId] = useState(presetVerificationId ?? "");
-  const [verifyResult, setVerifyResult] = useState<VerifyResponse | null>(null);
-  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [verifyOutcome, setVerifyOutcome] = useState<VerificationOutcome | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
 
   // Modals
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [isCertOpen, setIsCertOpen] = useState(false);
 
+  const verifyCoordinatorRef = useRef<VerificationCoordinator | null>(null);
+  const unitRequestSeqRef = useRef(0);
+  const unitsRef = useRef<LedgerUnit[]>([]);
+
   useEffect(() => {
-    getUnits().then((r) => {
-      if (r.data && r.data.length > 0) {
-        setUnits(r.data);
-        selectUnit(r.data[0]);
-      }
-    });
+    return () => {
+      verifyCoordinatorRef.current?.cancel();
+    };
   }, []);
 
   useEffect(() => {
-    if (presetVerificationId) handleVerify(presetVerificationId);
+    getUnits().then((r) => {
+      setUnitsMeta({ stale: r.stale, fetchedAt: r.fetchedAt, error: r.error });
+      if (r.data && r.data.length > 0) {
+        unitsRef.current = r.data;
+        setUnits(r.data);
+        if (!presetVerificationId) {
+          void selectUnit(r.data[0]);
+        }
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (presetVerificationId) void handleVerify(presetVerificationId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presetVerificationId]);
 
@@ -251,9 +278,11 @@ function BuyerView() {
   }, []);
 
   async function selectUnit(unit: LedgerUnit) {
+    const seq = ++unitRequestSeqRef.current;
     setSelected(unit);
     setDpp(null);
     const r = await getUnitDpp(unit.unit_id);
+    if (seq !== unitRequestSeqRef.current) return;
     setDpp(r.data);
     setDppMeta({ stale: r.stale, fetchedAt: r.fetchedAt, error: r.error });
   }
@@ -263,21 +292,48 @@ function BuyerView() {
     const cleanId = parseQrScannedCode(rawId);
     if (!cleanId) return;
     setVerifyId(cleanId);
-    setVerifyError(null);
-    const r = await getVerify(cleanId);
-    if (r.data) {
-      setVerifyResult(r.data);
-      // Auto-match unit in the list if available
-      const matchedUnit = units.find(
-        (u) =>
-          u.unit_id.toLowerCase() === r.data!.unit_id.toLowerCase() ||
-          cleanId.toLowerCase().includes(u.unit_id.toLowerCase())
-      );
-      if (matchedUnit && matchedUnit.unit_id !== selected?.unit_id) {
-        void selectUnit(matchedUnit);
-      }
-    } else {
-      setVerifyError(r.error || "Verification ID not found.");
+
+    if (!verifyCoordinatorRef.current) {
+      verifyCoordinatorRef.current = createVerificationCoordinator();
+    }
+
+    const outcome = await verifyCoordinatorRef.current.run(cleanId, {
+      onReset: () => {
+        unitRequestSeqRef.current += 1;
+        setIsCertOpen(false);
+        setVerifyOutcome(null);
+        setSelected(null);
+        setDpp(null);
+        setDppMeta({ stale: false, fetchedAt: null, error: null });
+        setIsVerifying(true);
+      },
+      onComplete: (result) => {
+        setVerifyOutcome(result);
+        setIsVerifying(false);
+      },
+      verifyFn: getVerify,
+    });
+
+    if (!outcome || outcome.status !== "VERIFIED" || !outcome.data) {
+      return;
+    }
+
+    const verifiedUnitId = outcome.data.unit_id;
+    const matchedUnit = unitsRef.current.find(
+      (u) => u.unit_id.toLowerCase() === verifiedUnitId.toLowerCase(),
+    );
+    if (matchedUnit) {
+      void selectUnit(matchedUnit);
+      return;
+    }
+
+    const preUnitSeq = unitRequestSeqRef.current;
+    const unitRes = await getUnit(verifiedUnitId);
+    if (preUnitSeq !== unitRequestSeqRef.current) {
+      return;
+    }
+    if (unitRes.data) {
+      void selectUnit(unitRes.data);
     }
   }
 
@@ -285,21 +341,19 @@ function BuyerView() {
     const cleanId = parseQrScannedCode(scannedCode);
     setVerifyId(cleanId);
     void handleVerify(cleanId);
-
-    // If matches a unit, select it
-    const lower = cleanId.toLowerCase();
-    const matched = units.find(
-      (u) => u.unit_id.toLowerCase() === lower || lower.includes(u.unit_id.toLowerCase())
-    );
-    if (matched) {
-      void selectUnit(matched);
-    }
   };
 
   const filtered = units.filter(
     (u) =>
       u.name.toLowerCase().includes(query.toLowerCase()) ||
       u.unit_id.toLowerCase().includes(query.toLowerCase())
+  );
+
+  const isFallbackDpp = Boolean(unitsMeta.stale || dppMeta.stale || dpp?.is_fallback);
+  const isLiveVerifiedForSelected = Boolean(
+    verifyOutcome?.status === "VERIFIED" &&
+      verifyOutcome.data?.unit_id.toLowerCase() === selected?.unit_id.toLowerCase() &&
+      !isFallbackDpp,
   );
 
   return (
@@ -416,6 +470,9 @@ function BuyerView() {
           <input
             value={verifyId}
             onChange={(e) => setVerifyId(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleVerify();
+            }}
             placeholder={t.passportPlaceholder}
             style={{
               flex: 1,
@@ -431,9 +488,10 @@ function BuyerView() {
           <button
             className="btn"
             onClick={() => handleVerify()}
+            disabled={isVerifying}
             style={{ padding: "8px 18px", fontSize: "13px", background: "var(--teal)" }}
           >
-            {t.verifyBtn}
+            {isVerifying ? "Verifying..." : t.verifyBtn}
           </button>
           <button
             className="btn-ghost"
@@ -450,39 +508,15 @@ function BuyerView() {
           </button>
         </div>
 
-        {verifyError && (
-          <p className="small" style={{ color: "var(--madder)", marginTop: "8px", marginBottom: 0, fontWeight: 600 }}>
-            ⚠️ {verifyError}
-          </p>
-        )}
-
-        {verifyResult && (
-          <div
-            style={{
-              marginTop: "10px",
-              padding: "10px 14px",
-              borderRadius: "var(--radius-sm)",
-              background: verifyResult.valid ? "rgba(34, 197, 94, 0.08)" : "rgba(239, 68, 68, 0.08)",
-              border: verifyResult.valid ? "1px solid rgba(34, 197, 94, 0.3)" : "1px solid rgba(239, 68, 68, 0.3)",
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: "8px",
+        {verifyOutcome && (
+          <VerifyOutcomeBanner
+            outcome={verifyOutcome}
+            labels={{
+              validStatus: t.validStatus,
+              invalidStatus: t.invalidStatus,
+              unverifiableStatus: t.unverifiableStatus,
             }}
-          >
-            <div>
-              <span style={{ fontWeight: 700, fontSize: "13px", color: verifyResult.valid ? "#16a34a" : "#dc2626" }}>
-                {verifyResult.valid ? `✓ ${t.validStatus}` : `✗ ${t.invalidStatus}`}
-              </span>
-              <span style={{ fontSize: "12.5px", marginLeft: "8px" }}>
-                — Unit: <strong>{verifyResult.unit_id}</strong> (Issued {new Date(verifyResult.issue_date).toLocaleDateString()})
-              </span>
-            </div>
-            <span className="mono small muted" style={{ fontSize: "11px" }}>
-              Status: {verifyResult.compliance_status} | Cryptographic Ledger Verified ✔
-            </span>
-          </div>
+          />
         )}
       </section>
 
@@ -583,13 +617,17 @@ function BuyerView() {
                       fontWeight: 700,
                       padding: "2px 6px",
                       borderRadius: "4px",
-                      background: "rgba(16, 185, 129, 0.12)",
-                      color: "#059669",
-                      border: "1px solid rgba(16, 185, 129, 0.3)",
+                      background: unitsMeta.stale
+                        ? "rgba(245, 158, 11, 0.12)"
+                        : "rgba(148, 163, 184, 0.14)",
+                      color: unitsMeta.stale ? "#b45309" : "#475569",
+                      border: unitsMeta.stale
+                        ? "1px solid rgba(245, 158, 11, 0.35)"
+                        : "1px solid rgba(148, 163, 184, 0.35)",
                       letterSpacing: "0.5px",
                     }}
                   >
-                    ACTIVE
+                    {unitsMeta.stale ? "DEMO" : "CATALOG"}
                   </span>
                 </button>
               );
@@ -610,195 +648,25 @@ function BuyerView() {
           {!selected && (
             <div className="card" style={{ padding: "32px", textAlign: "center", color: "var(--ink-soft)" }}>
               <div style={{ fontSize: "32px", marginBottom: "8px" }}>📜</div>
-              <p style={{ margin: 0, fontSize: "14px", fontWeight: 600 }}>{t.selectUnitPrompt}</p>
+              <p style={{ margin: 0, fontSize: "14px", fontWeight: 600 }}>
+                {isVerifying
+                  ? "Verifying passport ID against live ledger…"
+                  : verifyOutcome && verifyOutcome.status !== "VERIFIED"
+                    ? "No passport record is linked because this verification attempt was not verified. Select a facility on the left to inspect its catalog preview independently."
+                    : t.selectUnitPrompt}
+              </p>
             </div>
           )}
 
           {selected && dpp && (
-            <>
-              {/* 5. MAIN PASSPORT HEADER SECTION */}
-              <div className="card" style={{ padding: "20px 24px", borderRadius: "var(--radius-md)" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "14px" }}>
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px" }}>
-                      <span
-                        style={{
-                          fontSize: "10.5px",
-                          fontWeight: 800,
-                          padding: "2px 8px",
-                          borderRadius: "4px",
-                          background: "rgba(16, 185, 129, 0.15)",
-                          color: "#059669",
-                          border: "1px solid rgba(16, 185, 129, 0.3)",
-                          letterSpacing: "0.05em",
-                        }}
-                      >
-                        ✓ {t.dppActive}
-                      </span>
-                      <span className="mono small muted" style={{ fontSize: "11.5px" }}>
-                        {selected.unit_id}
-                      </span>
-                    </div>
-
-                    <h2 style={{ fontSize: "22px", fontWeight: 800, margin: "2px 0 6px 0", color: "var(--ink)" }}>
-                      {selected.name}
-                    </h2>
-                    <p className="small muted" style={{ margin: 0, fontSize: "12.5px" }}>
-                      {dpp.compliance_summary}
-                    </p>
-                  </div>
-
-                  <button
-                    className="btn"
-                    onClick={() => setIsCertOpen(true)}
-                    style={{
-                      background: "var(--teal)",
-                      color: "#ffffff",
-                      border: "none",
-                      padding: "8px 16px",
-                      fontSize: "12.5px",
-                      fontWeight: 600,
-                      borderRadius: "var(--radius-sm)",
-                    }}
-                  >
-                    📄 {t.exportPdfBtn}
-                  </button>
-                </div>
-
-                {/* 6. PASSPORT VERIFICATION INFORMATION (COMPACT) */}
-                <div
-                  style={{
-                    display: "flex",
-                    gap: "16px",
-                    marginTop: "16px",
-                    alignItems: "center",
-                    background: "var(--paper)",
-                    padding: "12px 16px",
-                    borderRadius: "var(--radius-sm)",
-                    border: "1px solid var(--hairline)",
-                  }}
-                >
-                  <QrCodeDisplay
-                    value={
-                      typeof window !== "undefined"
-                        ? `${window.location.origin}/verify?verification_id=${dpp.verification_id}`
-                        : `/verify?verification_id=${dpp.verification_id}`
-                    }
-                    size={76}
-                    title={`Garment DPP Passport: ${dpp.verification_id}`}
-                    showDownload
-                  />
-                  <div style={{ fontSize: "12px" }}>
-                    <div style={{ color: "var(--ink-soft)", fontWeight: 600 }}>{t.hashLabel}</div>
-                    <div className="mono" style={{ fontWeight: 700, color: "var(--teal)", fontSize: "13px", marginTop: "2px" }}>
-                      {dpp.verification_id}
-                    </div>
-                    <div style={{ color: "var(--ink-soft)", marginTop: "4px" }}>
-                      {t.issueDateLabel}: <strong>{new Date(dpp.issue_date || Date.now()).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</strong>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 7. ESG & CHEMICAL COMPLIANCE SECTION */}
-              <div className="card" style={{ padding: "20px 24px", borderRadius: "var(--radius-md)" }}>
-                <h3 style={{ fontSize: "15px", fontWeight: 700, margin: "0 0 14px 0", color: "var(--ink)" }}>
-                  {t.esgTitle}
-                </h3>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "12px" }}>
-                  <div style={{ background: "var(--paper)", padding: "12px 14px", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
-                    <div className="small muted" style={{ fontSize: "11.5px", fontWeight: 600 }}>{t.waterRecycling}</div>
-                    <div style={{ fontSize: "22px", fontWeight: 800, color: "#16a34a", marginTop: "4px" }}>
-                      {dpp.reuse_and_energy.reuse_percentage}%
-                    </div>
-                    <span className="small muted" style={{ fontSize: "10.5px" }}>ZLD Baseline</span>
-                  </div>
-
-                  <div style={{ background: "var(--paper)", padding: "12px 14px", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
-                    <div className="small muted" style={{ fontSize: "11.5px", fontWeight: 600 }}>{t.renewableEnergy}</div>
-                    <div style={{ fontSize: "22px", fontWeight: 800, color: "#2563eb", marginTop: "4px" }}>
-                      {dpp.reuse_and_energy.renewable_energy_percentage}%
-                    </div>
-                    <span className="small muted" style={{ fontSize: "10.5px" }}>Solar & Wind</span>
-                  </div>
-
-                  <div style={{ background: "var(--paper)", padding: "12px 14px", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
-                    <div className="small muted" style={{ fontSize: "11.5px", fontWeight: 600 }}>{t.carbonFootprint}</div>
-                    <div style={{ fontSize: "22px", fontWeight: 800, color: "#d97706", marginTop: "4px" }}>
-                      1.42 <span style={{ fontSize: "12px" }}>kgCO₂e</span>
-                    </div>
-                    <span className="small muted" style={{ fontSize: "10.5px" }}>EU Category A</span>
-                  </div>
-
-                  <div style={{ background: "var(--paper)", padding: "12px 14px", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
-                    <div className="small muted" style={{ fontSize: "11.5px", fontWeight: 600 }}>{t.chemicalCompliance}</div>
-                    <div style={{ fontSize: "13px", fontWeight: 700, color: "#16a34a", marginTop: "8px" }}>
-                      ✓ REACH Certified
-                    </div>
-                    <span className="small muted" style={{ fontSize: "10.5px" }}>Heavy Metal Free</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* GARMENT SUPPLY CHAIN LIFECYCLE */}
-              <div className="card" style={{ padding: "20px 24px", borderRadius: "var(--radius-md)" }}>
-                <h3 style={{ fontSize: "15px", fontWeight: 700, margin: "0 0 16px 0", color: "var(--ink)" }}>
-                  {t.lifecycleTitle}
-                </h3>
-                <div style={{ display: "flex", flexDirection: "column", gap: "12px", position: "relative", paddingLeft: "10px" }}>
-                  <div
-                    style={{
-                      position: "absolute",
-                      left: "19px",
-                      top: "10px",
-                      bottom: "10px",
-                      width: "2px",
-                      background: "var(--hairline)",
-                      zIndex: 0,
-                    }}
-                  />
-
-                  {[
-                    { step: 1, title: t.stage1, desc: "Organic long-staple cotton yarn spun in Tiruppur textile mills.", date: "Stage 1 — Complete" },
-                    { step: 2, title: t.stage2, desc: `Processed at ${selected.name} utilizing ZLD (${dpp.reuse_and_energy.reuse_percentage}% water recycling).`, date: "Stage 2 — Verified" },
-                    { step: 3, title: t.stage3, desc: "Downstream sensor node baseline status: " + dpp.recent_environmental_evidence.status, date: "Stage 3 — Passed" },
-                    { step: 4, title: t.stage4, desc: `Cryptographic SHA-256 block minted to Green Ledger. Hash: ${dpp.verification_id.slice(0, 16)}...`, date: "Stage 4 — Minted" },
-                    { step: 5, title: t.stage5, desc: "EU Digital Product Passport active for customs clearance & retail buyer verification.", date: "Stage 5 — Ready" },
-                  ].map((s) => (
-                    <div key={s.step} style={{ display: "flex", gap: "12px", alignItems: "flex-start", position: "relative", zIndex: 1 }}>
-                      <div
-                        style={{
-                          width: "22px",
-                          height: "22px",
-                          borderRadius: "50%",
-                          background: "#ffffff",
-                          border: "2px solid var(--teal)",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontSize: "11px",
-                          fontWeight: 700,
-                          color: "var(--teal)",
-                          flexShrink: 0,
-                          marginTop: "2px",
-                        }}
-                      >
-                        {s.step}
-                      </div>
-                      <div style={{ background: "var(--paper)", padding: "8px 12px", borderRadius: "var(--radius-sm)", flex: 1, border: "1px solid var(--hairline)" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <span style={{ fontSize: "13px", fontWeight: 700, color: "var(--ink)" }}>{s.title}</span>
-                          <span className="small muted" style={{ fontSize: "10.5px" }}>{s.date}</span>
-                        </div>
-                        <p className="small muted" style={{ margin: "2px 0 0", fontSize: "12px" }}>
-                          {s.desc}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </>
+            <DppDetailsPanel
+              selected={selected}
+              dpp={dpp}
+              isFallbackDpp={isFallbackDpp}
+              isLiveVerifiedForSelected={isLiveVerifiedForSelected}
+              onOpenCertificate={() => setIsCertOpen(true)}
+              labels={t}
+            />
           )}
         </div>
       </div>
@@ -815,6 +683,8 @@ function BuyerView() {
         onClose={() => setIsCertOpen(false)}
         unit={selected}
         dpp={dpp}
+        isFallback={isFallbackDpp}
+        isVerified={isLiveVerifiedForSelected}
       />
     </div>
   );

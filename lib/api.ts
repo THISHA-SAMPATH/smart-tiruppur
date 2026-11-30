@@ -10,6 +10,7 @@ import type {
   LedgerUnit,
   RegulatorActionResponse,
   UnitLedgerResponse,
+  VerificationOutcome,
   VerifyResponse,
   GroundwaterAssessment,
   GroundwaterZone,
@@ -125,7 +126,6 @@ async function fetchWithFallback<T>(
 import {
   FALLBACK_UNITS,
   getFallbackUnitDpp,
-  getFallbackVerify,
 } from "@/lib/ledger/fallback-units";
 
 export async function getUnits() {
@@ -230,21 +230,198 @@ export async function getGlobalEvents(): Promise<FetchResult<ContractEvent[]>> {
   };
 }
 
-export async function getVerify(verificationId: string) {
-  const cleanId = verificationId.trim();
-  const res = await fetchWithFallback<VerifyResponse>(
-    `verify_${cleanId}`,
-    `${LEDGER_BASE_URL}/verify/${encodeURIComponent(cleanId)}`,
-  );
-  if (!res.data) {
+export interface GetVerifyOptions {
+  signal?: AbortSignal;
+  fetchFn?: typeof fetch;
+  timeoutMs?: number;
+}
+
+function parseVerifyPayload(
+  raw: unknown,
+  requestedId: string,
+): { kind: "valid"; data: VerifyResponse } | { kind: "invalid"; data: VerifyResponse } | { kind: "malformed"; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { kind: "malformed", error: "Malformed or incomplete verification response from ledger." };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.valid !== "boolean") {
+    return { kind: "malformed", error: "Malformed or incomplete verification response from ledger." };
+  }
+
+  if (obj.valid === false) {
     return {
-      data: getFallbackVerify(cleanId),
-      stale: true,
-      error: res.error,
-      fetchedAt: new Date().toISOString(),
+      kind: "invalid",
+      data: {
+        verification_id: typeof obj.verification_id === "string" ? obj.verification_id.trim() : "",
+        unit_id: typeof obj.unit_id === "string" ? obj.unit_id.trim() : "",
+        valid: false,
+        issue_date: typeof obj.issue_date === "string" ? obj.issue_date : "",
+        compliance_status:
+          typeof obj.compliance_status === "string" && obj.compliance_status.trim().length > 0
+            ? obj.compliance_status.trim()
+            : "Not Valid / Rejected by Ledger",
+      },
     };
   }
-  return res;
+
+  const verificationId = typeof obj.verification_id === "string" ? obj.verification_id.trim() : "";
+  const unitId = typeof obj.unit_id === "string" ? obj.unit_id.trim() : "";
+  const issueDate = typeof obj.issue_date === "string" ? obj.issue_date.trim() : "";
+  const complianceStatus = typeof obj.compliance_status === "string" ? obj.compliance_status.trim() : "";
+
+  if (!verificationId || !unitId || !issueDate || Number.isNaN(Date.parse(issueDate)) || !complianceStatus) {
+    return { kind: "malformed", error: "Malformed or incomplete verification response from ledger." };
+  }
+
+  const normalizedRequestedId = requestedId.trim().toLowerCase();
+  if (!normalizedRequestedId || verificationId.toLowerCase() !== normalizedRequestedId) {
+    return {
+      kind: "malformed",
+      error: "Ledger response verification_id did not match the requested passport ID.",
+    };
+  }
+
+  return {
+    kind: "valid",
+    data: {
+      verification_id: verificationId,
+      unit_id: unitId,
+      valid: true,
+      issue_date: issueDate,
+      compliance_status: complianceStatus,
+    },
+  };
+}
+
+/**
+ * Verify a passport ID fail-closed against the live ledger without localStorage
+ * or synthetic fallback overrides.
+ */
+export async function getVerify(
+  verificationId: string,
+  options?: GetVerifyOptions,
+): Promise<VerificationOutcome> {
+  const cleanId = verificationId.trim();
+  if (!cleanId) {
+    return {
+      status: "INVALID",
+      verification_id: "",
+      data: null,
+      httpStatus: null,
+      error: "Verification ID is required.",
+      fetchedAt: null,
+    };
+  }
+
+  const controller = new AbortController();
+  const callerSignal = options?.signal;
+  if (callerSignal?.aborted) {
+    controller.abort(callerSignal.reason);
+  }
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+  if (callerSignal && !callerSignal.aborted) {
+    callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+
+  const timeoutMs = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const timeoutId = setTimeout(() => {
+    controller.abort(new Error(`Request timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
+
+  const fetchFn = options?.fetchFn ?? fetch;
+
+  try {
+    const res = await fetchFn(`${LEDGER_BASE_URL}/verify/${encodeURIComponent(cleanId)}`, {
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+
+    const fetchedAt = new Date().toISOString();
+
+    if (res.status === 404 || res.status === 410) {
+      return {
+        status: "INVALID",
+        verification_id: cleanId,
+        data: null,
+        httpStatus: res.status,
+        error: `Passport verification ID was not found in the ledger (HTTP ${res.status}).`,
+        fetchedAt,
+      };
+    }
+
+    if (!res.ok) {
+      return {
+        status: "UNVERIFIABLE",
+        verification_id: cleanId,
+        data: null,
+        httpStatus: res.status,
+        error: `Ledger service could not verify passport (HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ""}).`,
+        fetchedAt,
+      };
+    }
+
+    let rawJson: unknown;
+    try {
+      rawJson = await res.json();
+    } catch {
+      return {
+        status: "UNVERIFIABLE",
+        verification_id: cleanId,
+        data: null,
+        httpStatus: res.status,
+        error: "Malformed JSON response from ledger service.",
+        fetchedAt,
+      };
+    }
+
+    const parsed = parseVerifyPayload(rawJson, cleanId);
+    if (parsed.kind === "valid") {
+      return {
+        status: "VERIFIED",
+        verification_id: parsed.data.verification_id,
+        data: parsed.data,
+        httpStatus: res.status,
+        error: null,
+        fetchedAt,
+      };
+    }
+    if (parsed.kind === "invalid") {
+      return {
+        status: "INVALID",
+        verification_id: parsed.data.verification_id || cleanId,
+        data: parsed.data,
+        httpStatus: res.status,
+        error: parsed.data.compliance_status,
+        fetchedAt,
+      };
+    }
+
+    return {
+      status: "UNVERIFIABLE",
+      verification_id: cleanId,
+      data: null,
+      httpStatus: res.status,
+      error: parsed.error,
+      fetchedAt,
+    };
+  } catch (err) {
+    return {
+      status: "UNVERIFIABLE",
+      verification_id: cleanId,
+      data: null,
+      httpStatus: null,
+      error: err instanceof Error ? err.message : "Ledger service unreachable",
+      fetchedAt: null,
+    };
+  } finally {
+    clearTimeout(timeoutId);
+    if (callerSignal) {
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    }
+  }
 }
 
 export function postEventToLedger(event: ContractEvent) {
