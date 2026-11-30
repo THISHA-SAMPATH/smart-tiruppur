@@ -43,10 +43,16 @@ function getJwtSecret(): string {
   return secret;
 }
 
+/** Copy Uint8Array bytes into a dedicated ArrayBuffer (never SharedArrayBuffer) */
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
+
 /** Helper function to convert string to ArrayBuffer using Web Crypto-compatible UTF-8 encoding */
 function getSecretBuffer(secret: string): ArrayBuffer {
-  const bytes = new TextEncoder().encode(secret);
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  return toArrayBuffer(new TextEncoder().encode(secret));
 }
 
 /** Base64URL encode string or Uint8Array */
@@ -170,16 +176,13 @@ export async function verifySessionToken(
     );
 
     const signatureBytes = base64urlDecode(signature);
-    const sigBuffer = signatureBytes.buffer.slice(
-      signatureBytes.byteOffset,
-      signatureBytes.byteOffset + signatureBytes.byteLength
-    );
+    const sigBuffer = toArrayBuffer(signatureBytes);
 
     const isValid = await crypto.subtle.verify(
       "HMAC",
       cryptoKey,
       sigBuffer,
-      new TextEncoder().encode(dataToVerify)
+      toArrayBuffer(new TextEncoder().encode(dataToVerify))
     );
 
     if (!isValid) return null;

@@ -10,8 +10,8 @@ export default async function AdminDashboardPage() {
   const currentUser = await getCurrentUser();
 
   // Fetch metrics from DB and existing services
-  const userCount = await db.user.count();
-  const activeUserCount = await db.user.count({ where: { active: true } });
+  const userCount: number = await db.user.count();
+  const activeUserCount: number = await db.user.count({ where: { active: true } });
 
   const [unitsRes, eventsRes, zonesRes] = await Promise.all([
     getUnits(),
