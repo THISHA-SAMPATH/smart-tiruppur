@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { calculateSteri, evaluateSteriModels, DEFAULT_STERI_WEIGHTS } from "@/lib/steri/calculator";
 import { SteriScenarioInput, SteriWeights } from "@/lib/steri/types";
-import { db } from "@/lib/db";
+import { db, type CitizenReport } from "@/lib/db";
 
 async function loadGeocodedReports() {
-  const reports = await db.citizenReport.findMany();
+  const reports: CitizenReport[] = await db.citizenReport.findMany();
   const points: Array<{ latitude: number; longitude: number }> = [];
-  reports.forEach((report) => {
+  reports.forEach((report: CitizenReport) => {
     if (typeof report.latitude === "number" && typeof report.longitude === "number") {
       points.push({ latitude: report.latitude, longitude: report.longitude });
     }

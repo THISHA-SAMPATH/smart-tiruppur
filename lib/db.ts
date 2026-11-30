@@ -178,13 +178,49 @@ async function ensureSeedUsers() {
   }
 }
 
-function mapPrismaUserToDomain(raw: any): User {
+interface PrismaUserRecord {
+  id: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+  role: Role;
+  industryUnitId: string | null;
+  organization: string | null;
+  active: boolean;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+}
+
+interface PrismaReportHistoryRecord {
+  status: ReportStatus;
+  createdAt: Date | string;
+  updatedBy: string;
+  notes: string | null;
+}
+
+interface PrismaCitizenReportRecord {
+  id: string;
+  title: string;
+  description: string;
+  pollutionType: string;
+  locationDescription: string;
+  latitude: number | null;
+  longitude: number | null;
+  status: ReportStatus;
+  reporterId: string;
+  reporter?: { name: string; email: string } | null;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+  statusHistory?: PrismaReportHistoryRecord[];
+}
+
+function mapPrismaUserToDomain(raw: PrismaUserRecord): User {
   return {
     id: raw.id,
     name: raw.name,
     email: raw.email,
     passwordHash: raw.passwordHash,
-    role: raw.role as Role,
+    role: raw.role,
     industryUnitId: raw.industryUnitId,
     organization: raw.organization,
     active: raw.active,
@@ -193,7 +229,7 @@ function mapPrismaUserToDomain(raw: any): User {
   };
 }
 
-function mapPrismaReportToDomain(raw: any): CitizenReport {
+function mapPrismaReportToDomain(raw: PrismaCitizenReportRecord): CitizenReport {
   return {
     id: raw.id,
     title: raw.title,
@@ -202,15 +238,15 @@ function mapPrismaReportToDomain(raw: any): CitizenReport {
     locationDescription: raw.locationDescription,
     latitude: raw.latitude,
     longitude: raw.longitude,
-    status: raw.status as ReportStatus,
+    status: raw.status,
     reporterId: raw.reporterId,
     reporterName: raw.reporter?.name || "Anonymous Citizen",
     reporterEmail: raw.reporter?.email || undefined,
     createdAt: raw.createdAt instanceof Date ? raw.createdAt.toISOString() : String(raw.createdAt),
     updatedAt: raw.updatedAt instanceof Date ? raw.updatedAt.toISOString() : String(raw.updatedAt),
     statusHistory: Array.isArray(raw.statusHistory)
-      ? raw.statusHistory.map((h: any) => ({
-          status: h.status as ReportStatus,
+      ? raw.statusHistory.map((h: PrismaReportHistoryRecord) => ({
+          status: h.status,
           updatedAt: h.createdAt instanceof Date ? h.createdAt.toISOString() : String(h.createdAt),
           updatedBy: h.updatedBy,
           notes: h.notes || undefined,
@@ -221,16 +257,16 @@ function mapPrismaReportToDomain(raw: any): CitizenReport {
 
 export const db = {
   user: {
-    findMany: async (options?: { where?: Partial<User> }) => {
+    findMany: async (options?: { where?: Partial<User> }): Promise<User[]> => {
       if (isDatabaseConfigured()) {
         try {
-          const users = await withTimeout(
+          const users: PrismaUserRecord[] = await withTimeout(
             prisma.user.findMany({
               where: options?.where ? (options.where as any) : undefined,
               orderBy: { createdAt: "asc" },
             }),
           );
-          return users.map(mapPrismaUserToDomain);
+          return users.map((u: PrismaUserRecord) => mapPrismaUserToDomain(u));
         } catch {
           // Fall through to in-memory
         }
@@ -394,7 +430,7 @@ export const db = {
       return null;
     },
 
-    count: async (options?: { where?: Partial<User> }) => {
+    count: async (options?: { where?: Partial<User> }): Promise<number> => {
       if (isDatabaseConfigured()) {
         try {
           return await withTimeout(
@@ -414,14 +450,14 @@ export const db = {
     findMany: async (options?: {
       where?: Partial<CitizenReport>;
       orderBy?: { createdAt?: "asc" | "desc" };
-    }) => {
+    }): Promise<CitizenReport[]> => {
       if (isDatabaseConfigured()) {
         try {
           const whereClause: any = {};
           if (options?.where?.reporterId) whereClause.reporterId = options.where.reporterId;
           if (options?.where?.status) whereClause.status = options.where.status;
 
-          const reports = await withTimeout(
+          const reports: PrismaCitizenReportRecord[] = await withTimeout(
             prisma.citizenReport.findMany({
               where: whereClause,
               orderBy: { createdAt: options?.orderBy?.createdAt || "desc" },
@@ -431,7 +467,7 @@ export const db = {
               },
             }),
           );
-          return reports.map(mapPrismaReportToDomain);
+          return reports.map((r: PrismaCitizenReportRecord) => mapPrismaReportToDomain(r));
         } catch {
           // Fall through
         }
