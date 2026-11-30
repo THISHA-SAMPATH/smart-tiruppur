@@ -20,13 +20,33 @@ export interface UserSessionPayload {
   exp?: number;
 }
 
-const JWT_SECRET =
-  process.env.JWT_SECRET || "smart_tiruppur_super_secret_jwt_key_2026";
+const VALID_ROLES = new Set<RoleType>([
+  "ADMIN",
+  "REGULATOR",
+  "INDUSTRY",
+  "GROUNDWATER_OFFICER",
+  "CITIZEN",
+]);
 
-/** Helper function to convert string to Uint8Array */
-function getSecretBuffer(): ArrayBuffer {
-  const bytes = new TextEncoder().encode(JWT_SECRET);
-  return bytes.buffer as ArrayBuffer;
+export class AuthConfigError extends Error {
+  constructor(message = "Server configuration error: JWT_SECRET environment variable is missing or empty.") {
+    super(message);
+    this.name = "AuthConfigError";
+  }
+}
+
+function getJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (typeof secret !== "string" || secret.trim().length === 0) {
+    throw new AuthConfigError();
+  }
+  return secret;
+}
+
+/** Helper function to convert string to ArrayBuffer using Web Crypto-compatible UTF-8 encoding */
+function getSecretBuffer(secret: string): ArrayBuffer {
+  const bytes = new TextEncoder().encode(secret);
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
 
 /** Base64URL encode string or Uint8Array */
@@ -44,6 +64,9 @@ function base64urlEncode(input: Uint8Array | string): string {
 
 /** Base64URL decode string to Uint8Array */
 function base64urlDecode(input: string): Uint8Array {
+  if (!/^[A-Za-z0-9\-_]+$/.test(input) || input.length % 4 === 1) {
+    throw new Error("Invalid base64url input");
+  }
   let base64 = input.replace(/-/g, "+").replace(/_/g, "/");
   while (base64.length % 4) {
     base64 += "=";
@@ -56,11 +79,16 @@ function base64urlDecode(input: string): Uint8Array {
   return bytes;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** Create HMAC SHA-256 JWT token using Web Crypto API */
 export async function createSessionToken(
   payload: Omit<UserSessionPayload, "iat" | "exp">,
   expiresInSeconds = 60 * 60 * 24 * 7 // 7 days
 ): Promise<string> {
+  const secret = getJwtSecret();
   const now = Math.floor(Date.now() / 1000);
   const fullPayload: UserSessionPayload = {
     ...payload,
@@ -76,7 +104,7 @@ export async function createSessionToken(
 
   const cryptoKey = await crypto.subtle.importKey(
     "raw",
-    getSecretBuffer(),
+    getSecretBuffer(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]
@@ -97,41 +125,125 @@ export async function createSessionToken(
 export async function verifySessionToken(
   token: string
 ): Promise<UserSessionPayload | null> {
+  if (typeof token !== "string" || token.length === 0) {
+    return null;
+  }
+
+  let secret: string;
+  try {
+    secret = getJwtSecret();
+  } catch (err) {
+    console.error(
+      err instanceof Error
+        ? err.message
+        : "Server configuration error: JWT_SECRET is missing."
+    );
+    return null;
+  }
+
   try {
     const parts = token.split(".");
-    if (parts.length !== 3) return null;
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+      return null;
+    }
 
     const [encodedHeader, encodedPayload, signature] = parts;
+
+    const headerText = new TextDecoder().decode(base64urlDecode(encodedHeader));
+    const header: unknown = JSON.parse(headerText);
+    if (
+      !isPlainObject(header) ||
+      header.alg !== "HS256" ||
+      (header.typ !== undefined && header.typ !== "JWT")
+    ) {
+      return null;
+    }
+
     const dataToVerify = `${encodedHeader}.${encodedPayload}`;
 
     const cryptoKey = await crypto.subtle.importKey(
       "raw",
-      getSecretBuffer(),
+      getSecretBuffer(secret),
       { name: "HMAC", hash: "SHA-256" },
       false,
       ["verify"]
     );
 
     const signatureBytes = base64urlDecode(signature);
+    const sigBuffer = signatureBytes.buffer.slice(
+      signatureBytes.byteOffset,
+      signatureBytes.byteOffset + signatureBytes.byteLength
+    );
 
     const isValid = await crypto.subtle.verify(
       "HMAC",
       cryptoKey,
-      signatureBytes.buffer as ArrayBuffer,
+      sigBuffer,
       new TextEncoder().encode(dataToVerify)
     );
 
     if (!isValid) return null;
 
     const payloadText = new TextDecoder().decode(base64urlDecode(encodedPayload));
-    const payload: UserSessionPayload = JSON.parse(payloadText);
+    const rawPayload: unknown = JSON.parse(payloadText);
+    if (!isPlainObject(rawPayload)) {
+      return null;
+    }
+
+    const { id, name, email, role, industryUnitId, organization, iat, exp } = rawPayload;
+
+    if (
+      typeof id !== "string" ||
+      id.trim().length === 0 ||
+      typeof name !== "string" ||
+      name.trim().length === 0 ||
+      typeof email !== "string" ||
+      email.trim().length === 0 ||
+      typeof role !== "string" ||
+      !VALID_ROLES.has(role as RoleType)
+    ) {
+      return null;
+    }
+
+    if (
+      industryUnitId !== undefined &&
+      industryUnitId !== null &&
+      typeof industryUnitId !== "string"
+    ) {
+      return null;
+    }
+
+    if (
+      organization !== undefined &&
+      organization !== null &&
+      typeof organization !== "string"
+    ) {
+      return null;
+    }
+
+    if (typeof exp !== "number" || !Number.isFinite(exp)) {
+      return null;
+    }
+
+    if (iat !== undefined && (typeof iat !== "number" || !Number.isFinite(iat))) {
+      return null;
+    }
 
     const now = Math.floor(Date.now() / 1000);
-    if (payload.exp && payload.exp < now) {
+    if (exp <= now) {
       return null; // Expired
     }
 
-    return payload;
+    return {
+      id,
+      name,
+      email,
+      role: role as RoleType,
+      industryUnitId: (industryUnitId as string | null | undefined) ?? null,
+      organization: (organization as string | null | undefined) ?? null,
+      ...(typeof iat === "number" ? { iat } : {}),
+      exp,
+    };
   } catch {
     return null;
   }

@@ -44,7 +44,13 @@ export async function PATCH(
     if (typeof active === "boolean") {
       updateData.active = active;
     }
-    if (password) {
+    if (password !== undefined) {
+      if (typeof password !== "string" || password.trim().length === 0) {
+        return NextResponse.json(
+          { error: "Password must be a non-empty string." },
+          { status: 400 }
+        );
+      }
       updateData.passwordHash = await hashPassword(password);
     }
 

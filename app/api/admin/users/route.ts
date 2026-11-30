@@ -35,7 +35,15 @@ export async function POST(request: Request) {
     const body = await request.json();
     const { name, email, password, role, industryUnitId, organization } = body;
 
-    if (!name || !email || !password || !role) {
+    if (
+      typeof name !== "string" ||
+      name.trim().length === 0 ||
+      typeof email !== "string" ||
+      email.trim().length === 0 ||
+      typeof password !== "string" ||
+      password.length === 0 ||
+      !role
+    ) {
       return NextResponse.json(
         { error: "Name, email, password, and role are required." },
         { status: 400 }
