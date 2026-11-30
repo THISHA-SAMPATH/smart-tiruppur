@@ -255,6 +255,99 @@ function mapPrismaReportToDomain(raw: PrismaCitizenReportRecord): CitizenReport 
   };
 }
 
+const SUPPORTED_CITIZEN_REPORT_FILTERS = new Set(["reporterId", "status"]);
+const VALID_REPORT_STATUSES = new Set<ReportStatus>([
+  "SUBMITTED",
+  "UNDER_REVIEW",
+  "RESOLVED",
+  "REJECTED",
+]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function parseCitizenReportWhere(where?: Partial<CitizenReport>): {
+  reporterId?: string;
+  status?: ReportStatus;
+} {
+  if (where === undefined) {
+    return {};
+  }
+  if (!isPlainObject(where)) {
+    throw new Error("Invalid citizenReport filter: where must be a plain object.");
+  }
+
+  const parsed: { reporterId?: string; status?: ReportStatus } = {};
+  for (const [key, value] of Object.entries(where)) {
+    if (value === undefined) continue;
+    if (!SUPPORTED_CITIZEN_REPORT_FILTERS.has(key)) {
+      throw new Error(`Unsupported citizenReport filter field: ${key}`);
+    }
+    if (key === "reporterId") {
+      if (typeof value !== "string" || value.trim().length === 0) {
+        throw new Error("Invalid citizenReport filter: reporterId must be a non-empty string.");
+      }
+      parsed.reporterId = value;
+    } else if (key === "status") {
+      if (typeof value !== "string" || !VALID_REPORT_STATUSES.has(value as ReportStatus)) {
+        throw new Error("Invalid citizenReport filter: status is not a valid ReportStatus.");
+      }
+      parsed.status = value as ReportStatus;
+    }
+  }
+  return parsed;
+}
+
+function parseCitizenReportSortDirection(orderBy?: { createdAt?: "asc" | "desc" }): "asc" | "desc" {
+  if (orderBy === undefined) {
+    return "desc";
+  }
+  if (!isPlainObject(orderBy)) {
+    throw new Error("Invalid citizenReport orderBy: expected a plain object.");
+  }
+  if (orderBy.createdAt === undefined) {
+    return "desc";
+  }
+  if (orderBy.createdAt !== "asc" && orderBy.createdAt !== "desc") {
+    throw new Error("Invalid citizenReport orderBy.createdAt direction.");
+  }
+  return orderBy.createdAt;
+}
+
+/**
+ * Filter and sort in-memory citizen reports while failing closed on invalid filters.
+ */
+export function filterAndSortInMemoryReports(
+  reports: Iterable<CitizenReport>,
+  options?: {
+    where?: Partial<CitizenReport>;
+    orderBy?: { createdAt?: "asc" | "desc" };
+  },
+): CitizenReport[] {
+  const filters = parseCitizenReportWhere(options?.where);
+  const sortDirection = parseCitizenReportSortDirection(options?.orderBy);
+
+  const filtered = Array.from(reports).filter((report) => {
+    if (filters.reporterId !== undefined && report.reporterId !== filters.reporterId) {
+      return false;
+    }
+    if (filters.status !== undefined && report.status !== filters.status) {
+      return false;
+    }
+    return true;
+  });
+
+  return filtered.sort((a, b) => {
+    const delta = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    return sortDirection === "asc" ? delta : -delta;
+  });
+}
+
 export const db = {
   user: {
     findMany: async (options?: { where?: Partial<User> }): Promise<User[]> => {
@@ -451,16 +544,19 @@ export const db = {
       where?: Partial<CitizenReport>;
       orderBy?: { createdAt?: "asc" | "desc" };
     }): Promise<CitizenReport[]> => {
+      const filters = parseCitizenReportWhere(options?.where);
+      const sortDirection = parseCitizenReportSortDirection(options?.orderBy);
+
       if (isDatabaseConfigured()) {
         try {
-          const whereClause: any = {};
-          if (options?.where?.reporterId) whereClause.reporterId = options.where.reporterId;
-          if (options?.where?.status) whereClause.status = options.where.status;
+          const whereClause: { reporterId?: string; status?: ReportStatus } = {};
+          if (filters.reporterId !== undefined) whereClause.reporterId = filters.reporterId;
+          if (filters.status !== undefined) whereClause.status = filters.status;
 
           const reports: PrismaCitizenReportRecord[] = await withTimeout(
             prisma.citizenReport.findMany({
               where: whereClause,
-              orderBy: { createdAt: options?.orderBy?.createdAt || "desc" },
+              orderBy: { createdAt: sortDirection },
               include: {
                 reporter: true,
                 statusHistory: { orderBy: { createdAt: "asc" } },
@@ -473,8 +569,10 @@ export const db = {
         }
       }
 
-      const all = Array.from(inMemoryReports.values());
-      return all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      return filterAndSortInMemoryReports(inMemoryReports.values(), {
+        where: filters,
+        orderBy: { createdAt: sortDirection },
+      });
     },
 
     findUnique: async (options: { where: { id: string } }) => {
