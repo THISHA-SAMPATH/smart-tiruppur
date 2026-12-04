@@ -10,6 +10,7 @@ import {
   logServerError,
   parseJsonBody,
   requireApiAuth,
+  resolveRoleIndustryUnitAssignment,
   sanitizeUser,
   verifySameOrigin,
 } from "@/lib/api-security";
@@ -78,20 +79,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid role specified." }, { status: 400 });
     }
 
-    let normalizedUnitId: string | null = null;
-    if (industryUnitId !== undefined && industryUnitId !== null) {
-      if (typeof industryUnitId !== "string" || industryUnitId.trim().length > 64) {
-        return NextResponse.json({ error: "Invalid industryUnitId." }, { status: 400 });
-      }
-      normalizedUnitId = industryUnitId.trim() || null;
+    const unitValidation = resolveRoleIndustryUnitAssignment({
+      targetRole: role as Role,
+      providedIndustryUnitId: industryUnitId,
+    });
+    if (!unitValidation.ok) {
+      return NextResponse.json({ error: unitValidation.error }, { status: 400 });
     }
-
-    if (role === "INDUSTRY" && !normalizedUnitId) {
-      return NextResponse.json(
-        { error: "industryUnitId is required for INDUSTRY users." },
-        { status: 400 },
-      );
-    }
+    const normalizedUnitId = unitValidation.industryUnitId;
 
     let normalizedOrganization: string | null = null;
     if (organization !== undefined && organization !== null) {

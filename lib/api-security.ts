@@ -322,13 +322,78 @@ export async function parseJsonBody(
   return { ok: true, data: parsed };
 }
 
-export function sanitizeUser(user: User): Omit<User, "passwordHash"> {
-  const { passwordHash: _passwordHash, ...safeUser } = user;
+export function sanitizeUser(user: User): Omit<User, "passwordHash" | "tokenVersion"> {
+  const { passwordHash: _passwordHash, tokenVersion: _tokenVersion, ...safeUser } = user;
   return safeUser;
 }
 
 export function isValidEmailFormat(email: string): boolean {
   return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+export function isValidIndustryUnitId(unitId: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/.test(unitId);
+}
+
+export function resolveRoleIndustryUnitAssignment(params: {
+  targetRole: Role;
+  providedIndustryUnitId: unknown;
+  existingIndustryUnitId?: string | null;
+  isRoleChangedFromIndustry?: boolean;
+}): { ok: true; industryUnitId: string | null } | { ok: false; error: string } {
+  const {
+    targetRole,
+    providedIndustryUnitId,
+    existingIndustryUnitId = null,
+    isRoleChangedFromIndustry = false,
+  } = params;
+
+  let normalizedUnitId: string | null | undefined;
+  if (providedIndustryUnitId === undefined) {
+    normalizedUnitId = undefined;
+  } else if (providedIndustryUnitId === null) {
+    normalizedUnitId = null;
+  } else if (typeof providedIndustryUnitId === "string") {
+    const trimmed = providedIndustryUnitId.trim();
+    if (trimmed.length === 0) {
+      normalizedUnitId = null;
+    } else if (!isValidIndustryUnitId(trimmed)) {
+      return {
+        ok: false,
+        error:
+          "Invalid industryUnitId. Must be 2-64 alphanumeric characters, underscores, or hyphens.",
+      };
+    } else {
+      normalizedUnitId = trimmed;
+    }
+  } else {
+    return { ok: false, error: "Invalid industryUnitId." };
+  }
+
+  if (targetRole === "INDUSTRY") {
+    const effectiveUnitId =
+      normalizedUnitId !== undefined ? normalizedUnitId : existingIndustryUnitId;
+    if (!effectiveUnitId || !isValidIndustryUnitId(effectiveUnitId)) {
+      return {
+        ok: false,
+        error: "A valid industryUnitId is required for INDUSTRY users.",
+      };
+    }
+    return { ok: true, industryUnitId: effectiveUnitId };
+  }
+
+  if (normalizedUnitId !== undefined && normalizedUnitId !== null) {
+    return {
+      ok: false,
+      error: "industryUnitId may only be assigned when role is INDUSTRY.",
+    };
+  }
+
+  if (normalizedUnitId === null || isRoleChangedFromIndustry) {
+    return { ok: true, industryUnitId: null };
+  }
+
+  return { ok: true, industryUnitId: existingIndustryUnitId ?? null };
 }
 
 export function databaseUnavailableResponse(): NextResponse {

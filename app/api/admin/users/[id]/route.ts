@@ -9,6 +9,7 @@ import {
   logServerError,
   parseJsonBody,
   requireApiAuth,
+  resolveRoleIndustryUnitAssignment,
   sanitizeUser,
   verifySameOrigin,
 } from "@/lib/api-security";
@@ -67,11 +68,22 @@ export async function PATCH(
       updateData.role = role as Role;
     }
 
-    if (industryUnitId !== undefined) {
-      if (industryUnitId !== null && (typeof industryUnitId !== "string" || industryUnitId.trim().length > 64)) {
-        return NextResponse.json({ error: "Invalid industryUnitId." }, { status: 400 });
-      }
-      updateData.industryUnitId = typeof industryUnitId === "string" ? industryUnitId.trim() || null : null;
+    const nextRole = role !== undefined ? (role as Role) : existingUser.role;
+    const isRoleChangedFromIndustry =
+      role !== undefined && existingUser.role === "INDUSTRY" && nextRole !== "INDUSTRY";
+
+    const unitValidation = resolveRoleIndustryUnitAssignment({
+      targetRole: nextRole,
+      providedIndustryUnitId: industryUnitId,
+      existingIndustryUnitId: existingUser.industryUnitId,
+      isRoleChangedFromIndustry,
+    });
+    if (!unitValidation.ok) {
+      return NextResponse.json({ error: unitValidation.error }, { status: 400 });
+    }
+
+    if (industryUnitId !== undefined || isRoleChangedFromIndustry) {
+      updateData.industryUnitId = unitValidation.industryUnitId;
     }
 
     if (organization !== undefined) {

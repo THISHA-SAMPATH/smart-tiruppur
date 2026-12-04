@@ -13,6 +13,7 @@ type DbModule = typeof import("../lib/db");
 type PasswordModule = typeof import("../lib/password");
 type SecurityModule = typeof import("../lib/api-security");
 type PrismaModule = typeof import("../lib/prisma");
+type BootstrapModule = typeof import("../lib/admin-bootstrap");
 type LoginRoute = typeof import("../app/api/auth/login/route");
 type MeRoute = typeof import("../app/api/auth/me/route");
 type AdminUsersRoute = typeof import("../app/api/admin/users/route");
@@ -25,6 +26,7 @@ let dbMod: DbModule;
 let passwordMod: PasswordModule;
 let securityMod: SecurityModule;
 let prismaMod: PrismaModule;
+let bootstrapMod: BootstrapModule;
 let loginRoute: LoginRoute;
 let meRoute: MeRoute;
 let adminUsersRoute: AdminUsersRoute;
@@ -202,6 +204,7 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
     passwordMod = await import("../lib/password");
     securityMod = await import("../lib/api-security");
     prismaMod = await import("../lib/prisma");
+    bootstrapMod = await import("../lib/admin-bootstrap");
     loginRoute = await import("../app/api/auth/login/route");
     meRoute = await import("../app/api/auth/me/route");
     adminUsersRoute = await import("../app/api/admin/users/route");
@@ -838,5 +841,202 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
       true,
     );
     assert.ok(regulatorId);
+  });
+
+  it("10. Phase 2A schema migration, indexes, tokenVersion default, and ReportStatusHistory actor FK", async () => {
+    const migrations = await prismaMod.prisma.$queryRaw<Array<{ migration_name: string }>>`
+      SELECT migration_name
+      FROM "_prisma_migrations"
+      WHERE finished_at IS NOT NULL
+    `;
+    const applied = new Set(migrations.map((m) => m.migration_name));
+    assert.equal(
+      applied.has("20261204224000_phase2a_schema_hardening"),
+      true,
+      "Phase 2A schema migration must be applied before running live PostgreSQL schema checks",
+    );
+
+    const indexes = await prismaMod.prisma.$queryRaw<Array<{ indexname: string }>>`
+      SELECT indexname
+      FROM pg_indexes
+      WHERE schemaname = 'public'
+    `;
+    const indexSet = new Set(indexes.map((i) => i.indexname));
+    for (const expectedIndex of [
+      "User_createdAt_idx",
+      "User_role_active_idx",
+      "User_active_idx",
+      "User_industryUnitId_idx",
+      "CitizenReport_reporterId_createdAt_idx",
+      "CitizenReport_status_createdAt_idx",
+      "CitizenReport_createdAt_idx",
+      "ReportStatusHistory_reportId_createdAt_idx",
+      "ReportStatusHistory_updatedByUserId_idx",
+      "AlertLedgerEntry_entityId_createdAt_idx",
+      "AlertLedgerEntry_createdAt_idx",
+      "AlertLedgerEntry_prevHash_idx",
+    ]) {
+      assert.equal(indexSet.has(expectedIndex), true, `Missing PostgreSQL index: ${expectedIndex}`);
+    }
+
+    // Create a temporary regulator user, record a status transition, and verify FK + ON DELETE SET NULL
+    const tempReg = await dbMod.db.user.create({
+      data: {
+        name: `Phase2A Temp Regulator ${RUN_TAG}`,
+        email: `p2areg.${RUN_TAG}@integration.smarttiruppur.local`,
+        passwordHash: await passwordMod.hashPassword("TempRegulator2026!"),
+        role: "REGULATOR",
+        active: true,
+      },
+    });
+    trackUserId(tempReg.id);
+
+    const pgReg = await prismaMod.prisma.user.findUnique({ where: { id: tempReg.id } });
+    assert.equal(pgReg?.tokenVersion, 0);
+
+    const tempRegToken = await authMod.createSessionToken({
+      id: tempReg.id,
+      name: tempReg.name,
+      email: tempReg.email,
+      role: tempReg.role,
+      industryUnitId: null,
+      organization: null,
+    });
+
+    const patchRes = await citizenReportIdRoute.PATCH(
+      makeNextRequest(`/api/citizen-reports/${reportAId}`, {
+        method: "PATCH",
+        token: tempRegToken,
+        body: { status: "UNDER_REVIEW", notes: `FK audit check ${RUN_TAG}` },
+      }),
+      { params: Promise.resolve({ id: reportAId }) },
+    );
+    assert.equal(patchRes.status, 200);
+
+    const linkedHistory = await prismaMod.prisma.reportStatusHistory.findFirst({
+      where: { reportId: reportAId, updatedByUserId: tempReg.id },
+      orderBy: { createdAt: "desc" },
+    });
+    assert.ok(linkedHistory);
+
+    // Deleting the reviewer user must keep the history record via ON DELETE SET NULL
+    await prismaMod.prisma.user.delete({ where: { id: tempReg.id } });
+    const preservedHistory = await prismaMod.prisma.reportStatusHistory.findUnique({
+      where: { id: linkedHistory.id },
+    });
+    assert.ok(preservedHistory);
+    assert.equal(preservedHistory.updatedByUserId, null);
+    assert.match(preservedHistory.updatedBy, /REGULATOR/);
+  });
+
+  it("11. Enforces INDUSTRY role and industryUnitId validation in PostgreSQL POST and PATCH", async () => {
+    const missingUnitRes = await adminUsersRoute.POST(
+      makeNextRequest("/api/admin/users", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: `Missing Unit ${RUN_TAG}`,
+          email: `ind.miss.${RUN_TAG}@integration.smarttiruppur.local`,
+          password: "IndustryPass2026!",
+          role: "INDUSTRY",
+        },
+      }),
+    );
+    assert.equal(missingUnitRes.status, 400);
+
+    const validCreateRes = await adminUsersRoute.POST(
+      makeNextRequest("/api/admin/users", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: `Valid Ind ${RUN_TAG}`,
+          email: `ind.ok.${RUN_TAG}@integration.smarttiruppur.local`,
+          password: "IndustryPass2026!",
+          role: "INDUSTRY",
+          industryUnitId: "unit_002",
+        },
+      }),
+    );
+    assert.equal(validCreateRes.status, 201);
+    const indJson = await validCreateRes.json();
+    const indId = indJson.user.id;
+    trackUserId(indId);
+    assert.equal(indJson.user.industryUnitId, "unit_002");
+
+    // Clearing industryUnitId on INDUSTRY user rejected
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${indId}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { industryUnitId: null },
+          }),
+          { params: Promise.resolve({ id: indId }) },
+        )
+      ).status,
+      400,
+    );
+
+    // Switching INDUSTRY -> REGULATOR clears stale industryUnitId in PostgreSQL
+    const demoteRes = await adminUserIdRoute.PATCH(
+      makeNextRequest(`/api/admin/users/${indId}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { role: "REGULATOR" },
+      }),
+      { params: Promise.resolve({ id: indId }) },
+    );
+    assert.equal(demoteRes.status, 200);
+    const pgAfterDemote = await prismaMod.prisma.user.findUnique({ where: { id: indId } });
+    assert.equal(pgAfterDemote?.role, "REGULATOR");
+    assert.equal(pgAfterDemote?.industryUnitId, null);
+  });
+});
+
+describe("Phase 2A Initial Admin Bootstrap against smart-tiruppur-test", () => {
+  it("12. Provisions initial ADMIN idempotently against dedicated test PostgreSQL and cleans up", async () => {
+    const preAdminCount = await prismaMod.prisma.user.count({ where: { role: "ADMIN" } });
+    const bootEmail = `bootstrap.${RUN_TAG}@integration.smarttiruppur.local`;
+    const bootPass = `BootstrapSecret#${RUN_TAG}!`;
+    const createdIds: string[] = [];
+
+    try {
+      const firstResult = await bootstrapMod.bootstrapInitialAdmin(prismaMod.prisma, {
+        name: `Bootstrap Admin ${RUN_TAG}`,
+        email: bootEmail,
+        password: bootPass,
+        organization: "Bootstrap Verification Org",
+      });
+
+      if (preAdminCount === 0) {
+        assert.equal(firstResult.status, "created");
+        if (firstResult.status !== "created") throw new Error("Expected created status");
+        createdIds.push(firstResult.user.id);
+
+        const row = await prismaMod.prisma.user.findUnique({ where: { id: firstResult.user.id } });
+        assert.ok(row);
+        assert.equal(row.role, "ADMIN");
+        assert.equal(row.active, true);
+        assert.equal(row.tokenVersion, 0);
+        assert.equal(await passwordMod.comparePassword(bootPass, row.passwordHash), true);
+
+        // Re-running with same email is an idempotent no-op
+        const secondResult = await bootstrapMod.bootstrapInitialAdmin(prismaMod.prisma, {
+          name: `Bootstrap Admin ${RUN_TAG}`,
+          email: bootEmail,
+          password: bootPass,
+        });
+        assert.equal(secondResult.status, "already_exists");
+      } else {
+        assert.equal(firstResult.status, "admin_already_exists");
+      }
+    } finally {
+      if (createdIds.length > 0) {
+        await prismaMod.prisma.user.deleteMany({
+          where: { id: { in: createdIds } },
+        });
+      }
+    }
   });
 });
