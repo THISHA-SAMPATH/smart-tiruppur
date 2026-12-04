@@ -166,6 +166,19 @@ export async function DELETE(
       logServerError("DELETE /api/admin/users/[id]", error);
       return databaseUnavailableResponse();
     }
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      (error as { code?: unknown }).code === "P2003"
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Cannot delete user because associated citizen reports exist. Deactivate the account instead.",
+        },
+        { status: 409 },
+      );
+    }
     logServerError("DELETE /api/admin/users/[id]", error);
     return NextResponse.json({ error: "Failed to delete user." }, { status: 500 });
   }

@@ -120,6 +120,13 @@ export function applyRateLimit(limiter: RateLimiter, key: string): NextResponse 
  * Rejects requests whose Origin header does not match the request Host.
  */
 export function verifySameOrigin(request: Request): NextResponse | null {
+  if (request.headers.get("sec-fetch-site")?.toLowerCase() === "cross-site") {
+    return NextResponse.json(
+      { error: "Forbidden: Cross-origin request rejected." },
+      { status: 403 },
+    );
+  }
+
   const origin = request.headers.get("origin");
   if (!origin) return null;
 
