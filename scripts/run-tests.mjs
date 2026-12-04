@@ -1,0 +1,73 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+
+const mode = process.argv[2] || "offline";
+const rootDir = process.cwd();
+const tmpBuildDir = fs.mkdtempSync(path.join(os.tmpdir(), "smart-tiruppur-tests-"));
+
+const OFFLINE_SUITES = [
+  "tests/gateway-session-security.test.ts",
+  "tests/api-security.test.ts",
+  "tests/dpp-verification.test.ts",
+  "tests/citizen-report-fallback.test.ts",
+  "tests/production-readiness-security.test.ts",
+];
+
+const POSTGRES_SUITES = ["tests/postgres-integration.test.ts"];
+
+const selectedSources = mode === "postgres" ? POSTGRES_SUITES : OFFLINE_SUITES;
+
+try {
+  const tsconfigPath = path.join(tmpBuildDir, "tsconfig.test.json");
+  const tsconfig = {
+    extends: path.join(rootDir, "tsconfig.json"),
+    compilerOptions: {
+      outDir: path.join(tmpBuildDir, "out"),
+      rootDir: rootDir,
+      baseUrl: rootDir,
+      paths: { "@/*": ["./*"] },
+      module: "commonjs",
+      moduleResolution: "node",
+      jsx: "react-jsx",
+      noEmit: false,
+      incremental: false,
+    },
+    include: selectedSources.map((rel) => path.join(rootDir, rel)),
+  };
+  fs.writeFileSync(tsconfigPath, JSON.stringify(tsconfig, null, 2));
+
+  const tscBin = path.join(rootDir, "node_modules", "typescript", "bin", "tsc");
+  const compile = spawnSync(process.execPath, [tscBin, "-p", tsconfigPath], {
+    cwd: rootDir,
+    stdio: "inherit",
+  });
+  if (compile.status !== 0) {
+    process.exitCode = compile.status ?? 1;
+  } else {
+    const compiledTests = selectedSources.map((rel) =>
+      path.join(tmpBuildDir, "out", rel.replace(/\.ts$/, ".js")),
+    );
+    const childEnv = {
+      ...process.env,
+      NODE_PATH: path.join(rootDir, "node_modules"),
+    };
+    if (mode === "offline") {
+      childEnv.DATABASE_URL = "";
+      delete childEnv.RUN_POSTGRES_INTEGRATION_TESTS;
+    } else if (mode === "postgres") {
+      childEnv.RUN_POSTGRES_INTEGRATION_TESTS = "1";
+    }
+
+    const run = spawnSync(process.execPath, ["--test", ...compiledTests], {
+      cwd: rootDir,
+      env: childEnv,
+      stdio: "inherit",
+    });
+    process.exitCode = run.status ?? 1;
+  }
+} finally {
+  fs.rmSync(tmpBuildDir, { recursive: true, force: true });
+}
+
