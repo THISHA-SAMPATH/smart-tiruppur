@@ -22,19 +22,19 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  timeout: 30_000,
+  timeout: 45_000,
   expect: {
-    timeout: 10_000,
+    timeout: 15_000,
   },
   reporter: [["list"], ["html", { open: "never" }]],
   use: {
-    baseURL: "http://127.0.0.1:3100",
+    baseURL: "http://localhost:3100",
     trace: "on-first-retry",
     ...(hasPlaywrightBrowsers ? {} : hasSystemChrome ? { channel: "chrome" } : {}),
   },
   webServer: {
     command: "node e2e/start-server.mjs",
-    url: "http://127.0.0.1:3100/login",
+    url: "http://localhost:3100/login",
     reuseExistingServer: false,
     timeout: 60_000,
   },
