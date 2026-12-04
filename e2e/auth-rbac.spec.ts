@@ -362,7 +362,7 @@ test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E",
     });
   });
 
-  test("11. Authenticated desktop navigation dropdowns and overview links work", async ({
+  test("11. Authenticated desktop navigation dropdowns support hover, click, keyboard, and overview links", async ({
     browser,
   }) => {
     await withIsolatedContext(
@@ -377,27 +377,57 @@ test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E",
         const nav = page.locator("nav.topnav");
         await expect(nav.locator(".links-desktop")).toBeVisible();
 
-        const openDropdownLink = async (buttonPattern: RegExp, linkLabel: string) => {
-          const btn = nav.getByRole("button", { name: buttonPattern });
-          await btn.hover();
-          const item = nav.getByRole("link", { name: linkLabel });
-          if (!(await item.isVisible())) {
-            await btn.click();
-          }
-          await expect(item).toBeVisible();
-          await item.click();
-        };
+        // Single click opens Intelligence dropdown and keeps it pinned open when pointer leaves;
+        // clicking the trigger a second time closes it.
+        const intelligenceBtn = nav.getByRole("button", { name: /Intelligence/i });
+        const intelligenceMenu = page.locator("#nav-menu-intelligence");
+        await expect(intelligenceBtn).toHaveAttribute("aria-haspopup", "true");
+        await expect(intelligenceBtn).toHaveAttribute("aria-expanded", "false");
+        await intelligenceBtn.click();
+        await expect(intelligenceBtn).toHaveAttribute("aria-expanded", "true");
+        await expect(intelligenceMenu).toBeVisible();
 
-        // Intelligence dropdown -> Groundwater
-        await openDropdownLink(/Intelligence/i, "Groundwater");
+        await page.mouse.move(10, 400);
+        await expect(intelligenceMenu).toBeVisible();
+        await intelligenceBtn.click();
+        await expect(intelligenceBtn).toHaveAttribute("aria-expanded", "false");
+        await expect(intelligenceMenu).toBeHidden();
+
+        // Move pointer away, then hover Intelligence trigger from outside to open cleanly via mouseenter
+        await page.mouse.move(10, 400);
+        await intelligenceBtn.hover();
+        await expect(intelligenceBtn).toHaveAttribute("aria-expanded", "true");
+        await expect(intelligenceMenu).toBeVisible();
+        await intelligenceMenu.getByRole("link", { name: "Groundwater" }).click();
         await expect(page).toHaveURL(/\/groundwater$/);
 
-        // Operations dropdown -> Action Engine
-        await openDropdownLink(/Operations/i, "Action Engine");
+        // Single click opens Operations dropdown and navigates to Action Engine
+        const operationsBtn = nav.getByRole("button", { name: /Operations/i });
+        await operationsBtn.click();
+        await expect(operationsBtn).toHaveAttribute("aria-expanded", "true");
+        await page.locator("#nav-menu-operations").getByRole("link", { name: "Action Engine" }).click();
         await expect(page).toHaveURL(/\/actions$/);
 
-        // Compliance dropdown -> DPP Verification
-        await openDropdownLink(/Compliance/i, "DPP Verification");
+        // Keyboard interaction on Compliance dropdown: Enter opens, ArrowDown focuses first item,
+        // Escape closes menu and restores focus to trigger button
+        const complianceBtn = nav.getByRole("button", { name: /Compliance/i });
+        const complianceMenu = page.locator("#nav-menu-compliance");
+        await complianceBtn.focus();
+        await page.keyboard.press("Enter");
+        await expect(complianceBtn).toHaveAttribute("aria-expanded", "true");
+        await expect(complianceMenu).toBeVisible();
+
+        await page.keyboard.press("ArrowDown");
+        await expect(complianceMenu.getByRole("link", { name: "Circularity" })).toBeFocused();
+
+        await page.keyboard.press("Escape");
+        await expect(complianceBtn).toHaveAttribute("aria-expanded", "false");
+        await expect(complianceMenu).toBeHidden();
+        await expect(complianceBtn).toBeFocused();
+
+        // Re-open Compliance via click and navigate to DPP Verification
+        await complianceBtn.click();
+        await complianceMenu.getByRole("link", { name: "DPP Verification" }).click();
         await expect(page).toHaveURL(/\/verify$/);
 
         // Overview returns to REGULATOR dashboard
