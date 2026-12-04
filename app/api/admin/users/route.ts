@@ -135,6 +135,16 @@ export async function POST(request: Request) {
       logServerError("POST /api/admin/users", error);
       return databaseUnavailableResponse();
     }
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      (error as { code?: unknown }).code === "P2002"
+    ) {
+      return NextResponse.json(
+        { error: "A user with this email address already exists." },
+        { status: 409 },
+      );
+    }
     logServerError("POST /api/admin/users", error);
     return NextResponse.json({ error: "Failed to create user." }, { status: 500 });
   }

@@ -1,0 +1,842 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import Module from "node:module";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { after, before, describe, it } from "node:test";
+import { PrismaClient } from "@prisma/client";
+import { NextRequest } from "next/server";
+
+type AuthModule = typeof import("../lib/auth");
+type DbModule = typeof import("../lib/db");
+type PasswordModule = typeof import("../lib/password");
+type SecurityModule = typeof import("../lib/api-security");
+type PrismaModule = typeof import("../lib/prisma");
+type LoginRoute = typeof import("../app/api/auth/login/route");
+type MeRoute = typeof import("../app/api/auth/me/route");
+type AdminUsersRoute = typeof import("../app/api/admin/users/route");
+type AdminUserIdRoute = typeof import("../app/api/admin/users/[id]/route");
+type CitizenReportsRoute = typeof import("../app/api/citizen-reports/route");
+type CitizenReportIdRoute = typeof import("../app/api/citizen-reports/[id]/route");
+
+let authMod: AuthModule;
+let dbMod: DbModule;
+let passwordMod: PasswordModule;
+let securityMod: SecurityModule;
+let prismaMod: PrismaModule;
+let loginRoute: LoginRoute;
+let meRoute: MeRoute;
+let adminUsersRoute: AdminUsersRoute;
+let adminUserIdRoute: AdminUserIdRoute;
+let citizenReportsRoute: CitizenReportsRoute;
+let citizenReportIdRoute: CitizenReportIdRoute;
+
+const TEST_JWT_SECRET = "postgres-integration-test-jwt-secret-32chars!!";
+const RUN_TAG = `p11_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+const mutableEnv = process.env as Record<string, string | undefined>;
+
+const origJwtSecret = mutableEnv.JWT_SECRET;
+const origDatabaseUrl = mutableEnv.DATABASE_URL;
+const origNodeEnv = mutableEnv.NODE_ENV;
+
+const createdUserIds: string[] = [];
+const createdReportIds: string[] = [];
+
+function trackUserId(id: string | undefined | null) {
+  if (id && !createdUserIds.includes(id)) {
+    createdUserIds.push(id);
+  }
+}
+
+function trackReportId(id: string | undefined | null) {
+  if (id && !createdReportIds.includes(id)) {
+    createdReportIds.push(id);
+  }
+}
+
+function makeNextRequest(
+  urlPath: string,
+  options: {
+    method?: string;
+    token?: string;
+    body?: unknown;
+    headers?: Record<string, string>;
+  } = {},
+): NextRequest {
+  const headers = new Headers(options.headers || {});
+  if (options.token) {
+    headers.set("cookie", `${authMod.SESSION_COOKIE_NAME}=${options.token}`);
+  }
+  let body: string | undefined;
+  if (options.body !== undefined) {
+    body = JSON.stringify(options.body);
+    if (!headers.has("content-type")) {
+      headers.set("content-type", "application/json");
+    }
+  }
+  return new NextRequest(`http://localhost:3000${urlPath}`, {
+    method: options.method || "GET",
+    headers,
+    body,
+  });
+}
+
+function loadDotEnvIfNeeded(projectRoot: string) {
+  if (mutableEnv.DATABASE_URL?.trim()) return;
+  const envPath = path.join(projectRoot, ".env");
+  const loadEnvFile = (process as unknown as { loadEnvFile?: (filePath?: string) => void }).loadEnvFile;
+  if (fs.existsSync(envPath) && typeof loadEnvFile === "function") {
+    loadEnvFile(envPath);
+  }
+}
+
+function verifyDedicatedTestDatabaseEnv(): void {
+  if (mutableEnv.RUN_POSTGRES_INTEGRATION_TESTS !== "1") {
+    throw new Error(
+      "Refusing to run PostgreSQL integration tests without explicit opt-in RUN_POSTGRES_INTEGRATION_TESTS=1.",
+    );
+  }
+
+  if (
+    mutableEnv.VERCEL_ENV === "production" ||
+    mutableEnv.APP_ENV === "production" ||
+    mutableEnv.RENDER === "true"
+  ) {
+    throw new Error("Refusing to run integration tests in a production deployment environment.");
+  }
+
+  const rawUrl = mutableEnv.DATABASE_URL?.trim() || "";
+  if (!rawUrl) {
+    throw new Error("Refusing to run PostgreSQL integration tests: DATABASE_URL is not configured.");
+  }
+  if (
+    rawUrl.includes("ep-sample-123456") ||
+    rawUrl.includes("user:password@") ||
+    rawUrl === "your_database_url_here" ||
+    rawUrl.includes("placeholder")
+  ) {
+    throw new Error("Refusing to run PostgreSQL integration tests against a placeholder URL.");
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error("Refusing to run PostgreSQL integration tests: DATABASE_URL is not a valid URL.");
+  }
+
+  if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+    throw new Error("Refusing to run PostgreSQL integration tests: unsupported database protocol.");
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const dbName = parsed.pathname.replace(/^\/+/, "").toLowerCase();
+  if (
+    /(^|[._-])(prod|production)([._-]|$)/i.test(host) ||
+    /(^|[._-])(prod|production)([._-]|$)/i.test(dbName)
+  ) {
+    throw new Error("Refusing to run integration tests against a database named for production.");
+  }
+
+  const explicitProject = mutableEnv.POSTGRES_TEST_PROJECT?.trim();
+  if (explicitProject && explicitProject !== "smart-tiruppur-test") {
+    throw new Error("Refusing to run integration tests: POSTGRES_TEST_PROJECT mismatch.");
+  }
+
+  const isSupabaseHost =
+    host.endsWith(".supabase.co") || host.endsWith(".pooler.supabase.com");
+  const isLocalHost = host === "localhost" || host === "127.0.0.1";
+  if (!isSupabaseHost && !isLocalHost && explicitProject !== "smart-tiruppur-test") {
+    throw new Error(
+      "Refusing to run integration tests: target host is not recognized as the dedicated smart-tiruppur-test database.",
+    );
+  }
+}
+
+describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", () => {
+  let adminToken = "";
+  let citizenAId = "";
+  let citizenAEmail = "";
+  let citizenAToken = "";
+  let citizenBId = "";
+  let citizenBEmail = "";
+  let citizenBToken = "";
+  let regulatorId = "";
+  let regulatorToken = "";
+  let reportAId = "";
+  let reportTitleA = "";
+
+  before(async () => {
+    const projectRoot = process.cwd();
+    const buildRoot = path.resolve(__dirname, "..");
+
+    loadDotEnvIfNeeded(projectRoot);
+    verifyDedicatedTestDatabaseEnv();
+
+    mutableEnv.JWT_SECRET = TEST_JWT_SECRET;
+
+    const moduleInternals = Module as unknown as {
+      _resolveFilename: (
+        request: string,
+        parent: NodeModule | undefined,
+        isMain: boolean,
+        options?: unknown,
+      ) => string;
+    };
+    const origResolve = moduleInternals._resolveFilename;
+    moduleInternals._resolveFilename = function (request, parent, isMain, options) {
+      if (request.startsWith("@/")) {
+        const mapped = path.join(buildRoot, request.slice(2));
+        return origResolve.call(this, mapped, parent, isMain, options);
+      }
+      if (request.startsWith(projectRoot) && !request.includes("node_modules")) {
+        const rel = path.relative(projectRoot, request);
+        return origResolve.call(this, path.join(buildRoot, rel), parent, isMain, options);
+      }
+      return origResolve.call(this, request, parent, isMain, options);
+    };
+
+    authMod = await import("../lib/auth");
+    dbMod = await import("../lib/db");
+    passwordMod = await import("../lib/password");
+    securityMod = await import("../lib/api-security");
+    prismaMod = await import("../lib/prisma");
+    loginRoute = await import("../app/api/auth/login/route");
+    meRoute = await import("../app/api/auth/me/route");
+    adminUsersRoute = await import("../app/api/admin/users/route");
+    adminUserIdRoute = await import("../app/api/admin/users/[id]/route");
+    citizenReportsRoute = await import("../app/api/citizen-reports/route");
+    citizenReportIdRoute = await import("../app/api/citizen-reports/[id]/route");
+
+    // Read-only verification that target PostgreSQL has the expected schema migrations applied
+    const dbCheck = await prismaMod.prisma.$queryRaw<Array<{ db_name: string }>>`
+      SELECT current_database() AS db_name
+    `;
+    assert.ok(dbCheck[0]?.db_name);
+
+    const migrations = await prismaMod.prisma.$queryRaw<Array<{ migration_name: string }>>`
+      SELECT migration_name
+      FROM "_prisma_migrations"
+      WHERE finished_at IS NOT NULL
+    `;
+    const applied = new Set(migrations.map((m) => m.migration_name));
+    assert.equal(applied.has("20260910234500_init_postgresql"), true);
+    assert.equal(applied.has("20261007195000_alert_ledger"), true);
+
+    securityMod.loginIpLimiter.clear();
+    securityMod.loginAccountFailureLimiter.clear();
+    securityMod.loginGlobalEmailFailureLimiter.clear();
+    securityMod.citizenReportWriteLimiter.clear();
+    securityMod.apiGeneralLimiter.clear();
+
+    // Seed an isolated Admin and Regulator for this test run only
+    const sharedHash = await passwordMod.hashPassword("IntegrationPass2026!");
+    const adminUser = await dbMod.db.user.create({
+      data: {
+        name: `Test Admin ${RUN_TAG}`,
+        email: `admin.${RUN_TAG}@integration.smarttiruppur.local`,
+        passwordHash: sharedHash,
+        role: "ADMIN",
+        organization: "Integration Test Admin",
+        active: true,
+      },
+    });
+    trackUserId(adminUser.id);
+    adminToken = await authMod.createSessionToken({
+      id: adminUser.id,
+      name: adminUser.name,
+      email: adminUser.email,
+      role: adminUser.role,
+      industryUnitId: adminUser.industryUnitId,
+      organization: adminUser.organization,
+    });
+
+    const regulatorUser = await dbMod.db.user.create({
+      data: {
+        name: `Test Regulator ${RUN_TAG}`,
+        email: `regulator.${RUN_TAG}@integration.smarttiruppur.local`,
+        passwordHash: sharedHash,
+        role: "REGULATOR",
+        organization: "Integration Test TNPCB",
+        active: true,
+      },
+    });
+    trackUserId(regulatorUser.id);
+    regulatorId = regulatorUser.id;
+    regulatorToken = await authMod.createSessionToken({
+      id: regulatorUser.id,
+      name: regulatorUser.name,
+      email: regulatorUser.email,
+      role: regulatorUser.role,
+      industryUnitId: regulatorUser.industryUnitId,
+      organization: regulatorUser.organization,
+    });
+  });
+
+  after(async () => {
+    let cleanupError: unknown = null;
+    try {
+      if (prismaMod?.prisma) {
+        if (createdReportIds.length > 0) {
+          await prismaMod.prisma.citizenReport.deleteMany({
+            where: { id: { in: createdReportIds } },
+          });
+        }
+        if (createdUserIds.length > 0) {
+          await prismaMod.prisma.user.deleteMany({
+            where: { id: { in: createdUserIds } },
+          });
+        }
+
+        const remainingReports =
+          createdReportIds.length > 0
+            ? await prismaMod.prisma.citizenReport.count({
+                where: { id: { in: createdReportIds } },
+              })
+            : 0;
+        const remainingUsers =
+          createdUserIds.length > 0
+            ? await prismaMod.prisma.user.count({
+                where: { id: { in: createdUserIds } },
+              })
+            : 0;
+        const remainingHistory =
+          createdReportIds.length > 0
+            ? await prismaMod.prisma.reportStatusHistory.count({
+                where: { reportId: { in: createdReportIds } },
+              })
+            : 0;
+
+        assert.equal(remainingReports, 0, "Created test reports must be cleaned up");
+        assert.equal(remainingUsers, 0, "Created test users must be cleaned up");
+        assert.equal(remainingHistory, 0, "Cascade history rows must be cleaned up");
+      }
+    } catch (err) {
+      cleanupError = err;
+      console.error(
+        `Phase 1.1 cleanup failure for reportIds=[${createdReportIds.join(",")}] userIds=[${createdUserIds.join(",")}]`,
+      );
+    } finally {
+      if (prismaMod?.prisma) {
+        await prismaMod.prisma.$disconnect();
+      }
+      if (origNodeEnv === undefined) delete mutableEnv.NODE_ENV;
+      else mutableEnv.NODE_ENV = origNodeEnv;
+      if (origJwtSecret === undefined) delete mutableEnv.JWT_SECRET;
+      else mutableEnv.JWT_SECRET = origJwtSecret;
+      if (origDatabaseUrl === undefined) delete mutableEnv.DATABASE_URL;
+      else mutableEnv.DATABASE_URL = origDatabaseUrl;
+    }
+
+    if (cleanupError) {
+      throw cleanupError;
+    }
+  });
+
+  it("1. User creation and retrieval against real PostgreSQL", async () => {
+    citizenAEmail = `citizen.a.${RUN_TAG}@integration.smarttiruppur.local`;
+    citizenBEmail = `citizen.b.${RUN_TAG}@integration.smarttiruppur.local`;
+
+    const createRes = await adminUsersRoute.POST(
+      makeNextRequest("/api/admin/users", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: `Citizen A ${RUN_TAG}`,
+          email: `  ${citizenAEmail.toUpperCase()}  `,
+          password: "CitizenPass2026!",
+          role: "CITIZEN",
+          organization: "Civic Forum Test",
+        },
+      }),
+    );
+    assert.equal(createRes.status, 201);
+    const createJson = await createRes.json();
+    assert.equal(createJson.success, true);
+    assert.equal(createJson.user.email, citizenAEmail);
+    assert.equal("passwordHash" in createJson.user, false);
+
+    citizenAId = createJson.user.id;
+    trackUserId(citizenAId);
+
+    const pgUser = await prismaMod.prisma.user.findUnique({ where: { id: citizenAId } });
+    assert.ok(pgUser);
+    assert.equal(pgUser.email, citizenAEmail);
+    assert.equal(pgUser.active, true);
+
+    const listRes = await adminUsersRoute.GET(
+      makeNextRequest("/api/admin/users", { token: adminToken }),
+    );
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    const listedUser = listJson.users.find((u: { id: string }) => u.id === citizenAId);
+    assert.ok(listedUser);
+    assert.equal("passwordHash" in listedUser, false);
+
+    const loginRes = await loginRoute.POST(
+      makeNextRequest("/api/auth/login", {
+        method: "POST",
+        headers: { "x-forwarded-for": "198.51.100.21" },
+        body: { email: citizenAEmail, password: "CitizenPass2026!" },
+      }),
+    );
+    assert.equal(loginRes.status, 200);
+    const setCookie = loginRes.headers.get("set-cookie") || "";
+    const match = setCookie.match(new RegExp(`${authMod.SESSION_COOKIE_NAME}=([^;]+)`));
+    assert.ok(match);
+    citizenAToken = match[1];
+
+    const meRes = await meRoute.GET(
+      makeNextRequest("/api/auth/me", { token: citizenAToken }),
+    );
+    assert.equal(meRes.status, 200);
+    assert.equal((await meRes.json()).user.id, citizenAId);
+
+    // Create second isolated Citizen user for ownership isolation checks
+    const citB = await dbMod.db.user.create({
+      data: {
+        name: `Citizen B ${RUN_TAG}`,
+        email: citizenBEmail,
+        passwordHash: await passwordMod.hashPassword("CitizenPass2026!"),
+        role: "CITIZEN",
+        organization: "River Watch Test",
+        active: true,
+      },
+    });
+    citizenBId = citB.id;
+    trackUserId(citizenBId);
+    citizenBToken = await authMod.createSessionToken({
+      id: citB.id,
+      name: citB.name,
+      email: citB.email,
+      role: citB.role,
+      industryUnitId: citB.industryUnitId,
+      organization: citB.organization,
+    });
+  });
+
+  it("2. Duplicate email rejection using real PostgreSQL uniqueness and Prisma P2002", async () => {
+    const hash = await passwordMod.hashPassword("AnotherPass2026!");
+
+    // Direct PostgreSQL insert must throw P2002 without silent fallback
+    await assert.rejects(
+      () =>
+        dbMod.db.user.create({
+          data: {
+            name: "Duplicate Direct",
+            email: citizenAEmail.toUpperCase(),
+            passwordHash: hash,
+            role: "CITIZEN",
+          },
+        }),
+      (err: unknown) =>
+        typeof err === "object" &&
+        err !== null &&
+        (err as { code?: unknown }).code === "P2002",
+    );
+
+    // Route pre-check rejection returns clean 400
+    const dupRouteRes = await adminUsersRoute.POST(
+      makeNextRequest("/api/admin/users", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: "Duplicate Route",
+          email: citizenAEmail,
+          password: "AnotherPass2026!",
+          role: "CITIZEN",
+        },
+      }),
+    );
+    assert.equal(dupRouteRes.status, 400);
+
+    // Concurrent race hitting Prisma P2002 directly must return controlled 409/400 (never 500)
+    const raceEmail = `race.${RUN_TAG}@integration.smarttiruppur.local`;
+    const [r1, r2] = await Promise.all([
+      adminUsersRoute.POST(
+        makeNextRequest("/api/admin/users", {
+          method: "POST",
+          token: adminToken,
+          body: {
+            name: "Race User 1",
+            email: raceEmail,
+            password: "RacePassword2026!",
+            role: "CITIZEN",
+          },
+        }),
+      ),
+      adminUsersRoute.POST(
+        makeNextRequest("/api/admin/users", {
+          method: "POST",
+          token: adminToken,
+          body: {
+            name: "Race User 2",
+            email: raceEmail,
+            password: "RacePassword2026!",
+            role: "CITIZEN",
+          },
+        }),
+      ),
+    ]);
+
+    const raceBodies = await Promise.all([r1.json(), r2.json()]);
+    for (const b of raceBodies) {
+      if (b?.user?.id) trackUserId(b.user.id);
+    }
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    assert.equal(statuses[0], 201);
+    assert.ok(statuses[1] === 400 || statuses[1] === 409, `Expected 400 or 409, got ${statuses[1]}`);
+  });
+
+  it("3. User deactivation and persistence across DB-backed session validation", async () => {
+    const tempEmail = `deact.${RUN_TAG}@integration.smarttiruppur.local`;
+    const tempUser = await dbMod.db.user.create({
+      data: {
+        name: `Deactivate Target ${RUN_TAG}`,
+        email: tempEmail,
+        passwordHash: await passwordMod.hashPassword("DeactivatePass2026!"),
+        role: "CITIZEN",
+        active: true,
+      },
+    });
+    trackUserId(tempUser.id);
+
+    const tempToken = await authMod.createSessionToken({
+      id: tempUser.id,
+      name: tempUser.name,
+      email: tempUser.email,
+      role: tempUser.role,
+      industryUnitId: tempUser.industryUnitId,
+      organization: tempUser.organization,
+    });
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: tempToken }))).status,
+      200,
+    );
+
+    const patchRes = await adminUserIdRoute.PATCH(
+      makeNextRequest(`/api/admin/users/${tempUser.id}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { active: false },
+      }),
+      { params: Promise.resolve({ id: tempUser.id }) },
+    );
+    assert.equal(patchRes.status, 200);
+    assert.equal((await patchRes.json()).user.active, false);
+
+    const pgRow = await prismaMod.prisma.user.findUnique({ where: { id: tempUser.id } });
+    assert.equal(pgRow?.active, false);
+
+    // Existing valid JWT is immediately rejected via PostgreSQL active check
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: tempToken }))).status,
+      401,
+    );
+
+    const blockedLogin = await loginRoute.POST(
+      makeNextRequest("/api/auth/login", {
+        method: "POST",
+        headers: { "x-forwarded-for": "198.51.100.22" },
+        body: { email: tempEmail, password: "DeactivatePass2026!" },
+      }),
+    );
+    assert.equal(blockedLogin.status, 403);
+  });
+
+  it("4. Nonexistent user handling and Prisma P2025", async () => {
+    const missingId = `usr_missing_${RUN_TAG}`;
+
+    await assert.rejects(
+      () =>
+        prismaMod.prisma.user.update({
+          where: { id: missingId },
+          data: { name: "No One" },
+        }),
+      (err: unknown) =>
+        typeof err === "object" &&
+        err !== null &&
+        (err as { code?: unknown }).code === "P2025",
+    );
+
+    assert.equal(await dbMod.db.user.findUnique({ where: { id: missingId } }), null);
+    assert.equal(
+      await dbMod.db.user.update({ where: { id: missingId }, data: { name: "No One" } }),
+      null,
+    );
+    assert.equal(await dbMod.db.user.delete({ where: { id: missingId } }), null);
+
+    const patchRes = await adminUserIdRoute.PATCH(
+      makeNextRequest(`/api/admin/users/${missingId}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { name: "Updated" },
+      }),
+      { params: Promise.resolve({ id: missingId }) },
+    );
+    assert.equal(patchRes.status, 404);
+
+    const deleteRes = await adminUserIdRoute.DELETE(
+      makeNextRequest(`/api/admin/users/${missingId}`, {
+        method: "DELETE",
+        token: adminToken,
+      }),
+      { params: Promise.resolve({ id: missingId }) },
+    );
+    assert.equal(deleteRes.status, 404);
+  });
+
+  it("5. Citizen report creation, retrieval, and ownership scoping in PostgreSQL", async () => {
+    reportTitleA = `Integration Dye Report ${RUN_TAG}`;
+    const postRes = await citizenReportsRoute.POST(
+      makeNextRequest("/api/citizen-reports", {
+        method: "POST",
+        token: citizenAToken,
+        body: {
+          title: reportTitleA,
+          pollutionType: "Water Pollution",
+          locationDescription: `Noyyal Bank ${RUN_TAG}`,
+          description: "PostgreSQL integration verification test citizen report.",
+          latitude: 11.1085,
+          longitude: 77.3411,
+        },
+      }),
+    );
+    assert.equal(postRes.status, 201);
+    const postJson = await postRes.json();
+    reportAId = postJson.report.id;
+    trackReportId(reportAId);
+    assert.equal(postJson.report.reporterId, citizenAId);
+    assert.equal(postJson.report.status, "SUBMITTED");
+
+    const pgReport = await prismaMod.prisma.citizenReport.findUnique({
+      where: { id: reportAId },
+    });
+    assert.ok(pgReport);
+    assert.equal(pgReport.title, reportTitleA);
+    assert.equal(pgReport.reporterId, citizenAId);
+
+    const citAListRes = await citizenReportsRoute.GET(
+      makeNextRequest("/api/citizen-reports", { token: citizenAToken }),
+    );
+    assert.equal(citAListRes.status, 200);
+    const citAList = await citAListRes.json();
+    const ownReport = citAList.reports.find((r: { id: string }) => r.id === reportAId);
+    assert.ok(ownReport);
+    assert.equal("reporterEmail" in ownReport, false);
+
+    const citBListRes = await citizenReportsRoute.GET(
+      makeNextRequest("/api/citizen-reports", { token: citizenBToken }),
+    );
+    assert.equal(citBListRes.status, 200);
+    const citBList = await citBListRes.json();
+    assert.equal(
+      citBList.reports.some((r: { id: string }) => r.id === reportAId),
+      false,
+    );
+
+    const regListRes = await citizenReportsRoute.GET(
+      makeNextRequest("/api/citizen-reports", { token: regulatorToken }),
+    );
+    assert.equal(regListRes.status, 200);
+    const regList = await regListRes.json();
+    assert.equal(
+      regList.reports.some((r: { id: string }) => r.id === reportAId),
+      true,
+    );
+  });
+
+  it("6. Report status history persistence in PostgreSQL", async () => {
+    const patch1 = await citizenReportIdRoute.PATCH(
+      makeNextRequest(`/api/citizen-reports/${reportAId}`, {
+        method: "PATCH",
+        token: regulatorToken,
+        body: { status: "UNDER_REVIEW", notes: `Reviewing ${RUN_TAG}` },
+      }),
+      { params: Promise.resolve({ id: reportAId }) },
+    );
+    assert.equal(patch1.status, 200);
+    assert.equal((await patch1.json()).report.status, "UNDER_REVIEW");
+
+    const patch2 = await citizenReportIdRoute.PATCH(
+      makeNextRequest(`/api/citizen-reports/${reportAId}`, {
+        method: "PATCH",
+        token: regulatorToken,
+        body: { status: "RESOLVED", notes: `Resolved ${RUN_TAG}` },
+      }),
+      { params: Promise.resolve({ id: reportAId }) },
+    );
+    assert.equal(patch2.status, 200);
+    assert.equal((await patch2.json()).report.status, "RESOLVED");
+
+    const history = await prismaMod.prisma.reportStatusHistory.findMany({
+      where: { reportId: reportAId },
+      orderBy: { createdAt: "asc" },
+    });
+    assert.equal(history.length, 3);
+    assert.deepEqual(
+      history.map((h) => h.status),
+      ["SUBMITTED", "UNDER_REVIEW", "RESOLVED"],
+    );
+    assert.equal(history[1].notes, `Reviewing ${RUN_TAG}`);
+    assert.equal(history[2].notes, `Resolved ${RUN_TAG}`);
+  });
+
+  it("7. Foreign-key restriction (P2003) when deleting a user who owns citizen reports", async () => {
+    await assert.rejects(
+      () => dbMod.db.user.delete({ where: { id: citizenAId } }),
+      (err: unknown) =>
+        typeof err === "object" &&
+        err !== null &&
+        (err as { code?: unknown }).code === "P2003",
+    );
+
+    const deleteRes = await adminUserIdRoute.DELETE(
+      makeNextRequest(`/api/admin/users/${citizenAId}`, {
+        method: "DELETE",
+        token: adminToken,
+      }),
+      { params: Promise.resolve({ id: citizenAId }) },
+    );
+    assert.equal(deleteRes.status, 409);
+
+    assert.ok(await prismaMod.prisma.user.findUnique({ where: { id: citizenAId } }));
+    assert.ok(await prismaMod.prisma.citizenReport.findUnique({ where: { id: reportAId } }));
+  });
+
+  it("8. Persistence across Prisma client disconnect and fresh reconnection", async () => {
+    await prismaMod.prisma.$disconnect();
+
+    const fetchedUser = await dbMod.db.user.findUnique({ where: { id: citizenAId } });
+    assert.ok(fetchedUser);
+    assert.equal(fetchedUser.email, citizenAEmail);
+
+    const fetchedReport = await dbMod.db.citizenReport.findUnique({
+      where: { id: reportAId },
+    });
+    assert.ok(fetchedReport);
+    assert.equal(fetchedReport.title, reportTitleA);
+    assert.equal(fetchedReport.status, "RESOLVED");
+    assert.equal(fetchedReport.statusHistory.length, 3);
+
+    const freshClient = new PrismaClient();
+    try {
+      const freshReport = await freshClient.citizenReport.findUnique({
+        where: { id: reportAId },
+        include: { statusHistory: { orderBy: { createdAt: "asc" } } },
+      });
+      assert.ok(freshReport);
+      assert.equal(freshReport.reporterId, citizenAId);
+      assert.equal(freshReport.statusHistory.length, 3);
+    } finally {
+      await freshClient.$disconnect();
+    }
+  });
+
+  it("9. Database outage fails closed (503) in an isolated child process and recovers cleanly", async () => {
+    const buildRoot = path.resolve(__dirname, "..");
+    const childScript = `
+      const assert = require("node:assert/strict");
+      const Module = require("node:module");
+      const path = require("node:path");
+      const { NextRequest } = require("next/server");
+
+      const buildRoot = ${JSON.stringify(buildRoot)};
+      const origResolve = Module._resolveFilename;
+      Module._resolveFilename = function (request, parent, isMain, options) {
+        if (request.startsWith("@/")) {
+          return origResolve.call(this, path.join(buildRoot, request.slice(2)), parent, isMain, options);
+        }
+        return origResolve.call(this, request, parent, isMain, options);
+      };
+
+      (async () => {
+        const auth = require(path.join(buildRoot, "lib/auth"));
+        const db = require(path.join(buildRoot, "lib/db"));
+        const login = require(path.join(buildRoot, "app/api/auth/login/route"));
+        const me = require(path.join(buildRoot, "app/api/auth/me/route"));
+        const reports = require(path.join(buildRoot, "app/api/citizen-reports/route"));
+        const prismaMod = require(path.join(buildRoot, "lib/prisma"));
+
+        const token = await auth.createSessionToken({
+          id: ${JSON.stringify(citizenAId)},
+          name: "Outage Test",
+          email: ${JSON.stringify(citizenAEmail)},
+          role: "CITIZEN",
+          industryUnitId: null,
+          organization: null,
+        });
+
+        await assert.rejects(
+          () => db.db.user.findUnique({ where: { id: ${JSON.stringify(citizenAId)} } }),
+          (err) => err instanceof db.DatabaseUnavailableError,
+        );
+        await assert.rejects(
+          () => db.db.citizenReport.findMany(),
+          (err) => err instanceof db.DatabaseUnavailableError,
+        );
+
+        const loginRes = await login.POST(
+          new NextRequest("http://localhost:3000/api/auth/login", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email: ${JSON.stringify(citizenAEmail)}, password: "CitizenPass2026!" }),
+          }),
+        );
+        assert.equal(loginRes.status, 503);
+        const loginErr = await loginRes.json();
+        assert.equal(loginErr.error.includes("127.0.0.1"), false);
+        assert.equal(loginErr.error.includes("59999"), false);
+
+        const meRes = await me.GET(
+          new NextRequest("http://localhost:3000/api/auth/me", {
+            headers: { cookie: auth.SESSION_COOKIE_NAME + "=" + token },
+          }),
+        );
+        assert.equal(meRes.status, 503);
+
+        const repRes = await reports.GET(
+          new NextRequest("http://localhost:3000/api/citizen-reports", {
+            headers: { cookie: auth.SESSION_COOKIE_NAME + "=" + token },
+          }),
+        );
+        assert.equal(repRes.status, 503);
+
+        await prismaMod.prisma.$disconnect();
+      })().catch((err) => {
+        console.error(err);
+        process.exit(1);
+      });
+    `;
+
+    const childRes = spawnSync(process.execPath, ["-e", childScript], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        NODE_ENV: "production",
+        DATABASE_URL: "postgresql://outage:outage@127.0.0.1:59999/unavailable?connect_timeout=1",
+        JWT_SECRET: TEST_JWT_SECRET,
+      },
+      encoding: "utf8",
+      timeout: 30000,
+    });
+    assert.equal(
+      childRes.status,
+      0,
+      `Isolated outage child process failed (exit=${childRes.status}): ${childRes.stderr}`,
+    );
+
+    // Parent process DB connection remains untouched and continues operating cleanly
+    const recoveryRes = await citizenReportsRoute.GET(
+      makeNextRequest("/api/citizen-reports", { token: citizenAToken }),
+    );
+    assert.equal(recoveryRes.status, 200);
+    const recoveryJson = await recoveryRes.json();
+    assert.equal(
+      recoveryJson.reports.some((r: { id: string }) => r.id === reportAId),
+      true,
+    );
+    assert.ok(regulatorId);
+  });
+});
