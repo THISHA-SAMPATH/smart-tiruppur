@@ -35,6 +35,7 @@ export class E2EUserRegistry {
   public readonly runTag: string;
   private readonly prisma: PrismaClient;
   private readonly createdUserIds: string[] = [];
+  private readonly createdReportIds: string[] = [];
   private seq = 0;
 
   constructor(runLabel = "auth") {
@@ -45,8 +46,24 @@ export class E2EUserRegistry {
     this.prisma = new PrismaClient();
   }
 
+  get client(): PrismaClient {
+    return this.prisma;
+  }
+
   async verifyTargetDatabase(): Promise<void> {
     await verifyDedicatedTestDatabaseConnection();
+  }
+
+  trackUserId(id: string | undefined | null): void {
+    if (id && !this.createdUserIds.includes(id)) {
+      this.createdUserIds.push(id);
+    }
+  }
+
+  trackReportId(id: string | undefined | null): void {
+    if (id && !this.createdReportIds.includes(id)) {
+      this.createdReportIds.push(id);
+    }
   }
 
   async createUser(options: CreateTestUserOptions): Promise<CreatedTestUser> {
@@ -70,7 +87,7 @@ export class E2EUserRegistry {
         active: options.active ?? true,
       },
     });
-    this.createdUserIds.push(created.id);
+    this.trackUserId(created.id);
 
     return {
       id: created.id,
@@ -88,26 +105,52 @@ export class E2EUserRegistry {
     return [...this.createdUserIds];
   }
 
+  getTrackedReportIds(): readonly string[] {
+    return [...this.createdReportIds];
+  }
+
   async cleanup(): Promise<void> {
     let cleanupErr: unknown = null;
     try {
+      if (this.createdReportIds.length > 0) {
+        await this.prisma.citizenReport.deleteMany({
+          where: { id: { in: this.createdReportIds } },
+        });
+        const remainingReports = await this.prisma.citizenReport.count({
+          where: { id: { in: this.createdReportIds } },
+        });
+        const remainingHistory = await this.prisma.reportStatusHistory.count({
+          where: { reportId: { in: this.createdReportIds } },
+        });
+        assert.equal(
+          remainingReports,
+          0,
+          `Expected 0 remaining E2E reports after cleanup, found ${remainingReports}`,
+        );
+        assert.equal(
+          remainingHistory,
+          0,
+          `Expected 0 remaining E2E status history rows after cleanup, found ${remainingHistory}`,
+        );
+      }
+
       if (this.createdUserIds.length > 0) {
         await this.prisma.user.deleteMany({
           where: { id: { in: this.createdUserIds } },
         });
-        const remaining = await this.prisma.user.count({
+        const remainingUsers = await this.prisma.user.count({
           where: { id: { in: this.createdUserIds } },
         });
         assert.equal(
-          remaining,
+          remainingUsers,
           0,
-          `Expected 0 remaining E2E test users after cleanup, found ${remaining}`,
+          `Expected 0 remaining E2E test users after cleanup, found ${remainingUsers}`,
         );
       }
     } catch (err) {
       cleanupErr = err;
       console.error(
-        `E2E cleanup failure for userIds=[${this.createdUserIds.join(",")}]`,
+        `E2E cleanup failure for reportIds=[${this.createdReportIds.join(",")}] userIds=[${this.createdUserIds.join(",")}]`,
       );
     } finally {
       await this.prisma.$disconnect();
@@ -207,8 +250,12 @@ export async function withIsolatedContext(
   browser: Browser,
   fn: (page: Page) => Promise<void>,
   viewport: { width: number; height: number } = { width: 1280, height: 800 },
+  storageState?: Awaited<ReturnType<import("@playwright/test").BrowserContext["storageState"]>>,
 ): Promise<void> {
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({
+    viewport,
+    ...(storageState ? { storageState } : {}),
+  });
   const page = await context.newPage();
   await restrictBrowserToLocalhost(page);
   try {
