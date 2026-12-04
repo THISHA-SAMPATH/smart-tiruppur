@@ -36,6 +36,11 @@ export const loginAccountFailureLimiter = createRateLimiter({
   maxRequests: 5,
 });
 
+export const loginGlobalEmailFailureLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 10,
+});
+
 export const citizenReportWriteLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   maxRequests: 20,
@@ -75,13 +80,20 @@ export function parseCookieToken(cookieHeader: string | null, cookieName: string
 }
 
 export function getClientIp(request: Request): string {
+  const vercelForwarded = request.headers.get("x-vercel-forwarded-for");
+  if (vercelForwarded) {
+    const first = vercelForwarded.split(",")[0]?.trim();
+    if (first) return first.slice(0, 100);
+  }
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp.slice(0, 100);
+  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
+  if (cfIp) return cfIp.slice(0, 100);
   const forwarded = request.headers.get("x-forwarded-for");
   if (forwarded) {
     const first = forwarded.split(",")[0]?.trim();
     if (first) return first.slice(0, 100);
   }
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp.slice(0, 100);
   return "unknown";
 }
 

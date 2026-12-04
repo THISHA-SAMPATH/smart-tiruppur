@@ -7,6 +7,7 @@ import {
   getClientIp,
   isValidEmailFormat,
   loginAccountFailureLimiter,
+  loginGlobalEmailFailureLimiter,
   loginIpLimiter,
   parseJsonBody,
   rateLimitExceededResponse,
@@ -49,9 +50,14 @@ export async function POST(request: Request) {
     }
 
     const accountKey = `login_acct:${clientIp}:${normalizedEmail}`;
+    const globalEmailKey = `login_email:${normalizedEmail}`;
     const accountCheck = loginAccountFailureLimiter.check(accountKey);
     if (!accountCheck.allowed) {
       return rateLimitExceededResponse(accountCheck.retryAfterSeconds);
+    }
+    const globalEmailCheck = loginGlobalEmailFailureLimiter.check(globalEmailKey);
+    if (!globalEmailCheck.allowed) {
+      return rateLimitExceededResponse(globalEmailCheck.retryAfterSeconds);
     }
 
     const user = await db.user.findUnique({
@@ -60,6 +66,7 @@ export async function POST(request: Request) {
 
     if (!user) {
       loginAccountFailureLimiter.consume(accountKey);
+      loginGlobalEmailFailureLimiter.consume(globalEmailKey);
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 },
@@ -68,6 +75,7 @@ export async function POST(request: Request) {
 
     if (!user.active) {
       loginAccountFailureLimiter.consume(accountKey);
+      loginGlobalEmailFailureLimiter.consume(globalEmailKey);
       return NextResponse.json(
         { error: "This user account has been deactivated." },
         { status: 403 },
@@ -77,6 +85,7 @@ export async function POST(request: Request) {
     const isMatch = await comparePassword(rawPassword, user.passwordHash);
     if (!isMatch) {
       loginAccountFailureLimiter.consume(accountKey);
+      loginGlobalEmailFailureLimiter.consume(globalEmailKey);
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 },
@@ -84,6 +93,7 @@ export async function POST(request: Request) {
     }
 
     loginAccountFailureLimiter.resetKey(accountKey);
+    loginGlobalEmailFailureLimiter.resetKey(globalEmailKey);
 
     const userPayload = {
       id: user.id,
