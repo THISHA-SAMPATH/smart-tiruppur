@@ -7,7 +7,9 @@ const CONTENT_SECURITY_POLICY = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob: https:",
-  "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
+  isProduction
+    ? "connect-src 'self' https:"
+    : "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
   "worker-src 'self' blob: https://unpkg.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",

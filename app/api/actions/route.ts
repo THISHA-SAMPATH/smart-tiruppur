@@ -4,6 +4,7 @@ import { ActionStatus } from "@/lib/actions/types";
 import {
   apiGeneralLimiter,
   applyRateLimit,
+  logServerError,
   parseJsonBody,
   requireApiAuth,
   verifySameOrigin,
@@ -39,7 +40,7 @@ export async function GET(request: NextRequest) {
     const list = actionService.getRecommendations(statusFilter);
     return NextResponse.json(list);
   } catch (error) {
-    console.error("Error in GET /api/actions:", error);
+    logServerError("GET /api/actions", error);
     return NextResponse.json({ error: "Failed to fetch action recommendations" }, { status: 500 });
   }
 }
@@ -91,7 +92,7 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json(updated);
   } catch (error) {
-    console.error("Error in PATCH /api/actions:", error);
+    logServerError("PATCH /api/actions", error);
     return NextResponse.json({ error: "Failed to update recommendation status" }, { status: 500 });
   }
 }

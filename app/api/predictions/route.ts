@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { predictionService } from "@/lib/prediction/service";
 import { PredictionHorizon, TargetMetricType } from "@/lib/prediction/types";
-import { apiGeneralLimiter, applyRateLimit, requireApiAuth } from "@/lib/api-security";
+import {
+  apiGeneralLimiter,
+  applyRateLimit,
+  logServerError,
+  requireApiAuth,
+} from "@/lib/api-security";
 
 export const dynamic = "force-dynamic";
 
@@ -54,7 +59,7 @@ export async function GET(request: NextRequest) {
     const prediction = await predictionService.getPrediction(targetId, targetType, {}, horizon);
     return NextResponse.json(prediction);
   } catch (error) {
-    console.error("Error in GET /api/predictions:", error);
+    logServerError("GET /api/predictions", error);
     return NextResponse.json({ error: "Failed to generate prediction" }, { status: 500 });
   }
 }

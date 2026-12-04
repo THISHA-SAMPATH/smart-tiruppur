@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
+import { DatabaseUnavailableError, db } from "@/lib/db";
 import { comparePassword } from "@/lib/password";
 import { AuthConfigError, createSessionToken, SESSION_COOKIE_NAME } from "@/lib/auth";
 import {
   applyRateLimit,
+  databaseUnavailableResponse,
   getClientIp,
   isValidEmailFormat,
+  logServerError,
   loginAccountFailureLimiter,
   loginGlobalEmailFailureLimiter,
   loginIpLimiter,
@@ -122,13 +124,17 @@ export async function POST(request: Request) {
     return response;
   } catch (error) {
     if (error instanceof AuthConfigError) {
-      console.error("Login API Configuration Error:", error.message);
+      logServerError("POST /api/auth/login", error);
       return NextResponse.json(
         { error: "Authentication service is misconfigured." },
         { status: 500 },
       );
     }
-    console.error("Login API Error:", error);
+    if (error instanceof DatabaseUnavailableError) {
+      logServerError("POST /api/auth/login", error);
+      return databaseUnavailableResponse();
+    }
+    logServerError("POST /api/auth/login", error);
     return NextResponse.json(
       { error: "An error occurred during authentication." },
       { status: 500 },

@@ -35,10 +35,28 @@ export class AuthConfigError extends Error {
   }
 }
 
+const DISALLOWED_PLACEHOLDER_SECRETS = new Set([
+  "your_jwt_secret_key_here",
+  "changeme",
+  "change-me",
+  "secret",
+]);
+
 function getJwtSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (typeof secret !== "string" || secret.trim().length === 0) {
     throw new AuthConfigError();
+  }
+  const trimmed = secret.trim();
+  if (DISALLOWED_PLACEHOLDER_SECRETS.has(trimmed.toLowerCase())) {
+    throw new AuthConfigError(
+      "Server configuration error: JWT_SECRET cannot use a placeholder or default value.",
+    );
+  }
+  if (process.env.NODE_ENV === "production" && trimmed.length < 32) {
+    throw new AuthConfigError(
+      "Server configuration error: JWT_SECRET must be at least 32 characters in production.",
+    );
   }
   return secret;
 }

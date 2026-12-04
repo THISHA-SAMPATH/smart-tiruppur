@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
-import { db, Role, User } from "@/lib/db";
+import { DatabaseUnavailableError, db, Role, User } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
 import {
   ALL_VALID_ROLES,
   apiGeneralLimiter,
   applyRateLimit,
+  databaseUnavailableResponse,
   isValidEmailFormat,
+  logServerError,
   parseJsonBody,
   requireApiAuth,
   sanitizeUser,
@@ -21,8 +23,17 @@ export async function GET(request: Request) {
   const limit = applyRateLimit(apiGeneralLimiter, `admin_users_get:${auth.user.id}`);
   if (limit) return limit;
 
-  const users = await db.user.findMany();
-  return NextResponse.json({ users: users.map((u: User) => sanitizeUser(u)) });
+  try {
+    const users = await db.user.findMany();
+    return NextResponse.json({ users: users.map((u: User) => sanitizeUser(u)) });
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) {
+      logServerError("GET /api/admin/users", error);
+      return databaseUnavailableResponse();
+    }
+    logServerError("GET /api/admin/users", error);
+    return NextResponse.json({ error: "Failed to load users." }, { status: 500 });
+  }
 }
 
 export async function POST(request: Request) {
@@ -120,7 +131,11 @@ export async function POST(request: Request) {
       { status: 201 },
     );
   } catch (error) {
-    console.error("Create User Error:", error);
+    if (error instanceof DatabaseUnavailableError) {
+      logServerError("POST /api/admin/users", error);
+      return databaseUnavailableResponse();
+    }
+    logServerError("POST /api/admin/users", error);
     return NextResponse.json({ error: "Failed to create user." }, { status: 500 });
   }
 }
