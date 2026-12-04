@@ -5,11 +5,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import backdropImg from "@/public/noyyal_green_landscape_backdrop.jpg";
 import { useAuth } from "@/components/AuthProvider";
+import { sanitizeCallbackUrl } from "@/lib/redirect";
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const callbackUrl = searchParams.get("callbackUrl") || "/dashboard";
+  const callbackUrl = sanitizeCallbackUrl(searchParams.get("callbackUrl"));
 
   const { user: currentUser, logout } = useAuth();
   const [email, setEmail] = useState("");

@@ -233,8 +233,19 @@ export async function verifySessionToken(
     }
 
     const now = Math.floor(Date.now() / 1000);
+    const maxTokenTtlSeconds = 60 * 60 * 24 * 30;
+    const maxClockSkewSeconds = 300;
+
     if (exp <= now) {
       return null; // Expired
+    }
+
+    if (typeof iat === "number") {
+      if (iat > now + maxClockSkewSeconds || exp <= iat || exp - iat > maxTokenTtlSeconds) {
+        return null;
+      }
+    } else if (exp - now > maxTokenTtlSeconds) {
+      return null;
     }
 
     return {
