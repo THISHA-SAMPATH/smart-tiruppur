@@ -241,13 +241,13 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
         "PATCH /api/admin/users/[id]",
         adminUserIdRoute.PATCH(
           makeNextRequest("/api/admin/users/usr_1", { method: "PATCH", body: { active: false } }),
-          { params: { id: "usr_1" } },
+          { params: Promise.resolve({ id: "usr_1" }) },
         ),
       ],
       [
         "DELETE /api/admin/users/[id]",
         adminUserIdRoute.DELETE(makeNextRequest("/api/admin/users/usr_1", { method: "DELETE" }), {
-          params: { id: "usr_1" },
+          params: Promise.resolve({ id: "usr_1" }),
         }),
       ],
       ["GET /api/actions", actionsRoute.GET(makeNextRequest("/api/actions"))],
@@ -284,7 +284,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
             method: "PATCH",
             body: { status: "RESOLVED" },
           }),
-          { params: { id: "rep_1" } },
+          { params: Promise.resolve({ id: "rep_1" }) },
         ),
       ],
     ];
@@ -323,7 +323,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
           token,
           body: { role: "ADMIN" },
         }),
-        { params: { id: seededUsers.citizenB.id } },
+        { params: Promise.resolve({ id: seededUsers.citizenB.id }) },
       );
       assert.equal(patchUserRes.status, 403, `${nonAdminKey} PATCH /api/admin/users/[id]`);
 
@@ -332,7 +332,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
           method: "DELETE",
           token,
         }),
-        { params: { id: seededUsers.citizenB.id } },
+        { params: Promise.resolve({ id: seededUsers.citizenB.id }) },
       );
       assert.equal(delUserRes.status, 403, `${nonAdminKey} DELETE /api/admin/users/[id]`);
     }
@@ -379,7 +379,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
             token: seededUsers.citizenA.token,
             body: { status: "RESOLVED" },
           }),
-          { params: { id: "rep_1" } },
+          { params: Promise.resolve({ id: "rep_1" }) },
         )
       ).status,
       403,
@@ -433,7 +433,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
         token: adminToken,
         body: { name: "Updated Officer" },
       }),
-      { params: { id: tempUserId } },
+      { params: Promise.resolve({ id: tempUserId }) },
     );
     assert.equal(patchRes.status, 200);
     const patchJson = await patchRes.json();
@@ -445,7 +445,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
         method: "DELETE",
         token: adminToken,
       }),
-      { params: { id: tempUserId } },
+      { params: Promise.resolve({ id: tempUserId }) },
     );
     assert.equal(delRes.status, 200);
 
@@ -544,7 +544,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
         token: seededUsers.regulator.token,
         body: { status: "UNDER_REVIEW", notes: "Field inspection dispatched" },
       }),
-      { params: { id: jsonA.report.id } },
+      { params: Promise.resolve({ id: jsonA.report.id }) },
     );
     assert.equal(patchReport.status, 200);
     assert.equal((await patchReport.json()).report.status, "UNDER_REVIEW");
@@ -642,7 +642,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
             token: adminToken,
             body: { role: "CITIZEN" },
           }),
-          { params: { id: seededUsers.admin.id } },
+          { params: Promise.resolve({ id: seededUsers.admin.id }) },
         )
       ).status,
       400,
@@ -655,7 +655,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
             token: adminToken,
             body: { active: false },
           }),
-          { params: { id: seededUsers.admin.id } },
+          { params: Promise.resolve({ id: seededUsers.admin.id }) },
         )
       ).status,
       400,
@@ -668,7 +668,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
             token: adminToken,
             body: { role: "SUPERUSER" },
           }),
-          { params: { id: seededUsers.citizenB.id } },
+          { params: Promise.resolve({ id: seededUsers.citizenB.id }) },
         )
       ).status,
       400,
@@ -681,7 +681,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
             token: adminToken,
             body: { password: "short" },
           }),
-          { params: { id: seededUsers.citizenB.id } },
+          { params: Promise.resolve({ id: seededUsers.citizenB.id }) },
         )
       ).status,
       400,
@@ -695,7 +695,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
             method: "DELETE",
             token: adminToken,
           }),
-          { params: { id: "nonexistent_user_999" } },
+          { params: Promise.resolve({ id: "nonexistent_user_999" }) },
         )
       ).status,
       404,
@@ -708,7 +708,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
             token: regToken,
             body: { status: "RESOLVED" },
           }),
-          { params: { id: "nonexistent_rep_999" } },
+          { params: Promise.resolve({ id: "nonexistent_rep_999" }) },
         )
       ).status,
       404,

@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 
 export async function PATCH(
   request: Request,
-  { params }: { params: { id: string } },
+  { params }: { params: Promise<{ id: string }> },
 ) {
   const originError = verifySameOrigin(request);
   if (originError) return originError;
@@ -26,7 +26,8 @@ export async function PATCH(
   const limit = applyRateLimit(apiGeneralLimiter, `admin_user_patch:${auth.user.id}`);
   if (limit) return limit;
 
-  const userId = typeof params?.id === "string" ? params.id.trim() : "";
+  const resolvedParams = await params;
+  const userId = typeof resolvedParams?.id === "string" ? resolvedParams.id.trim() : "";
   if (!userId || userId.length > 128) {
     return NextResponse.json({ error: "Valid user ID is required." }, { status: 400 });
   }
@@ -123,7 +124,7 @@ export async function PATCH(
 
 export async function DELETE(
   request: Request,
-  { params }: { params: { id: string } },
+  { params }: { params: Promise<{ id: string }> },
 ) {
   const originError = verifySameOrigin(request);
   if (originError) return originError;
@@ -135,7 +136,8 @@ export async function DELETE(
   if (limit) return limit;
 
   try {
-    const userId = typeof params?.id === "string" ? params.id.trim() : "";
+    const resolvedParams = await params;
+    const userId = typeof resolvedParams?.id === "string" ? resolvedParams.id.trim() : "";
     if (!userId || userId.length > 128) {
       return NextResponse.json({ error: "Valid user ID is required." }, { status: 400 });
     }
