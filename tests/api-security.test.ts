@@ -1,0 +1,908 @@
+import assert from "node:assert/strict";
+import Module from "node:module";
+import path from "node:path";
+import { after, before, beforeEach, describe, it } from "node:test";
+import { NextRequest } from "next/server";
+import type { Role } from "../lib/db";
+
+type AuthModule = typeof import("../lib/auth");
+type DbModule = typeof import("../lib/db");
+type PasswordModule = typeof import("../lib/password");
+type SecurityModule = typeof import("../lib/api-security");
+
+type ActionsRoute = typeof import("../app/api/actions/route");
+type AdminUsersRoute = typeof import("../app/api/admin/users/route");
+type AdminUserIdRoute = typeof import("../app/api/admin/users/[id]/route");
+type AttributionRoute = typeof import("../app/api/attribution/route");
+type LoginRoute = typeof import("../app/api/auth/login/route");
+type LogoutRoute = typeof import("../app/api/auth/logout/route");
+type MeRoute = typeof import("../app/api/auth/me/route");
+type CitizenReportsRoute = typeof import("../app/api/citizen-reports/route");
+type CitizenReportIdRoute = typeof import("../app/api/citizen-reports/[id]/route");
+type PredictionsRoute = typeof import("../app/api/predictions/route");
+type SteriRoute = typeof import("../app/api/steri/route");
+
+let createSessionToken: AuthModule["createSessionToken"];
+let SESSION_COOKIE_NAME: AuthModule["SESSION_COOKIE_NAME"];
+let db: DbModule["db"];
+let hashPassword: PasswordModule["hashPassword"];
+let security: SecurityModule;
+
+let actionsRoute: ActionsRoute;
+let adminUsersRoute: AdminUsersRoute;
+let adminUserIdRoute: AdminUserIdRoute;
+let attributionRoute: AttributionRoute;
+let loginRoute: LoginRoute;
+let logoutRoute: LogoutRoute;
+let meRoute: MeRoute;
+let citizenReportsRoute: CitizenReportsRoute;
+let citizenReportIdRoute: CitizenReportIdRoute;
+let predictionsRoute: PredictionsRoute;
+let steriRoute: SteriRoute;
+
+const TEST_JWT_SECRET = "test-jwt-secret-phase-0b3-at-least-32-chars!!";
+const prevJwtSecret = process.env.JWT_SECRET;
+const prevDbUrl = process.env.DATABASE_URL;
+
+interface SeededUser {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  industryUnitId: string | null;
+  organization: string | null;
+  token: string;
+}
+
+const seededUsers: Record<string, SeededUser> = {};
+
+function makeNextRequest(
+  urlPath: string,
+  options: {
+    method?: string;
+    token?: string;
+    body?: unknown;
+    rawBody?: string;
+    headers?: Record<string, string>;
+  } = {},
+): NextRequest {
+  const headers = new Headers(options.headers || {});
+  if (options.token) {
+    headers.set("cookie", `${SESSION_COOKIE_NAME}=${options.token}`);
+  }
+  let body: string | undefined = options.rawBody;
+  if (options.body !== undefined) {
+    body = JSON.stringify(options.body);
+    if (!headers.has("content-type")) {
+      headers.set("content-type", "application/json");
+    }
+  }
+  return new NextRequest(`http://localhost:3000${urlPath}`, {
+    method: options.method || "GET",
+    headers,
+    body,
+  });
+}
+
+describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => {
+  before(async () => {
+    process.env.JWT_SECRET = TEST_JWT_SECRET;
+    process.env.DATABASE_URL = "";
+
+    const projectRoot = path.resolve(__dirname, "..");
+    const moduleInternals = Module as unknown as {
+      _resolveFilename: (
+        request: string,
+        parent: unknown,
+        isMain: boolean,
+        options: unknown,
+      ) => string;
+    };
+    const originalResolve = moduleInternals._resolveFilename;
+    moduleInternals._resolveFilename = function (request, parent, isMain, options) {
+      if (request.startsWith("@/")) {
+        const mapped = path.join(projectRoot, request.slice(2));
+        return originalResolve.call(this, mapped, parent, isMain, options);
+      }
+      return originalResolve.call(this, request, parent, isMain, options);
+    };
+
+    ({ createSessionToken, SESSION_COOKIE_NAME } = await import("../lib/auth"));
+    ({ db } = await import("../lib/db"));
+    ({ hashPassword } = await import("../lib/password"));
+    security = await import("../lib/api-security");
+
+    actionsRoute = await import("../app/api/actions/route");
+    adminUsersRoute = await import("../app/api/admin/users/route");
+    adminUserIdRoute = await import("../app/api/admin/users/[id]/route");
+    attributionRoute = await import("../app/api/attribution/route");
+    loginRoute = await import("../app/api/auth/login/route");
+    logoutRoute = await import("../app/api/auth/logout/route");
+    meRoute = await import("../app/api/auth/me/route");
+    citizenReportsRoute = await import("../app/api/citizen-reports/route");
+    citizenReportIdRoute = await import("../app/api/citizen-reports/[id]/route");
+    predictionsRoute = await import("../app/api/predictions/route");
+    steriRoute = await import("../app/api/steri/route");
+
+    const passwordHash = await hashPassword("StrongPass2026!");
+    const specs: Array<{
+      key: string;
+      name: string;
+      email: string;
+      role: Role;
+      industryUnitId: string | null;
+      organization: string | null;
+    }> = [
+      {
+        key: "admin",
+        name: "Test Admin",
+        email: "test.admin@smarttiruppur.local",
+        role: "ADMIN",
+        industryUnitId: null,
+        organization: "Core Admin",
+      },
+      {
+        key: "regulator",
+        name: "Test Regulator",
+        email: "test.regulator@smarttiruppur.local",
+        role: "REGULATOR",
+        industryUnitId: null,
+        organization: "TNPCB",
+      },
+      {
+        key: "groundwater",
+        name: "Test Groundwater",
+        email: "test.gw@smarttiruppur.local",
+        role: "GROUNDWATER_OFFICER",
+        industryUnitId: null,
+        organization: "CGWB",
+      },
+      {
+        key: "industry",
+        name: "Test Industry",
+        email: "test.industry@smarttiruppur.local",
+        role: "INDUSTRY",
+        industryUnitId: "unit_001",
+        organization: "Dyeing Unit 001",
+      },
+      {
+        key: "citizenA",
+        name: "Citizen A",
+        email: "test.cit_a@smarttiruppur.local",
+        role: "CITIZEN",
+        industryUnitId: null,
+        organization: "Civic Forum",
+      },
+      {
+        key: "citizenB",
+        name: "Citizen B",
+        email: "test.cit_b@smarttiruppur.local",
+        role: "CITIZEN",
+        industryUnitId: null,
+        organization: "Civic Forum",
+      },
+    ];
+
+    for (const s of specs) {
+      const created = await db.user.create({
+        data: {
+          name: s.name,
+          email: s.email,
+          passwordHash,
+          role: s.role,
+          industryUnitId: s.industryUnitId,
+          organization: s.organization,
+          active: true,
+        },
+      });
+      const token = await createSessionToken({
+        id: created.id,
+        name: created.name,
+        email: created.email,
+        role: created.role,
+        industryUnitId: created.industryUnitId,
+        organization: created.organization,
+      });
+      seededUsers[s.key] = {
+        id: created.id,
+        name: created.name,
+        email: created.email,
+        role: created.role,
+        industryUnitId: created.industryUnitId,
+        organization: created.organization,
+        token,
+      };
+    }
+  });
+
+  beforeEach(() => {
+    security.loginIpLimiter.clear();
+    security.loginAccountFailureLimiter.clear();
+    security.citizenReportWriteLimiter.clear();
+    security.apiGeneralLimiter.clear();
+  });
+
+  after(() => {
+    if (prevJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = prevJwtSecret;
+    if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = prevDbUrl;
+  });
+
+  it("1. Rejects unauthenticated access across all protected routes with 401", async () => {
+    const checks: Array<[string, Promise<Response>]> = [
+      ["GET /api/auth/me", meRoute.GET(makeNextRequest("/api/auth/me"))],
+      ["GET /api/admin/users", adminUsersRoute.GET(makeNextRequest("/api/admin/users"))],
+      [
+        "POST /api/admin/users",
+        adminUsersRoute.POST(makeNextRequest("/api/admin/users", { method: "POST", body: {} })),
+      ],
+      [
+        "PATCH /api/admin/users/[id]",
+        adminUserIdRoute.PATCH(
+          makeNextRequest("/api/admin/users/usr_1", { method: "PATCH", body: { active: false } }),
+          { params: { id: "usr_1" } },
+        ),
+      ],
+      [
+        "DELETE /api/admin/users/[id]",
+        adminUserIdRoute.DELETE(makeNextRequest("/api/admin/users/usr_1", { method: "DELETE" }), {
+          params: { id: "usr_1" },
+        }),
+      ],
+      ["GET /api/actions", actionsRoute.GET(makeNextRequest("/api/actions"))],
+      [
+        "PATCH /api/actions",
+        actionsRoute.PATCH(
+          makeNextRequest("/api/actions", {
+            method: "PATCH",
+            body: { id: "rec_act_001", status: "RESOLVED" },
+          }),
+        ),
+      ],
+      ["GET /api/steri", steriRoute.GET(makeNextRequest("/api/steri"))],
+      ["POST /api/steri", steriRoute.POST(makeNextRequest("/api/steri", { method: "POST", body: {} }))],
+      [
+        "GET /api/attribution",
+        attributionRoute.GET(makeNextRequest("/api/attribution?stationId=S_A")),
+      ],
+      ["GET /api/predictions", predictionsRoute.GET(makeNextRequest("/api/predictions"))],
+      [
+        "GET /api/citizen-reports",
+        citizenReportsRoute.GET(makeNextRequest("/api/citizen-reports")),
+      ],
+      [
+        "POST /api/citizen-reports",
+        citizenReportsRoute.POST(
+          makeNextRequest("/api/citizen-reports", { method: "POST", body: {} }),
+        ),
+      ],
+      [
+        "PATCH /api/citizen-reports/[id]",
+        citizenReportIdRoute.PATCH(
+          makeNextRequest("/api/citizen-reports/rep_1", {
+            method: "PATCH",
+            body: { status: "RESOLVED" },
+          }),
+          { params: { id: "rep_1" } },
+        ),
+      ],
+    ];
+
+    for (const [label, promise] of checks) {
+      const res = await promise;
+      assert.equal(res.status, 401, `${label} should return 401 when unauthenticated`);
+    }
+  });
+
+  it("2. Rejects non-admin roles on admin-only endpoints and restricts operational/regulatory endpoints with 403", async () => {
+    for (const nonAdminKey of ["regulator", "groundwater", "industry", "citizenA"]) {
+      const token = seededUsers[nonAdminKey].token;
+      const getUsersRes = await adminUsersRoute.GET(
+        makeNextRequest("/api/admin/users", { token }),
+      );
+      assert.equal(getUsersRes.status, 403, `${nonAdminKey} GET /api/admin/users`);
+
+      const postUserRes = await adminUsersRoute.POST(
+        makeNextRequest("/api/admin/users", {
+          method: "POST",
+          token,
+          body: {
+            name: "Escalated",
+            email: "esc@example.local",
+            password: "Password123!",
+            role: "ADMIN",
+          },
+        }),
+      );
+      assert.equal(postUserRes.status, 403, `${nonAdminKey} POST /api/admin/users`);
+
+      const patchUserRes = await adminUserIdRoute.PATCH(
+        makeNextRequest(`/api/admin/users/${seededUsers.citizenB.id}`, {
+          method: "PATCH",
+          token,
+          body: { role: "ADMIN" },
+        }),
+        { params: { id: seededUsers.citizenB.id } },
+      );
+      assert.equal(patchUserRes.status, 403, `${nonAdminKey} PATCH /api/admin/users/[id]`);
+
+      const delUserRes = await adminUserIdRoute.DELETE(
+        makeNextRequest(`/api/admin/users/${seededUsers.citizenB.id}`, {
+          method: "DELETE",
+          token,
+        }),
+        { params: { id: seededUsers.citizenB.id } },
+      );
+      assert.equal(delUserRes.status, 403, `${nonAdminKey} DELETE /api/admin/users/[id]`);
+    }
+
+    // Citizen & Industry denied internal action/attribution/prediction intelligence APIs
+    for (const restrictedKey of ["citizenA", "industry"]) {
+      const token = seededUsers[restrictedKey].token;
+      assert.equal(
+        (await actionsRoute.GET(makeNextRequest("/api/actions", { token }))).status,
+        403,
+      );
+      assert.equal(
+        (
+          await attributionRoute.GET(
+            makeNextRequest("/api/attribution?stationId=S_A", { token }),
+          )
+        ).status,
+        403,
+      );
+      assert.equal(
+        (await predictionsRoute.GET(makeNextRequest("/api/predictions", { token }))).status,
+        403,
+      );
+    }
+
+    // Only ADMIN & REGULATOR can mutate actions or citizen report dispositions
+    assert.equal(
+      (
+        await actionsRoute.PATCH(
+          makeNextRequest("/api/actions", {
+            method: "PATCH",
+            token: seededUsers.groundwater.token,
+            body: { id: "rec_act_001", status: "RESOLVED" },
+          }),
+        )
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await citizenReportIdRoute.PATCH(
+          makeNextRequest("/api/citizen-reports/rep_1", {
+            method: "PATCH",
+            token: seededUsers.citizenA.token,
+            body: { status: "RESOLVED" },
+          }),
+          { params: { id: "rep_1" } },
+        )
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await citizenReportsRoute.GET(
+          makeNextRequest("/api/citizen-reports", { token: seededUsers.industry.token }),
+        )
+      ).status,
+      403,
+    );
+  });
+
+  it("3. Grants authorized Admin and Regulator access while stripping passwordHash", async () => {
+    const adminToken = seededUsers.admin.token;
+
+    const listRes = await adminUsersRoute.GET(
+      makeNextRequest("/api/admin/users", { token: adminToken }),
+    );
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.ok(Array.isArray(listJson.users) && listJson.users.length >= 6);
+    for (const u of listJson.users) {
+      assert.equal("passwordHash" in u, false, "passwordHash must never be returned");
+    }
+
+    const createRes = await adminUsersRoute.POST(
+      makeNextRequest("/api/admin/users", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: "Created Officer",
+          email: "created.officer@smarttiruppur.local",
+          password: "ValidPassword2026!",
+          role: "REGULATOR",
+          organization: "TNPCB Test",
+        },
+      }),
+    );
+    assert.equal(createRes.status, 201);
+    const createdJson = await createRes.json();
+    assert.equal("passwordHash" in createdJson.user, false);
+    assert.equal(createdJson.user.role, "REGULATOR");
+
+    const tempUserId = createdJson.user.id as string;
+
+    const patchRes = await adminUserIdRoute.PATCH(
+      makeNextRequest(`/api/admin/users/${tempUserId}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { name: "Updated Officer" },
+      }),
+      { params: { id: tempUserId } },
+    );
+    assert.equal(patchRes.status, 200);
+    const patchJson = await patchRes.json();
+    assert.equal("passwordHash" in patchJson.user, false);
+    assert.equal(patchJson.user.name, "Updated Officer");
+
+    const delRes = await adminUserIdRoute.DELETE(
+      makeNextRequest(`/api/admin/users/${tempUserId}`, {
+        method: "DELETE",
+        token: adminToken,
+      }),
+      { params: { id: tempUserId } },
+    );
+    assert.equal(delRes.status, 200);
+
+    // Authorized operational routes succeed for regulator
+    const regToken = seededUsers.regulator.token;
+    assert.equal(
+      (await actionsRoute.GET(makeNextRequest("/api/actions", { token: regToken }))).status,
+      200,
+    );
+    assert.equal(
+      (
+        await predictionsRoute.GET(
+          makeNextRequest("/api/predictions?targetType=water_quality&horizon=%2B3h", {
+            token: regToken,
+          }),
+        )
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await steriRoute.POST(
+          makeNextRequest("/api/steri", {
+            method: "POST",
+            token: regToken,
+            body: { scenario: { floodPreset: "BASELINE" } },
+          }),
+        )
+      ).status,
+      200,
+    );
+  });
+
+  it("4. Enforces Citizen Report ownership, prevents mass assignment, and omits reporterEmail for Citizen lists", async () => {
+    // Citizen A attempts to spoof reporterId, reporterEmail, and status in POST body
+    const postA = await citizenReportsRoute.POST(
+      makeNextRequest("/api/citizen-reports", {
+        method: "POST",
+        token: seededUsers.citizenA.token,
+        body: {
+          title: "Effluent leak near canal A",
+          description: "Visible purple dye discharge along canal culvert.",
+          locationDescription: "Mangalam Road Bridge",
+          latitude: 11.1,
+          longitude: 77.33,
+          reporterId: seededUsers.citizenB.id,
+          reporterEmail: "spoofed@evil.test",
+          status: "RESOLVED",
+        },
+      }),
+    );
+    assert.equal(postA.status, 201);
+    const jsonA = await postA.json();
+    assert.equal(jsonA.report.reporterId, seededUsers.citizenA.id);
+    assert.equal(jsonA.report.reporterEmail, seededUsers.citizenA.email);
+    assert.equal(jsonA.report.status, "SUBMITTED");
+
+    const postB = await citizenReportsRoute.POST(
+      makeNextRequest("/api/citizen-reports", {
+        method: "POST",
+        token: seededUsers.citizenB.token,
+        body: {
+          title: "Smoke plume near boiler B",
+          description: "Heavy black smoke from chimney stack.",
+          locationDescription: "Avinashi Road Sector",
+        },
+      }),
+    );
+    assert.equal(postB.status, 201);
+
+    // Citizen A sees only Citizen A's report and no reporterEmail field
+    const listA = await citizenReportsRoute.GET(
+      makeNextRequest("/api/citizen-reports", { token: seededUsers.citizenA.token }),
+    );
+    assert.equal(listA.status, 200);
+    const listAJson = await listA.json();
+    assert.ok(listAJson.reports.length >= 1);
+    for (const r of listAJson.reports) {
+      assert.equal(r.reporterId, seededUsers.citizenA.id);
+      assert.equal("reporterEmail" in r, false);
+    }
+
+    // Regulator can inspect all reports and update status
+    const listReg = await citizenReportsRoute.GET(
+      makeNextRequest("/api/citizen-reports", { token: seededUsers.regulator.token }),
+    );
+    assert.equal(listReg.status, 200);
+    const regJson = await listReg.json();
+    const hasA = regJson.reports.some((r: { reporterId: string }) => r.reporterId === seededUsers.citizenA.id);
+    const hasB = regJson.reports.some((r: { reporterId: string }) => r.reporterId === seededUsers.citizenB.id);
+    assert.equal(hasA && hasB, true);
+
+    const patchReport = await citizenReportIdRoute.PATCH(
+      makeNextRequest(`/api/citizen-reports/${jsonA.report.id}`, {
+        method: "PATCH",
+        token: seededUsers.regulator.token,
+        body: { status: "UNDER_REVIEW", notes: "Field inspection dispatched" },
+      }),
+      { params: { id: jsonA.report.id } },
+    );
+    assert.equal(patchReport.status, 200);
+    assert.equal((await patchReport.json()).report.status, "UNDER_REVIEW");
+  });
+
+  it("5. Rejects expired, tampered, malformed, deactivated, deleted, and demoted JWTs", async () => {
+    const expiredToken = await createSessionToken(
+      {
+        id: seededUsers.admin.id,
+        name: seededUsers.admin.name,
+        email: seededUsers.admin.email,
+        role: "ADMIN",
+        industryUnitId: null,
+        organization: "Core Admin",
+      },
+      -30,
+    );
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: expiredToken }))).status,
+      401,
+    );
+
+    const parts = seededUsers.admin.token.split(".");
+    const tamperedSig = `${parts[0]}.${parts[1]}.tamperedSignature12345`;
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: tamperedSig }))).status,
+      401,
+    );
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: "not-a-jwt" }))).status,
+      401,
+    );
+
+    // Create a fresh user, verify session works, then deactivate -> must fail 401 immediately
+    const passwordHash = await hashPassword("TempPass2026!");
+    const victim = await db.user.create({
+      data: {
+        name: "Victim User",
+        email: "victim@smarttiruppur.local",
+        passwordHash,
+        role: "ADMIN",
+        active: true,
+      },
+    });
+    const victimToken = await createSessionToken({
+      id: victim.id,
+      name: victim.name,
+      email: victim.email,
+      role: "ADMIN",
+      industryUnitId: null,
+      organization: null,
+    });
+
+    assert.equal(
+      (await adminUsersRoute.GET(makeNextRequest("/api/admin/users", { token: victimToken }))).status,
+      200,
+    );
+
+    // Demote ADMIN -> CITIZEN in DB: existing ADMIN token immediately loses ADMIN privileges
+    await db.user.update({ where: { id: victim.id }, data: { role: "CITIZEN" } });
+    assert.equal(
+      (await adminUsersRoute.GET(makeNextRequest("/api/admin/users", { token: victimToken }))).status,
+      403,
+    );
+    const meDemoted = await meRoute.GET(makeNextRequest("/api/auth/me", { token: victimToken }));
+    assert.equal(meDemoted.status, 200);
+    assert.equal((await meDemoted.json()).user.role, "CITIZEN");
+
+    // Deactivate user in DB: existing valid JWT is immediately rejected (401)
+    await db.user.update({ where: { id: victim.id }, data: { active: false } });
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: victimToken }))).status,
+      401,
+    );
+
+    // Delete user in DB: existing JWT is immediately rejected (401)
+    await db.user.delete({ where: { id: victim.id } });
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: victimToken }))).status,
+      401,
+    );
+  });
+
+  it("6. Rejects role escalation, self-lockout, malformed JSON, invalid IDs, and DoS inputs safely", async () => {
+    const adminToken = seededUsers.admin.token;
+    const regToken = seededUsers.regulator.token;
+    const citToken = seededUsers.citizenA.token;
+
+    // Admin self-demotion, self-deactivation, and invalid role must return 400
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${seededUsers.admin.id}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { role: "CITIZEN" },
+          }),
+          { params: { id: seededUsers.admin.id } },
+        )
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${seededUsers.admin.id}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { active: false },
+          }),
+          { params: { id: seededUsers.admin.id } },
+        )
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${seededUsers.citizenB.id}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { role: "SUPERUSER" },
+          }),
+          { params: { id: seededUsers.citizenB.id } },
+        )
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${seededUsers.citizenB.id}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { password: "short" },
+          }),
+          { params: { id: seededUsers.citizenB.id } },
+        )
+      ).status,
+      400,
+    );
+
+    // Nonexistent resource IDs return 404 (never 200)
+    assert.equal(
+      (
+        await adminUserIdRoute.DELETE(
+          makeNextRequest("/api/admin/users/nonexistent_user_999", {
+            method: "DELETE",
+            token: adminToken,
+          }),
+          { params: { id: "nonexistent_user_999" } },
+        )
+      ).status,
+      404,
+    );
+    assert.equal(
+      (
+        await citizenReportIdRoute.PATCH(
+          makeNextRequest("/api/citizen-reports/nonexistent_rep_999", {
+            method: "PATCH",
+            token: regToken,
+            body: { status: "RESOLVED" },
+          }),
+          { params: { id: "nonexistent_rep_999" } },
+        )
+      ).status,
+      404,
+    );
+
+    // Malformed JSON & non-JSON Content-Type & oversized bodies
+    assert.equal(
+      (
+        await citizenReportsRoute.POST(
+          makeNextRequest("/api/citizen-reports", {
+            method: "POST",
+            token: citToken,
+            rawBody: "{bad json",
+            headers: { "content-type": "application/json" },
+          }),
+        )
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await citizenReportsRoute.POST(
+          makeNextRequest("/api/citizen-reports", {
+            method: "POST",
+            token: citToken,
+            rawBody: "title=x",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+          }),
+        )
+      ).status,
+      415,
+    );
+    assert.equal(
+      (
+        await citizenReportsRoute.POST(
+          makeNextRequest("/api/citizen-reports", {
+            method: "POST",
+            token: citToken,
+            rawBody: JSON.stringify({
+              title: "Valid title",
+              description: "A".repeat(40000),
+              locationDescription: "Valid loc",
+            }),
+            headers: { "content-type": "application/json" },
+          }),
+        )
+      ).status,
+      413,
+    );
+
+    // Out-of-range coordinates rejected
+    assert.equal(
+      (
+        await citizenReportsRoute.POST(
+          makeNextRequest("/api/citizen-reports", {
+            method: "POST",
+            token: citToken,
+            body: {
+              title: "Bad coords test",
+              description: "Testing coordinate range check.",
+              locationDescription: "Noyyal River",
+              latitude: 120,
+              longitude: 77.3,
+            },
+          }),
+        )
+      ).status,
+      400,
+    );
+
+    // Prediction horizon DoS & invalid enum rejected
+    assert.equal(
+      (
+        await predictionsRoute.GET(
+          makeNextRequest("/api/predictions?horizon=%2B99999h", { token: regToken }),
+        )
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await predictionsRoute.GET(
+          makeNextRequest("/api/predictions?targetType=hacked", { token: regToken }),
+        )
+      ).status,
+      400,
+    );
+
+    // Invalid ActionStatus & Attribution station validation & STERI bounds
+    assert.equal(
+      (
+        await actionsRoute.PATCH(
+          makeNextRequest("/api/actions", {
+            method: "PATCH",
+            token: regToken,
+            body: { id: "rec_act_001", status: "HACKED_STATUS" },
+          }),
+        )
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await attributionRoute.GET(
+          makeNextRequest("/api/attribution?stationId=../etc/passwd", { token: regToken }),
+        )
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await attributionRoute.GET(
+          makeNextRequest("/api/attribution?stationId=UNKNOWN_STATION", { token: regToken }),
+        )
+      ).status,
+      404,
+    );
+    assert.equal(
+      (
+        await steriRoute.POST(
+          makeNextRequest("/api/steri", {
+            method: "POST",
+            token: regToken,
+            body: { weights: { pollution: 5 } },
+          }),
+        )
+      ).status,
+      400,
+    );
+  });
+
+  it("7. Enforces login rate limiting, cross-origin CSRF protection, and secure cookie attributes", async () => {
+    const email = seededUsers.citizenA.email;
+
+    // 5 failed login attempts trigger 429 lockout on the 6th attempt
+    for (let i = 0; i < 5; i++) {
+      const failRes = await loginRoute.POST(
+        makeNextRequest("/api/auth/login", {
+          method: "POST",
+          headers: { "x-forwarded-for": "203.0.113.10" },
+          body: { email, password: "WrongPassword!" },
+        }),
+      );
+      assert.equal(failRes.status, 401);
+    }
+
+    const lockedRes = await loginRoute.POST(
+      makeNextRequest("/api/auth/login", {
+        method: "POST",
+        headers: { "x-forwarded-for": "203.0.113.10" },
+        body: { email, password: "StrongPass2026!" },
+      }),
+    );
+    assert.equal(lockedRes.status, 429);
+    assert.ok(lockedRes.headers.get("retry-after"));
+
+    // Login from another IP succeeds and sets HttpOnly SameSite=Lax cookie
+    const okLogin = await loginRoute.POST(
+      makeNextRequest("/api/auth/login", {
+        method: "POST",
+        headers: { "x-forwarded-for": "203.0.113.11" },
+        body: { email, password: "StrongPass2026!" },
+      }),
+    );
+    assert.equal(okLogin.status, 200);
+    const setCookie = okLogin.headers.get("set-cookie") || "";
+    assert.match(setCookie, /HttpOnly/i);
+    assert.match(setCookie, /SameSite=Lax/i);
+    assert.match(setCookie, new RegExp(`${SESSION_COOKIE_NAME}=`));
+
+    // Cross-origin CSRF attempt rejected with 403
+    const csrfRes = await citizenReportsRoute.POST(
+      makeNextRequest("/api/citizen-reports", {
+        method: "POST",
+        token: seededUsers.citizenA.token,
+        headers: {
+          host: "localhost:3000",
+          origin: "https://attacker.example",
+        },
+        body: {
+          title: "CSRF report attempt",
+          description: "Should be blocked by origin check.",
+          locationDescription: "River bank",
+        },
+      }),
+    );
+    assert.equal(csrfRes.status, 403);
+
+    // Logout clears session cookie
+    const logoutRes = await logoutRoute.POST(
+      makeNextRequest("/api/auth/logout", { method: "POST" }),
+    );
+    assert.equal(logoutRes.status, 200);
+    const clearCookie = logoutRes.headers.get("set-cookie") || "";
+    assert.match(clearCookie, /Max-Age=0/i);
+  });
+});

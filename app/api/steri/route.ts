@@ -2,6 +2,22 @@ import { NextRequest, NextResponse } from "next/server";
 import { calculateSteri, evaluateSteriModels, DEFAULT_STERI_WEIGHTS } from "@/lib/steri/calculator";
 import { SteriScenarioInput, SteriWeights } from "@/lib/steri/types";
 import { db, type CitizenReport } from "@/lib/db";
+import {
+  apiGeneralLimiter,
+  applyRateLimit,
+  parseJsonBody,
+  requireApiAuth,
+  verifySameOrigin,
+} from "@/lib/api-security";
+
+export const dynamic = "force-dynamic";
+
+const VALID_FLOOD_PRESETS = new Set([
+  "BASELINE",
+  "MODERATE_RAIN",
+  "HEAVY_RAIN",
+  "EXTREME_RAIN",
+]);
 
 async function loadGeocodedReports() {
   const reports: CitizenReport[] = await db.citizenReport.findMany();
@@ -14,55 +30,123 @@ async function loadGeocodedReports() {
   return points;
 }
 
-function numberParam(value: string | null): number | undefined {
-  if (value === null || value.trim() === "") return undefined;
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function parseOptionalQueryNumber(
+  value: string | null,
+  min: number,
+  max: number,
+  name: string,
+): { ok: true; value: number | undefined } | { ok: false; error: string } {
+  if (value === null || value.trim() === "") {
+    return { ok: true, value: undefined };
+  }
   const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    return { ok: false, error: `${name} must be a finite number between ${min} and ${max}.` };
+  }
+  return { ok: true, value: parsed };
 }
 
-function boundedNumber(value: unknown, minimum: number, maximum: number): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum ? value : undefined;
-}
-
-function sanitizeWeights(input: unknown): Partial<SteriWeights> {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return {};
+function parseBodyWeights(
+  input: unknown,
+): { ok: true; value: Partial<SteriWeights> } | { ok: false; error: string } {
+  if (input === undefined) return { ok: true, value: {} };
+  if (!isPlainRecord(input)) {
+    return { ok: false, error: "weights must be a plain object." };
+  }
   const weights: Partial<SteriWeights> = {};
-  (Object.keys(DEFAULT_STERI_WEIGHTS) as Array<keyof SteriWeights>).forEach((key) => {
-    const value = boundedNumber((input as Record<string, unknown>)[key], 0, 1);
-    if (value !== undefined) weights[key] = value;
-  });
-  return weights;
+  for (const key of Object.keys(DEFAULT_STERI_WEIGHTS) as Array<keyof SteriWeights>) {
+    const rawVal = input[key];
+    if (rawVal === undefined) continue;
+    if (typeof rawVal !== "number" || !Number.isFinite(rawVal) || rawVal < 0 || rawVal > 1) {
+      return { ok: false, error: `Weight ${key} must be a number between 0 and 1.` };
+    }
+    weights[key] = rawVal;
+  }
+  return { ok: true, value: weights };
 }
 
-function sanitizeScenario(input: unknown): SteriScenarioInput {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return {};
-  const candidate = input as Record<string, unknown>;
-  const floodPreset = candidate.floodPreset;
-  return {
-    floodPreset: floodPreset === "BASELINE" || floodPreset === "MODERATE_RAIN" || floodPreset === "HEAVY_RAIN" || floodPreset === "EXTREME_RAIN" ? floodPreset : undefined,
-    rainfallPctChange: boundedNumber(candidate.rainfallPctChange, -100, 200),
-    industrialLoadPctChange: boundedNumber(candidate.industrialLoadPctChange, -100, 200),
-    pollutionLoadPctChange: boundedNumber(candidate.pollutionLoadPctChange, -100, 200),
-    groundwaterExtractionPctChange: boundedNumber(candidate.groundwaterExtractionPctChange, -100, 200),
+function parseBodyScenario(
+  input: unknown,
+): { ok: true; value: SteriScenarioInput } | { ok: false; error: string } {
+  if (input === undefined) return { ok: true, value: {} };
+  if (!isPlainRecord(input)) {
+    return { ok: false, error: "scenario must be a plain object." };
+  }
+
+  const floodPreset = input.floodPreset;
+  if (
+    floodPreset !== undefined &&
+    (typeof floodPreset !== "string" || !VALID_FLOOD_PRESETS.has(floodPreset))
+  ) {
+    return { ok: false, error: "Invalid scenario.floodPreset value." };
+  }
+
+  const numericKeys = [
+    "rainfallPctChange",
+    "industrialLoadPctChange",
+    "pollutionLoadPctChange",
+    "groundwaterExtractionPctChange",
+  ] as const;
+
+  const scenario: SteriScenarioInput = {
+    floodPreset: floodPreset as SteriScenarioInput["floodPreset"],
   };
+
+  for (const key of numericKeys) {
+    const rawVal = input[key];
+    if (rawVal === undefined) continue;
+    if (typeof rawVal !== "number" || !Number.isFinite(rawVal) || rawVal < -100 || rawVal > 200) {
+      return { ok: false, error: `scenario.${key} must be a number between -100 and 200.` };
+    }
+    scenario[key] = rawVal;
+  }
+
+  return { ok: true, value: scenario };
 }
 
-function readScenario(values: URLSearchParams): SteriScenarioInput {
+function parseQueryScenario(
+  values: URLSearchParams,
+): { ok: true; value: SteriScenarioInput } | { ok: false; error: string } {
   const floodPreset = values.get("floodPreset");
-  const boundedQueryValue = (key: string) => {
-    const value = numberParam(values.get(key));
-    return value !== undefined && value >= -100 && value <= 200 ? value : undefined;
+  if (floodPreset !== null && floodPreset !== "" && !VALID_FLOOD_PRESETS.has(floodPreset)) {
+    return { ok: false, error: "Invalid floodPreset query parameter." };
+  }
+
+  const scenario: SteriScenarioInput = {
+    floodPreset: floodPreset ? (floodPreset as SteriScenarioInput["floodPreset"]) : undefined,
   };
-  return {
-    floodPreset: floodPreset === "BASELINE" || floodPreset === "MODERATE_RAIN" || floodPreset === "HEAVY_RAIN" || floodPreset === "EXTREME_RAIN" ? floodPreset : undefined,
-    rainfallPctChange: boundedQueryValue("rainfallPctChange"),
-    industrialLoadPctChange: boundedQueryValue("industrialLoadPctChange"),
-    pollutionLoadPctChange: boundedQueryValue("pollutionLoadPctChange"),
-    groundwaterExtractionPctChange: boundedQueryValue("groundwaterExtractionPctChange"),
-  };
+
+  const keys = [
+    "rainfallPctChange",
+    "industrialLoadPctChange",
+    "pollutionLoadPctChange",
+    "groundwaterExtractionPctChange",
+  ] as const;
+
+  for (const key of keys) {
+    const res = parseOptionalQueryNumber(values.get(key), -100, 200, key);
+    if (!res.ok) return res;
+    scenario[key] = res.value;
+  }
+
+  return { ok: true, value: scenario };
 }
 
 export async function GET(request: NextRequest) {
+  const auth = await requireApiAuth(request);
+  if (!auth.ok) return auth.response;
+
+  const limit = applyRateLimit(apiGeneralLimiter, `steri_get:${auth.user.id}`);
+  if (limit) return limit;
+
   try {
     const { searchParams } = new URL(request.url);
     const compare = searchParams.get("compare") === "true";
@@ -77,53 +161,96 @@ export async function GET(request: NextRequest) {
       "complaintIntensity",
     ];
 
-    keys.forEach((key) => {
-      const val = searchParams.get(key);
-      const parsed = numberParam(val);
-      if (parsed !== undefined && parsed >= 0 && parsed <= 1) {
-        customWeights[key] = parsed;
+    for (const key of keys) {
+      const parsed = parseOptionalQueryNumber(searchParams.get(key), 0, 1, key);
+      if (!parsed.ok) {
+        return NextResponse.json({ error: parsed.error }, { status: 400 });
       }
-    });
+      if (parsed.value !== undefined) {
+        customWeights[key] = parsed.value;
+      }
+    }
+
+    const parsedScenario = parseQueryScenario(searchParams);
+    if (!parsedScenario.ok) {
+      return NextResponse.json({ error: parsedScenario.error }, { status: 400 });
+    }
 
     if (compare) {
-      const comparison = evaluateSteriModels(customWeights, readScenario(searchParams), await loadGeocodedReports());
+      const comparison = evaluateSteriModels(
+        customWeights,
+        parsedScenario.value,
+        await loadGeocodedReports(),
+      );
       return NextResponse.json(comparison);
     }
 
-    const overview = calculateSteri(customWeights, readScenario(searchParams), await loadGeocodedReports());
+    const overview = calculateSteri(
+      customWeights,
+      parsedScenario.value,
+      await loadGeocodedReports(),
+    );
     return NextResponse.json(overview);
   } catch (error) {
     console.error("Error in GET /api/steri:", error);
     return NextResponse.json(
       { error: "Failed to calculate Smart Tiruppur Environmental Risk Index (STERI)" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
 
 export async function POST(request: NextRequest) {
+  const originError = verifySameOrigin(request);
+  if (originError) return originError;
+
+  const auth = await requireApiAuth(request);
+  if (!auth.ok) return auth.response;
+
+  const limit = applyRateLimit(apiGeneralLimiter, `steri_post:${auth.user.id}`);
+  if (limit) return limit;
+
+  const parsedBody = await parseJsonBody(request, 16 * 1024);
+  if (!parsedBody.ok) return parsedBody.response;
+
   try {
-    const body: unknown = await request.json();
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return NextResponse.json({ error: "STERI payload must be an object" }, { status: 400 });
+    const payload = parsedBody.data;
+    const parsedWeights = parseBodyWeights(payload.weights);
+    if (!parsedWeights.ok) {
+      return NextResponse.json({ error: parsedWeights.error }, { status: 400 });
     }
-    const payload = body as Record<string, unknown>;
-    const weights = sanitizeWeights(payload.weights);
+
+    const parsedScenario = parseBodyScenario(payload.scenario);
+    if (!parsedScenario.ok) {
+      return NextResponse.json({ error: parsedScenario.error }, { status: 400 });
+    }
+
+    if (payload.compare !== undefined && typeof payload.compare !== "boolean") {
+      return NextResponse.json({ error: "compare must be a boolean." }, { status: 400 });
+    }
+
     const compare = payload.compare === true;
-    const scenario = sanitizeScenario(payload.scenario);
 
     if (compare) {
-      const comparison = evaluateSteriModels(weights, scenario, await loadGeocodedReports());
+      const comparison = evaluateSteriModels(
+        parsedWeights.value,
+        parsedScenario.value,
+        await loadGeocodedReports(),
+      );
       return NextResponse.json(comparison);
     }
 
-    const overview = calculateSteri(weights, scenario, await loadGeocodedReports());
+    const overview = calculateSteri(
+      parsedWeights.value,
+      parsedScenario.value,
+      await loadGeocodedReports(),
+    );
     return NextResponse.json(overview);
   } catch (error) {
     console.error("Error in POST /api/steri:", error);
     return NextResponse.json(
       { error: "Invalid STERI payload or weight configuration" },
-      { status: 400 }
+      { status: 400 },
     );
   }
 }

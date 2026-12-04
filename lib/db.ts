@@ -372,6 +372,7 @@ export const db = {
         if (options.where?.role && u.role !== options.where.role) return false;
         if (options.where?.email && u.email.toLowerCase() !== options.where.email.toLowerCase()) return false;
         if (options.where?.id && u.id !== options.where.id) return false;
+        if (options.where?.active !== undefined && u.active !== options.where.active) return false;
         return true;
       });
     },
@@ -397,8 +398,10 @@ export const db = {
             );
           }
           if (raw) return mapPrismaUserToDomain(raw);
+          if (isProduction) return null;
         } catch {
-          // Fall through to in-memory
+          if (isProduction) return null;
+          // Fall through to in-memory in non-production
         }
       }
 
@@ -439,13 +442,12 @@ export const db = {
         updatedAt: new Date().toISOString(),
       };
 
-      inMemoryUsers.set(email, newUser);
-
       if (isDatabaseConfigured()) {
         try {
           const created = await withTimeout(
             prisma.user.create({
               data: {
+                id: newUser.id,
                 name: newUser.name,
                 email: newUser.email,
                 passwordHash: newUser.passwordHash,
@@ -456,12 +458,19 @@ export const db = {
               },
             }),
           );
-          return mapPrismaUserToDomain(created);
-        } catch {
-          // Database error handled
+          const domainUser = mapPrismaUserToDomain(created);
+          if (!isProduction) {
+            inMemoryUsers.set(email, domainUser);
+          }
+          return domainUser;
+        } catch (err) {
+          if (isProduction) {
+            throw err;
+          }
         }
       }
 
+      inMemoryUsers.set(email, newUser);
       return newUser;
     },
 
@@ -469,14 +478,6 @@ export const db = {
       where: { id: string };
       data: Partial<User>;
     }) => {
-      for (const [key, user] of inMemoryUsers.entries()) {
-        if (user.id === options.where.id) {
-          const updated = { ...user, ...options.data, updatedAt: new Date().toISOString() };
-          inMemoryUsers.set(key, updated);
-          return updated;
-        }
-      }
-
       if (isDatabaseConfigured()) {
         try {
           const dataToUpdate: any = { ...options.data };
@@ -490,9 +491,21 @@ export const db = {
               data: dataToUpdate,
             }),
           );
-          return mapPrismaUserToDomain(updated);
+          const domainUpdated = mapPrismaUserToDomain(updated);
+          if (!isProduction) {
+            inMemoryUsers.set(domainUpdated.email.toLowerCase().trim(), domainUpdated);
+          }
+          return domainUpdated;
         } catch {
-          // Handled
+          if (isProduction) return null;
+        }
+      }
+
+      for (const [key, user] of inMemoryUsers.entries()) {
+        if (user.id === options.where.id) {
+          const updated = { ...user, ...options.data, updatedAt: new Date().toISOString() };
+          inMemoryUsers.set(key, updated);
+          return updated;
         }
       }
 
@@ -500,13 +513,6 @@ export const db = {
     },
 
     delete: async (options: { where: { id: string } }) => {
-      for (const [key, user] of inMemoryUsers.entries()) {
-        if (user.id === options.where.id) {
-          inMemoryUsers.delete(key);
-          return user;
-        }
-      }
-
       if (isDatabaseConfigured()) {
         try {
           const deleted = await withTimeout(
@@ -514,9 +520,20 @@ export const db = {
               where: { id: options.where.id },
             }),
           );
-          return mapPrismaUserToDomain(deleted);
+          const domainDeleted = mapPrismaUserToDomain(deleted);
+          if (!isProduction) {
+            inMemoryUsers.delete(domainDeleted.email.toLowerCase().trim());
+          }
+          return domainDeleted;
         } catch {
-          // Handled
+          if (isProduction) return null;
+        }
+      }
+
+      for (const [key, user] of inMemoryUsers.entries()) {
+        if (user.id === options.where.id) {
+          inMemoryUsers.delete(key);
+          return user;
         }
       }
 
@@ -532,10 +549,16 @@ export const db = {
             }),
           );
         } catch {
-          // Handled
+          if (isProduction) return 0;
         }
       }
-      return inMemoryUsers.size;
+      const all = Array.from(inMemoryUsers.values());
+      if (!options?.where) return all.length;
+      return all.filter((u) => {
+        if (options.where?.role && u.role !== options.where.role) return false;
+        if (options.where?.active !== undefined && u.active !== options.where.active) return false;
+        return true;
+      }).length;
     },
   },
 

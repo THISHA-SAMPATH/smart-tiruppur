@@ -1,57 +1,108 @@
 import { NextResponse } from "next/server";
 import { db, Role } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
 import { hashPassword } from "@/lib/password";
+import {
+  ALL_VALID_ROLES,
+  apiGeneralLimiter,
+  applyRateLimit,
+  parseJsonBody,
+  requireApiAuth,
+  sanitizeUser,
+  verifySameOrigin,
+} from "@/lib/api-security";
+
+export const dynamic = "force-dynamic";
 
 export async function PATCH(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: { id: string } },
 ) {
-  const currentUser = await getCurrentUser();
-  if (!currentUser || currentUser.role !== "ADMIN") {
-    return NextResponse.json(
-      { error: "Unauthorized access. Admin role required." },
-      { status: 403 }
-    );
+  const originError = verifySameOrigin(request);
+  if (originError) return originError;
+
+  const auth = await requireApiAuth(request, ["ADMIN"]);
+  if (!auth.ok) return auth.response;
+
+  const limit = applyRateLimit(apiGeneralLimiter, `admin_user_patch:${auth.user.id}`);
+  if (limit) return limit;
+
+  const userId = typeof params?.id === "string" ? params.id.trim() : "";
+  if (!userId || userId.length > 128) {
+    return NextResponse.json({ error: "Valid user ID is required." }, { status: 400 });
   }
 
+  const parsedBody = await parseJsonBody(request, 16 * 1024);
+  if (!parsedBody.ok) return parsedBody.response;
+
   try {
-    const userId = params.id;
-    const body = await request.json();
-    const { name, role, industryUnitId, organization, active, password } = body;
+    const { name, role, industryUnitId, organization, active, password } = parsedBody.data;
 
-    const existingUser = await db.user.findUnique({
-      where: { id: userId },
-    });
-
+    const existingUser = await db.user.findUnique({ where: { id: userId } });
     if (!existingUser) {
       return NextResponse.json({ error: "User not found." }, { status: 404 });
     }
 
     const updateData: Record<string, unknown> = {};
 
-    if (name) updateData.name = String(name).trim();
-    const validRoles: Role[] = ["ADMIN", "REGULATOR", "INDUSTRY", "GROUNDWATER_OFFICER", "CITIZEN"];
-    if (role && validRoles.includes(role as Role)) {
+    if (name !== undefined) {
+      if (typeof name !== "string" || name.trim().length === 0 || name.trim().length > 120) {
+        return NextResponse.json({ error: "Name must be a non-empty string (max 120 chars)." }, { status: 400 });
+      }
+      updateData.name = name.trim();
+    }
+
+    if (role !== undefined) {
+      if (typeof role !== "string" || !ALL_VALID_ROLES.includes(role as Role)) {
+        return NextResponse.json({ error: "Invalid role specified." }, { status: 400 });
+      }
+      if (auth.user.id === userId && role !== "ADMIN") {
+        return NextResponse.json(
+          { error: "You cannot demote your own admin account." },
+          { status: 400 },
+        );
+      }
       updateData.role = role as Role;
     }
+
     if (industryUnitId !== undefined) {
-      updateData.industryUnitId = industryUnitId || null;
+      if (industryUnitId !== null && (typeof industryUnitId !== "string" || industryUnitId.trim().length > 64)) {
+        return NextResponse.json({ error: "Invalid industryUnitId." }, { status: 400 });
+      }
+      updateData.industryUnitId = typeof industryUnitId === "string" ? industryUnitId.trim() || null : null;
     }
+
     if (organization !== undefined) {
-      updateData.organization = organization || null;
+      if (organization !== null && (typeof organization !== "string" || organization.trim().length > 160)) {
+        return NextResponse.json({ error: "Invalid organization." }, { status: 400 });
+      }
+      updateData.organization = typeof organization === "string" ? organization.trim() || null : null;
     }
-    if (typeof active === "boolean") {
+
+    if (active !== undefined) {
+      if (typeof active !== "boolean") {
+        return NextResponse.json({ error: "active must be a boolean." }, { status: 400 });
+      }
+      if (auth.user.id === userId && active === false) {
+        return NextResponse.json(
+          { error: "You cannot deactivate your own admin account." },
+          { status: 400 },
+        );
+      }
       updateData.active = active;
     }
+
     if (password !== undefined) {
-      if (typeof password !== "string" || password.trim().length === 0) {
+      if (typeof password !== "string" || password.trim().length === 0 || password.length < 8 || password.length > 128) {
         return NextResponse.json(
-          { error: "Password must be a non-empty string." },
-          { status: 400 }
+          { error: "Password must be a string between 8 and 128 characters." },
+          { status: 400 },
         );
       }
       updateData.passwordHash = await hashPassword(password);
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return NextResponse.json({ error: "No valid update fields supplied." }, { status: 400 });
     }
 
     const updatedUser = await db.user.update({
@@ -60,56 +111,50 @@ export async function PATCH(
     });
 
     if (!updatedUser) {
-      return NextResponse.json(
-        { error: "User not found." },
-        { status: 404 }
-      );
+      return NextResponse.json({ error: "User not found." }, { status: 404 });
     }
 
-    const { passwordHash: _, ...sanitized } = updatedUser;
-
-    return NextResponse.json({ success: true, user: sanitized });
+    return NextResponse.json({ success: true, user: sanitizeUser(updatedUser) });
   } catch (error) {
     console.error("Update User Error:", error);
-    return NextResponse.json(
-      { error: "Failed to update user." },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to update user." }, { status: 500 });
   }
 }
 
 export async function DELETE(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: { id: string } },
 ) {
-  const currentUser = await getCurrentUser();
-  if (!currentUser || currentUser.role !== "ADMIN") {
-    return NextResponse.json(
-      { error: "Unauthorized access. Admin role required." },
-      { status: 403 }
-    );
-  }
+  const originError = verifySameOrigin(request);
+  if (originError) return originError;
+
+  const auth = await requireApiAuth(request, ["ADMIN"]);
+  if (!auth.ok) return auth.response;
+
+  const limit = applyRateLimit(apiGeneralLimiter, `admin_user_delete:${auth.user.id}`);
+  if (limit) return limit;
 
   try {
-    const userId = params.id;
+    const userId = typeof params?.id === "string" ? params.id.trim() : "";
+    if (!userId || userId.length > 128) {
+      return NextResponse.json({ error: "Valid user ID is required." }, { status: 400 });
+    }
 
-    if (currentUser.id === userId) {
+    if (auth.user.id === userId) {
       return NextResponse.json(
         { error: "You cannot delete your own admin account." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
-    await db.user.delete({
-      where: { id: userId },
-    });
+    const deleted = await db.user.delete({ where: { id: userId } });
+    if (!deleted) {
+      return NextResponse.json({ error: "User not found." }, { status: 404 });
+    }
 
     return NextResponse.json({ success: true, message: "User deleted." });
   } catch (error) {
     console.error("Delete User Error:", error);
-    return NextResponse.json(
-      { error: "Failed to delete user." },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to delete user." }, { status: 500 });
   }
 }
