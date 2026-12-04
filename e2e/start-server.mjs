@@ -26,7 +26,7 @@ await verifyDedicatedTestDatabaseConnection();
 const ephemeralJwtSecret = crypto.randomBytes(48).toString("hex");
 const nextBin = path.join(rootDir, "node_modules", "next", "dist", "bin", "next");
 
-const server = spawn(process.execPath, [nextBin, "start", "-p", "3100", "-H", "127.0.0.1"], {
+const server = spawn(process.execPath, [nextBin, "start", "-p", "3100", "-H", "localhost"], {
   cwd: rootDir,
   env: {
     ...process.env,

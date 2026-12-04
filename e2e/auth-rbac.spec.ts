@@ -1,0 +1,455 @@
+import { expect, test } from "@playwright/test";
+import {
+  E2EUserRegistry,
+  getSessionStatus,
+  loginViaUI,
+  logoutViaUI,
+  withIsolatedContext,
+  type CreatedTestUser,
+} from "./helpers/auth";
+
+if (process.env.RUN_BROWSER_E2E_TESTS !== "1") {
+  throw new Error(
+    "Refusing to run auth-rbac browser E2E suite without RUN_BROWSER_E2E_TESTS=1.",
+  );
+}
+
+test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E", () => {
+  const registry = new E2EUserRegistry("m2_auth_rbac");
+
+  let adminUser: CreatedTestUser;
+  let regulatorUser: CreatedTestUser;
+  let citizenUser: CreatedTestUser;
+  let industryUnit1User: CreatedTestUser;
+  let groundwaterUser: CreatedTestUser;
+  let deactivatedUser: CreatedTestUser;
+
+  test.beforeAll(async () => {
+    await registry.verifyTargetDatabase();
+
+    adminUser = await registry.createUser({
+      role: "ADMIN",
+      namePrefix: "E2EAdmin",
+      organization: "E2E Core Admin",
+    });
+    regulatorUser = await registry.createUser({
+      role: "REGULATOR",
+      namePrefix: "E2ERegulator",
+      organization: "E2E TNPCB",
+    });
+    citizenUser = await registry.createUser({
+      role: "CITIZEN",
+      namePrefix: "E2ECitizen",
+      organization: "E2E Civic Forum",
+    });
+    industryUnit1User = await registry.createUser({
+      role: "INDUSTRY",
+      namePrefix: "E2EIndustry",
+      industryUnitId: "unit_001",
+      organization: "E2E Textile Unit 001",
+    });
+    groundwaterUser = await registry.createUser({
+      role: "GROUNDWATER_OFFICER",
+      namePrefix: "E2EGroundwater",
+      organization: "E2E CGWB",
+    });
+    deactivatedUser = await registry.createUser({
+      role: "CITIZEN",
+      namePrefix: "E2EDeactivated",
+      emailPrefix: "deactivated",
+      active: false,
+    });
+  });
+
+  test.afterAll(async () => {
+    await registry.cleanup();
+  });
+
+  // -------------------------------------------------------------------------
+  // Authentication scenarios (1–5)
+  // -------------------------------------------------------------------------
+
+  test("1. Valid login via UI issues session and redirects to role dashboard", async ({
+    browser,
+  }) => {
+    await withIsolatedContext(browser, async (page) => {
+      await loginViaUI(
+        page,
+        { email: citizenUser.email, password: citizenUser.password },
+        /\/citizen$/,
+      );
+      await expect(page.locator("h1")).toContainText("Public Environmental Overview");
+
+      const session = await getSessionStatus(page);
+      expect(session.status).toBe(200);
+      expect(session.user?.email).toBe(citizenUser.email);
+      expect(session.user?.role).toBe("CITIZEN");
+      expect("passwordHash" in (session.user || {})).toBe(false);
+    });
+  });
+
+  test("2. Invalid password shows a friendly error without creating a session", async ({
+    browser,
+  }) => {
+    await withIsolatedContext(browser, async (page) => {
+      await page.goto("/login", { waitUntil: "domcontentloaded" });
+      await page.locator("#login-email").fill(citizenUser.email);
+      await page.locator("#login-password").fill("DefinitelyWrongPassword999!");
+
+      const resPromise = page.waitForResponse((res) =>
+        res.url().includes("/api/auth/login"),
+      );
+      await page.locator("#login-submit-btn").click();
+      const res = await resPromise;
+      expect(res.status()).toBe(401);
+
+      await expect(page).toHaveURL(/\/login/);
+      await expect(page.getByText("Invalid email or password.")).toBeVisible();
+
+      const session = await getSessionStatus(page);
+      expect(session.status).toBe(401);
+    });
+  });
+
+  test("3. Deactivated account cannot log in and receives controlled error", async ({
+    browser,
+  }) => {
+    await withIsolatedContext(browser, async (page) => {
+      await page.goto("/login", { waitUntil: "domcontentloaded" });
+      await page.locator("#login-email").fill(deactivatedUser.email);
+      await page.locator("#login-password").fill(deactivatedUser.password);
+
+      const resPromise = page.waitForResponse((res) =>
+        res.url().includes("/api/auth/login"),
+      );
+      await page.locator("#login-submit-btn").click();
+      const res = await resPromise;
+      expect(res.status()).toBe(403);
+
+      await expect(page).toHaveURL(/\/login/);
+      await expect(
+        page.getByText("This user account has been deactivated."),
+      ).toBeVisible();
+
+      const session = await getSessionStatus(page);
+      expect(session.status).toBe(401);
+    });
+  });
+
+  test("4. Successful logout invalidates session and blocks protected routes", async ({
+    browser,
+  }) => {
+    await withIsolatedContext(browser, async (page) => {
+      await loginViaUI(
+        page,
+        { email: citizenUser.email, password: citizenUser.password },
+        /\/citizen$/,
+      );
+
+      await logoutViaUI(page, { userFirstName: "E2ECitizen" });
+
+      const afterLogoutSession = await getSessionStatus(page);
+      expect(afterLogoutSession.status).toBe(401);
+
+      await page.goto("/citizen", { waitUntil: "domcontentloaded" });
+      await expect(page).toHaveURL(/\/login\?callbackUrl=%2Fcitizen/);
+    });
+  });
+
+  test("5. Page refresh preserves an authenticated session", async ({ browser }) => {
+    await withIsolatedContext(browser, async (page) => {
+      await loginViaUI(
+        page,
+        { email: regulatorUser.email, password: regulatorUser.password },
+        /\/regulator$/,
+      );
+      await expect(page.locator("h1")).toContainText("Regulator Operations Centre");
+
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(page).toHaveURL(/\/regulator$/);
+      await expect(page.locator("h1")).toContainText("Regulator Operations Centre");
+
+      const session = await getSessionStatus(page);
+      expect(session.status).toBe(200);
+      expect(session.user?.role).toBe("REGULATOR");
+      await expect(page.locator("nav.topnav")).toContainText("E2ERegulator");
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Protected routes & RBAC scenarios (6–9)
+  // -------------------------------------------------------------------------
+
+  test("6. Unauthenticated access to protected routes redirects to login", async ({
+    browser,
+  }) => {
+    await withIsolatedContext(browser, async (page) => {
+      const protectedRoutes = [
+        "/admin",
+        "/admin/users",
+        "/regulator",
+        "/industry",
+        "/groundwater",
+        "/citizen",
+        "/units/unit_001",
+        "/actions",
+        "/monitoring",
+        "/evidence",
+      ];
+
+      for (const route of protectedRoutes) {
+        await page.goto(route, { waitUntil: "domcontentloaded" });
+        await expect(page).toHaveURL(
+          new RegExp(`/login\\?callbackUrl=${encodeURIComponent(route)}`),
+        );
+      }
+    });
+  });
+
+  test("7. Authenticated users cannot access unauthorized role dashboards", async ({
+    browser,
+  }) => {
+    // CITIZEN restrictions
+    await withIsolatedContext(browser, async (page) => {
+      await loginViaUI(
+        page,
+        { email: citizenUser.email, password: citizenUser.password },
+        /\/citizen$/,
+      );
+
+      for (const restricted of [
+        "/admin",
+        "/admin/users",
+        "/regulator",
+        "/industry",
+        "/groundwater",
+        "/monitoring",
+        "/evidence",
+        "/units/unit_001",
+      ]) {
+        await page.goto(restricted, { waitUntil: "domcontentloaded" });
+        await expect(page).toHaveURL(/\/citizen$/);
+      }
+    });
+
+    // GROUNDWATER_OFFICER restrictions
+    await withIsolatedContext(browser, async (page) => {
+      await loginViaUI(
+        page,
+        { email: groundwaterUser.email, password: groundwaterUser.password },
+        /\/groundwater$/,
+      );
+
+      for (const restricted of [
+        "/admin",
+        "/regulator",
+        "/industry",
+        "/citizen",
+        "/monitoring",
+        "/evidence",
+        "/units/unit_001",
+      ]) {
+        await page.goto(restricted, { waitUntil: "domcontentloaded" });
+        await expect(page).toHaveURL(/\/groundwater$/);
+      }
+    });
+  });
+
+  test("8. Industry users can access their own unit but cannot access another unit", async ({
+    browser,
+  }) => {
+    await withIsolatedContext(browser, async (page) => {
+      await loginViaUI(
+        page,
+        { email: industryUnit1User.email, password: industryUnit1User.password },
+        /\/industry$/,
+      );
+      await expect(page.locator("h1")).toContainText(
+        "Industry Compliance Workspace",
+      );
+
+      await page.goto("/units/unit_001", { waitUntil: "domcontentloaded" });
+      await expect(page).toHaveURL(/\/units\/unit_001$/);
+      await expect(page.getByText("← Back to Industry Workspace")).toBeVisible();
+
+      await page.goto("/units/unit_002", { waitUntil: "domcontentloaded" });
+      await expect(page).toHaveURL(/\/industry$/);
+
+      // Industry users also cannot access citizen/regulator/admin portals
+      await page.goto("/regulator", { waitUntil: "domcontentloaded" });
+      await expect(page).toHaveURL(/\/industry$/);
+    });
+  });
+
+  test("9. Authorized roles can access their permitted dashboards", async ({
+    browser,
+  }) => {
+    // ADMIN has access to admin, regulator, industry, groundwater, citizen, monitoring, evidence, units
+    await withIsolatedContext(browser, async (page) => {
+      await loginViaUI(
+        page,
+        { email: adminUser.email, password: adminUser.password },
+        /\/admin$/,
+      );
+      await expect(page.locator("h1")).toContainText("Admin Dashboard");
+
+      for (const allowed of [
+        { path: "/admin/users", text: "User & Access Management" },
+        { path: "/regulator", text: "Regulator Operations Centre" },
+        { path: "/industry", text: "Industry Compliance Workspace" },
+        { path: "/groundwater", text: "Groundwater Outlook" },
+        { path: "/citizen", text: "Public Environmental Overview" },
+      ]) {
+        await page.goto(allowed.path, { waitUntil: "domcontentloaded" });
+        await expect(page).toHaveURL(new RegExp(`${allowed.path}$`));
+        await expect(page.locator("h1")).toContainText(allowed.text);
+      }
+    });
+
+    // REGULATOR can access /regulator, /groundwater, /monitoring, /evidence, /units/unit_001, but not /admin or /citizen
+    await withIsolatedContext(browser, async (page) => {
+      await loginViaUI(
+        page,
+        { email: regulatorUser.email, password: regulatorUser.password },
+        /\/regulator$/,
+      );
+
+      for (const allowedPath of [
+        "/groundwater",
+        "/monitoring",
+        "/evidence",
+        "/units/unit_001",
+      ]) {
+        await page.goto(allowedPath, { waitUntil: "domcontentloaded" });
+        await expect(page).toHaveURL(new RegExp(`${allowedPath}$`));
+      }
+
+      await page.goto("/admin", { waitUntil: "domcontentloaded" });
+      await expect(page).toHaveURL(/\/regulator$/);
+
+      await page.goto("/citizen", { waitUntil: "domcontentloaded" });
+      await expect(page).toHaveURL(/\/regulator$/);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Navigation scenarios (10–12)
+  // -------------------------------------------------------------------------
+
+  test("10. Public navigation and unauthenticated GIS data access work", async ({
+    browser,
+  }) => {
+    await withIsolatedContext(browser, async (page) => {
+      const pageErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+
+      // Verify /geo public static GIS dataset returns 200 without auth
+      const geoRes = await page.request.get("/geo/noyyal-river.geojson");
+      expect(geoRes.status()).toBe(200);
+
+      for (const publicRoute of ["/about", "/verify", "/map", "/simulator"]) {
+        const res = await page.goto(publicRoute, { waitUntil: "domcontentloaded" });
+        expect(res?.status()).toBe(200);
+        await expect(page).toHaveURL(new RegExp(`${publicRoute}$`));
+      }
+
+      // Click Sign In button in top navigation to reach /login
+      const signInLink = page.locator("nav.topnav").getByRole("link", { name: "Sign In" });
+      await expect(signInLink).toBeVisible();
+      await signInLink.click();
+      await expect(page).toHaveURL(/\/login$/);
+      expect(pageErrors).toEqual([]);
+    });
+  });
+
+  test("11. Authenticated desktop navigation dropdowns and overview links work", async ({
+    browser,
+  }) => {
+    await withIsolatedContext(
+      browser,
+      async (page) => {
+        await loginViaUI(
+          page,
+          { email: regulatorUser.email, password: regulatorUser.password },
+          /\/regulator$/,
+        );
+
+        const nav = page.locator("nav.topnav");
+        await expect(nav.locator(".links-desktop")).toBeVisible();
+
+        const openDropdownLink = async (buttonPattern: RegExp, linkLabel: string) => {
+          const btn = nav.getByRole("button", { name: buttonPattern });
+          await btn.hover();
+          const item = nav.getByRole("link", { name: linkLabel });
+          if (!(await item.isVisible())) {
+            await btn.click();
+          }
+          await expect(item).toBeVisible();
+          await item.click();
+        };
+
+        // Intelligence dropdown -> Groundwater
+        await openDropdownLink(/Intelligence/i, "Groundwater");
+        await expect(page).toHaveURL(/\/groundwater$/);
+
+        // Operations dropdown -> Action Engine
+        await openDropdownLink(/Operations/i, "Action Engine");
+        await expect(page).toHaveURL(/\/actions$/);
+
+        // Compliance dropdown -> DPP Verification
+        await openDropdownLink(/Compliance/i, "DPP Verification");
+        await expect(page).toHaveURL(/\/verify$/);
+
+        // Overview returns to REGULATOR dashboard
+        await nav.getByRole("link", { name: "Overview" }).click();
+        await expect(page).toHaveURL(/\/regulator$/);
+      },
+      { width: 1280, height: 800 },
+    );
+  });
+
+  test("12. Mobile navigation drawer opens, navigates, closes, and signs out", async ({
+    browser,
+  }) => {
+    await withIsolatedContext(
+      browser,
+      async (page) => {
+        await loginViaUI(
+          page,
+          { email: citizenUser.email, password: citizenUser.password },
+          /\/citizen$/,
+        );
+
+        const toggle = page.getByRole("button", { name: "Toggle navigation menu" });
+        await expect(toggle).toBeVisible();
+        await expect(page.locator("nav.topnav .links-desktop")).toBeHidden();
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+        // Open drawer and toggle closed manually
+        await toggle.click();
+        await expect(toggle).toHaveAttribute("aria-expanded", "true");
+        const drawer = page.locator(".nav-mobile-drawer");
+        await expect(drawer).toBeVisible();
+        await expect(drawer).toContainText(citizenUser.name);
+
+        await toggle.click();
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await expect(drawer).toBeHidden();
+
+        // Open drawer, navigate to GIS Map, and verify drawer closes on route change
+        await toggle.click();
+        await expect(drawer).toBeVisible();
+        await drawer.getByRole("link", { name: "GIS Map" }).click();
+        await expect(page).toHaveURL(/\/map$/);
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await expect(drawer).toBeHidden();
+
+        // Open drawer and sign out cleanly
+        await logoutViaUI(page, { mobile: true, userFirstName: "E2ECitizen" });
+        const afterLogout = await getSessionStatus(page);
+        expect(afterLogout.status).toBe(401);
+      },
+      { width: 375, height: 812 },
+    );
+  });
+});
