@@ -117,12 +117,26 @@ const INITIAL_USERS: User[] = isProduction
   },
 ];
 
-// In-Memory store for instant response without database TCP lag
-const inMemoryUsers: Map<string, User> = new Map(
-  INITIAL_USERS.map((u) => [u.email.toLowerCase().trim(), { ...u }]),
-);
+// In-Memory store for local non-production mode (shared via globalThis across Next.js dev route chunks)
+const globalForDevStore = globalThis as unknown as {
+  __smartTiruppurInMemoryUsers?: Map<string, User>;
+  __smartTiruppurInMemoryReports?: Map<string, CitizenReport>;
+};
 
-const inMemoryReports: Map<string, CitizenReport> = new Map();
+const inMemoryUsers: Map<string, User> =
+  !isProduction && globalForDevStore.__smartTiruppurInMemoryUsers
+    ? globalForDevStore.__smartTiruppurInMemoryUsers
+    : new Map(INITIAL_USERS.map((u) => [u.email.toLowerCase().trim(), { ...u }]));
+
+const inMemoryReports: Map<string, CitizenReport> =
+  !isProduction && globalForDevStore.__smartTiruppurInMemoryReports
+    ? globalForDevStore.__smartTiruppurInMemoryReports
+    : new Map();
+
+if (!isProduction) {
+  globalForDevStore.__smartTiruppurInMemoryUsers = inMemoryUsers;
+  globalForDevStore.__smartTiruppurInMemoryReports = inMemoryReports;
+}
 
 export class DatabaseUnavailableError extends Error {
   constructor(message = "Database service is temporarily unavailable.") {

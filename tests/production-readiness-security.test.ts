@@ -342,5 +342,29 @@ describe("Phase 0D Production Security & Deployment Readiness", () => {
     assert.match(gitignore, /^\.env\.\*\.local$/m);
     assert.match(gitignore, /^!\.env\*\.example$/m);
   });
+
+  it("5. Permits unauthenticated public /geo static GIS assets and blocks Sec-Fetch-Site cross-site mutations", async () => {
+    const middlewareMod = await import("../middleware");
+    const apiSecMod = await import("../lib/api-security");
+
+    const geoRes = await middlewareMod.middleware(
+      makeRequest("/geo/noyyal-river.geojson"),
+    );
+    assert.equal(geoRes.status, 200);
+    assert.equal(geoRes.headers.get("location"), null);
+
+    const adminRes = await middlewareMod.middleware(makeRequest("/admin"));
+    assert.equal(adminRes.status, 307);
+    assert.match(adminRes.headers.get("location") || "", /\/login\?callbackUrl=%2Fadmin/);
+
+    const crossSiteRes = apiSecMod.verifySameOrigin(
+      makeRequest("/api/citizen-reports", {
+        method: "POST",
+        headers: { "sec-fetch-site": "cross-site" },
+      }),
+    );
+    assert.ok(crossSiteRes);
+    assert.equal(crossSiteRes.status, 403);
+  });
 });
 
