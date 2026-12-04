@@ -23,17 +23,24 @@ enum ReportStatus {
 }
 
 model User {
-  id             String          @id @default(cuid())
-  name           String
-  email          String          @unique
-  passwordHash   String
-  role           Role            @default(CITIZEN)
-  industryUnitId String?
-  organization   String?
-  active         Boolean         @default(true)
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-  reports        CitizenReport[]
+  id                   String                @id @default(cuid())
+  name                 String
+  email                String                @unique
+  passwordHash         String
+  role                 Role                  @default(CITIZEN)
+  industryUnitId       String?
+  organization         String?
+  active               Boolean               @default(true)
+  tokenVersion         Int                   @default(0)
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  reports              CitizenReport[]
+  updatedReportHistory ReportStatusHistory[] @relation("ReportStatusUpdatedBy")
+
+  @@index([createdAt])
+  @@index([role, active])
+  @@index([active])
+  @@index([industryUnitId])
 }
 
 model CitizenReport {
@@ -50,16 +57,25 @@ model CitizenReport {
   createdAt           DateTime              @default(now())
   updatedAt           DateTime              @updatedAt
   statusHistory       ReportStatusHistory[]
+
+  @@index([reporterId, createdAt])
+  @@index([status, createdAt])
+  @@index([createdAt])
 }
 
 model ReportStatusHistory {
-  id        String        @id @default(cuid())
-  reportId  String
-  report    CitizenReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
-  status    ReportStatus
-  updatedBy String
-  notes     String?
-  createdAt DateTime      @default(now())
+  id              String        @id @default(cuid())
+  reportId        String
+  report          CitizenReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  status          ReportStatus
+  updatedBy       String
+  updatedByUserId String?
+  updatedByUser   User?         @relation("ReportStatusUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  notes           String?
+  createdAt       DateTime      @default(now())
+
+  @@index([reportId, createdAt])
+  @@index([updatedByUserId])
 }
 
 model AlertLedgerEntry {
@@ -72,4 +88,8 @@ model AlertLedgerEntry {
   createdAt  DateTime
   hash       String   @unique
   prevHash   String?
+
+  @@index([entityId, createdAt])
+  @@index([createdAt])
+  @@index([prevHash])
 }

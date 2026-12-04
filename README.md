@@ -173,7 +173,9 @@ NEXT_PUBLIC_INFERENCE_BASE_URL="http://localhost:8001"
 ```bash
 npx prisma generate
 npx prisma migrate deploy
+npm run admin:bootstrap
 ```
+See [docs/ADMIN_BOOTSTRAP.md](docs/ADMIN_BOOTSTRAP.md) for interactive and CI/environment-variable usage when provisioning the initial `ADMIN` account in production.
 
 ### 4. Running Microservices Locally
 

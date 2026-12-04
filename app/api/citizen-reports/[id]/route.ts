@@ -66,6 +66,7 @@ export async function PATCH(
       id: reportId,
       status,
       updatedBy: `${auth.user.name} (${auth.user.role})`,
+      updatedByUserId: auth.user.id,
       notes: notes || `Status updated to ${status} by regulator`,
     });
 

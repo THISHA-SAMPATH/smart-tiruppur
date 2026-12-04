@@ -168,6 +168,7 @@ export async function POST(request: Request) {
         reporterId: auth.user.id,
         reporterName: auth.user.name,
         reporterEmail: auth.user.email,
+        updatedByUserId: auth.user.id,
       },
     });
 

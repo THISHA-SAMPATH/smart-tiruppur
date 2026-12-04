@@ -9,6 +9,7 @@ type AuthModule = typeof import("../lib/auth");
 type DbModule = typeof import("../lib/db");
 type PasswordModule = typeof import("../lib/password");
 type SecurityModule = typeof import("../lib/api-security");
+type BootstrapModule = typeof import("../lib/admin-bootstrap");
 
 type ActionsRoute = typeof import("../app/api/actions/route");
 type AdminUsersRoute = typeof import("../app/api/admin/users/route");
@@ -26,7 +27,9 @@ let createSessionToken: AuthModule["createSessionToken"];
 let SESSION_COOKIE_NAME: AuthModule["SESSION_COOKIE_NAME"];
 let db: DbModule["db"];
 let hashPassword: PasswordModule["hashPassword"];
+let comparePassword: PasswordModule["comparePassword"];
 let security: SecurityModule;
+let bootstrapMod: BootstrapModule;
 
 let actionsRoute: ActionsRoute;
 let adminUsersRoute: AdminUsersRoute;
@@ -109,8 +112,9 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
 
     ({ createSessionToken, SESSION_COOKIE_NAME } = await import("../lib/auth"));
     ({ db } = await import("../lib/db"));
-    ({ hashPassword } = await import("../lib/password"));
+    ({ hashPassword, comparePassword } = await import("../lib/password"));
     security = await import("../lib/api-security");
+    bootstrapMod = await import("../lib/admin-bootstrap");
 
     actionsRoute = await import("../app/api/actions/route");
     adminUsersRoute = await import("../app/api/admin/users/route");
@@ -904,5 +908,248 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
     assert.equal(logoutRes.status, 200);
     const clearCookie = logoutRes.headers.get("set-cookie") || "";
     assert.match(clearCookie, /Max-Age=0/i);
+  });
+
+  it("8. Enforces consistent INDUSTRY role and industryUnitId validation across POST and PATCH", async () => {
+    const adminToken = seededUsers.admin.token;
+
+    // POST rejects INDUSTRY without unit or with invalid unit format
+    for (const badPayload of [
+      { name: "No Unit", email: "nounit@smarttiruppur.local", password: "ValidPassword2026!", role: "INDUSTRY" },
+      { name: "Empty Unit", email: "emptyunit@smarttiruppur.local", password: "ValidPassword2026!", role: "INDUSTRY", industryUnitId: "   " },
+      { name: "Bad Unit Traversal", email: "badunit@smarttiruppur.local", password: "ValidPassword2026!", role: "INDUSTRY", industryUnitId: "../unit_001" },
+      { name: "Citizen With Unit", email: "citunit@smarttiruppur.local", password: "ValidPassword2026!", role: "CITIZEN", industryUnitId: "unit_001" },
+    ]) {
+      const res = await adminUsersRoute.POST(
+        makeNextRequest("/api/admin/users", {
+          method: "POST",
+          token: adminToken,
+          body: badPayload,
+        }),
+      );
+      assert.equal(res.status, 400);
+    }
+
+    // POST creates INDUSTRY with valid unitId and strips passwordHash & tokenVersion
+    const createRes = await adminUsersRoute.POST(
+      makeNextRequest("/api/admin/users", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: "Valid Industry Operator",
+          email: "valid.ind@smarttiruppur.local",
+          password: "ValidPassword2026!",
+          role: "INDUSTRY",
+          industryUnitId: "unit_004",
+          organization: "Kasipalayam Unit 004",
+        },
+      }),
+    );
+    assert.equal(createRes.status, 201);
+    const createdJson = await createRes.json();
+    const createdUserId = createdJson.user.id;
+    assert.equal(createdJson.user.industryUnitId, "unit_004");
+    assert.equal("passwordHash" in createdJson.user, false);
+    assert.equal("tokenVersion" in createdJson.user, false);
+
+    // PATCH rejects clearing unit on INDUSTRY user or invalid format
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${createdUserId}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { industryUnitId: null },
+          }),
+          { params: Promise.resolve({ id: createdUserId }) },
+        )
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${createdUserId}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { industryUnitId: "unit/invalid" },
+          }),
+          { params: Promise.resolve({ id: createdUserId }) },
+        )
+      ).status,
+      400,
+    );
+
+    // PATCH rejects promoting CITIZEN -> INDUSTRY without unitId, then allows with valid unitId
+    const promoteTargetRes = await adminUsersRoute.POST(
+      makeNextRequest("/api/admin/users", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: "Promote Target",
+          email: "promote.target@smarttiruppur.local",
+          password: "ValidPassword2026!",
+          role: "CITIZEN",
+        },
+      }),
+    );
+    assert.equal(promoteTargetRes.status, 201);
+    const promoteTargetId = (await promoteTargetRes.json()).user.id;
+
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${promoteTargetId}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { role: "INDUSTRY" },
+          }),
+          { params: Promise.resolve({ id: promoteTargetId }) },
+        )
+      ).status,
+      400,
+    );
+
+    const promoteOkRes = await adminUserIdRoute.PATCH(
+      makeNextRequest(`/api/admin/users/${promoteTargetId}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { role: "INDUSTRY", industryUnitId: "unit_008" },
+      }),
+      { params: Promise.resolve({ id: promoteTargetId }) },
+    );
+    assert.equal(promoteOkRes.status, 200);
+    assert.equal((await promoteOkRes.json()).user.industryUnitId, "unit_008");
+
+    // PATCH rejects assigning unitId to non-INDUSTRY, and clears unitId when demoting INDUSTRY -> REGULATOR
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${promoteTargetId}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { role: "REGULATOR", industryUnitId: "unit_008" },
+          }),
+          { params: Promise.resolve({ id: promoteTargetId }) },
+        )
+      ).status,
+      400,
+    );
+
+    const demoteOkRes = await adminUserIdRoute.PATCH(
+      makeNextRequest(`/api/admin/users/${promoteTargetId}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { role: "REGULATOR" },
+      }),
+      { params: Promise.resolve({ id: promoteTargetId }) },
+    );
+    assert.equal(demoteOkRes.status, 200);
+    const demoteJson = await demoteOkRes.json();
+    assert.equal(demoteJson.user.role, "REGULATOR");
+    assert.equal(demoteJson.user.industryUnitId, null);
+  });
+
+  it("9. Validates production admin bootstrap rules, idempotency, conflict refusal, and secret hygiene", async () => {
+    const store = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        email: string;
+        passwordHash: string;
+        role: string;
+        industryUnitId: string | null;
+        organization: string | null;
+        active: boolean;
+        tokenVersion: number;
+      }
+    >();
+
+    const mockPrisma = {
+      user: {
+        findUnique: async ({ where }: { where: { email: string } }) =>
+          store.get(where.email) ?? null,
+        count: async ({ where }: { where: { role: "ADMIN" } }) =>
+          Array.from(store.values()).filter((u) => u.role === where.role).length,
+        create: async ({ data }: { data: Parameters<typeof bootstrapMod.bootstrapInitialAdmin>[0]["user"]["create"] extends (a: { data: infer D }) => unknown ? D : never }) => {
+          const rec = { id: `usr_boot_${store.size + 1}`, ...data };
+          store.set(data.email, rec);
+          return rec;
+        },
+      },
+    };
+
+    // Reject weak / placeholder / missing credentials without leaking password text
+    for (const badPassword of ["short", "SmartTiruppur2026!", "changeme", "password1234"]) {
+      await assert.rejects(
+        () =>
+          bootstrapMod.bootstrapInitialAdmin(mockPrisma, {
+            name: "Prod Admin",
+            email: "admin@prod.local",
+            password: badPassword,
+          }),
+        (err: unknown) =>
+          err instanceof bootstrapMod.AdminBootstrapError &&
+          !err.message.includes(badPassword),
+      );
+    }
+
+    const strongPass = "ProdBootstrap#StrongSecret99!";
+    const first = await bootstrapMod.bootstrapInitialAdmin(mockPrisma, {
+      name: "  Primary Prod Admin  ",
+      email: "Admin@Prod.Tiruppur.gov.in ",
+      password: strongPass,
+      organization: "Tiruppur Core Governance",
+    });
+    assert.equal(first.status, "created");
+    if (first.status !== "created") throw new Error("Expected created status");
+    assert.equal(first.user.email, "admin@prod.tiruppur.gov.in");
+    assert.equal("passwordHash" in first.user, false);
+
+    const storedAdmin = store.get("admin@prod.tiruppur.gov.in");
+    assert.ok(storedAdmin);
+    assert.equal(storedAdmin.tokenVersion, 0);
+    assert.equal(await comparePassword(strongPass, storedAdmin.passwordHash), true);
+
+    // Re-running with same email is idempotent and does not alter passwordHash
+    const originalHash = storedAdmin.passwordHash;
+    const second = await bootstrapMod.bootstrapInitialAdmin(mockPrisma, {
+      name: "Different Name",
+      email: "admin@prod.tiruppur.gov.in",
+      password: "AnotherStrongPassword#888!",
+    });
+    assert.equal(second.status, "already_exists");
+    assert.equal(store.get("admin@prod.tiruppur.gov.in")?.passwordHash, originalHash);
+
+    // Different email refuses to mint a second initial ADMIN
+    const third = await bootstrapMod.bootstrapInitialAdmin(mockPrisma, {
+      name: "Second Admin",
+      email: "second@prod.tiruppur.gov.in",
+      password: "AnotherStrongPassword#888!",
+    });
+    assert.equal(third.status, "admin_already_exists");
+
+    // Non-ADMIN existing user email refuses silent privilege escalation
+    store.set("citizen@prod.tiruppur.gov.in", {
+      id: "usr_cit_1",
+      name: "Citizen",
+      email: "citizen@prod.tiruppur.gov.in",
+      passwordHash: originalHash,
+      role: "CITIZEN",
+      industryUnitId: null,
+      organization: null,
+      active: true,
+      tokenVersion: 0,
+    });
+    await assert.rejects(
+      () =>
+        bootstrapMod.bootstrapInitialAdmin(mockPrisma, {
+          name: "Escalate",
+          email: "citizen@prod.tiruppur.gov.in",
+          password: "AnotherStrongPassword#888!",
+        }),
+      (err: unknown) => err instanceof bootstrapMod.AdminBootstrapError,
+    );
   });
 });

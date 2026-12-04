@@ -12,6 +12,7 @@ export interface User {
   industryUnitId: string | null;
   organization: string | null;
   active: boolean;
+  tokenVersion?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -22,6 +23,7 @@ export interface StatusAuditLog {
   status: ReportStatus;
   updatedAt: string;
   updatedBy: string;
+  updatedByUserId?: string | null;
   notes?: string;
 }
 
@@ -233,6 +235,7 @@ interface PrismaUserRecord {
   industryUnitId: string | null;
   organization: string | null;
   active: boolean;
+  tokenVersion?: number;
   createdAt: Date | string;
   updatedAt: Date | string;
 }
@@ -241,6 +244,7 @@ interface PrismaReportHistoryRecord {
   status: ReportStatus;
   createdAt: Date | string;
   updatedBy: string;
+  updatedByUserId?: string | null;
   notes: string | null;
 }
 
@@ -270,6 +274,7 @@ function mapPrismaUserToDomain(raw: PrismaUserRecord): User {
     industryUnitId: raw.industryUnitId,
     organization: raw.organization,
     active: raw.active,
+    tokenVersion: typeof raw.tokenVersion === "number" ? raw.tokenVersion : 0,
     createdAt: raw.createdAt instanceof Date ? raw.createdAt.toISOString() : String(raw.createdAt),
     updatedAt: raw.updatedAt instanceof Date ? raw.updatedAt.toISOString() : String(raw.updatedAt),
   };
@@ -295,6 +300,7 @@ function mapPrismaReportToDomain(raw: PrismaCitizenReportRecord): CitizenReport 
           status: h.status,
           updatedAt: h.createdAt instanceof Date ? h.createdAt.toISOString() : String(h.createdAt),
           updatedBy: h.updatedBy,
+          updatedByUserId: h.updatedByUserId ?? null,
           notes: h.notes || undefined,
         }))
       : [],
@@ -488,6 +494,7 @@ export const db = {
         industryUnitId: options.data.industryUnitId || null,
         organization: options.data.organization || null,
         active: options.data.active ?? true,
+        tokenVersion: 0,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -505,6 +512,7 @@ export const db = {
                 industryUnitId: newUser.industryUnitId,
                 organization: newUser.organization,
                 active: newUser.active,
+                tokenVersion: 0,
               },
             }),
           );
@@ -688,10 +696,12 @@ export const db = {
         reporterId: string;
         reporterName?: string;
         reporterEmail?: string;
+        updatedByUserId?: string | null;
       };
     }) => {
       const id = `rep_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       const now = new Date().toISOString();
+      const updatedByUserId = options.data.updatedByUserId ?? options.data.reporterId;
       const newReport: CitizenReport = {
         id,
         title: options.data.title.trim(),
@@ -711,6 +721,7 @@ export const db = {
             status: "SUBMITTED",
             updatedAt: now,
             updatedBy: options.data.reporterName || options.data.reporterId,
+            updatedByUserId,
             notes: "Report submitted by citizen.",
           },
         ],
@@ -734,6 +745,7 @@ export const db = {
                   create: {
                     status: "SUBMITTED",
                     updatedBy: options.data.reporterName || options.data.reporterId,
+                    updatedByUserId,
                     notes: "Report submitted by citizen.",
                   },
                 },
@@ -762,6 +774,7 @@ export const db = {
       id: string;
       status: ReportStatus;
       updatedBy: string;
+      updatedByUserId?: string | null;
       notes?: string;
     }) => {
       if (isDatabaseConfigured()) {
@@ -775,6 +788,7 @@ export const db = {
                   create: {
                     status: options.status,
                     updatedBy: options.updatedBy,
+                    updatedByUserId: options.updatedByUserId ?? null,
                     notes: options.notes || `Status changed to ${options.status}`,
                   },
                 },
@@ -804,6 +818,7 @@ export const db = {
           status: options.status,
           updatedAt: new Date().toISOString(),
           updatedBy: options.updatedBy,
+          updatedByUserId: options.updatedByUserId ?? null,
           notes: options.notes || `Status changed to ${options.status}`,
         });
       }
