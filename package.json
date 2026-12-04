@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "test": "node scripts/run-tests.mjs offline",
-    "test:postgres": "node scripts/run-tests.mjs postgres"
+    "test:postgres": "node scripts/run-tests.mjs postgres",
+    "test:e2e": "node e2e/run-e2e.mjs"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.3",
@@ -30,6 +31,7 @@
     "three": "^0.186.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^20.14.10",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
