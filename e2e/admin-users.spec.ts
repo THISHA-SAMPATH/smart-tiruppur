@@ -305,4 +305,90 @@ test.describe("Phase 1.2 Milestone 3 — Admin User Management & Failure Handlin
       adminStorageState,
     );
   });
+
+  test("4. Admin deactivation handles API errors, outage, and network failure without mutating row state", async ({
+    browser,
+  }) => {
+    await withIsolatedContext(
+      browser,
+      async (page) => {
+        await page.goto("/admin/users", { waitUntil: "domcontentloaded" });
+
+        const adminRow = page.locator("tbody tr", { hasText: adminUser.email });
+        const ownerRow = page.locator("tbody tr", { hasText: reportOwnerCitizen.email });
+        await expect(adminRow).toBeVisible();
+        await expect(ownerRow).toBeVisible();
+
+        // 4a. Real backend 400: self-deactivation shows ErrorBanner and preserves Active state
+        await adminRow.getByRole("button", { name: "Deactivate" }).click();
+        const selfDeactivateBanner = page.locator(".error-banner", {
+          hasText: "You cannot deactivate your own admin account.",
+        });
+        await expect(selfDeactivateBanner).toBeVisible();
+        assertNoInternalDetails((await selfDeactivateBanner.textContent()) || "");
+        await expect(adminRow).toContainText("Active");
+        await expect(adminRow.getByRole("button", { name: "Deactivate" })).toBeVisible();
+
+        // 4b. Simulated HTTP 503 on PATCH /api/admin/users/:id
+        await page.route("**/api/admin/users/*", async (route) => {
+          if (route.request().method() === "PATCH") {
+            await route.fulfill({
+              status: 503,
+              contentType: "application/json",
+              body: JSON.stringify({ error: "Database service is temporarily unavailable." }),
+            });
+            return;
+          }
+          await route.fallback();
+        });
+
+        await ownerRow.getByRole("button", { name: "Deactivate" }).click();
+        const unavailableBanner = page.locator(".error-banner", {
+          hasText: "Database service is temporarily unavailable.",
+        });
+        await expect(unavailableBanner).toBeVisible();
+        assertNoInternalDetails((await unavailableBanner.textContent()) || "");
+        await expect(ownerRow).toContainText("Active");
+        await expect(ownerRow.getByRole("button", { name: "Deactivate" })).toBeVisible();
+        await page.unroute("**/api/admin/users/*");
+
+        // 4c. Simulated network failure on PATCH /api/admin/users/:id
+        await page.route("**/api/admin/users/*", async (route) => {
+          if (route.request().method() === "PATCH") {
+            await route.abort("failed");
+            return;
+          }
+          await route.fallback();
+        });
+
+        await ownerRow.getByRole("button", { name: "Deactivate" }).click();
+        const networkBanner = page.locator(".error-banner", {
+          hasText: "Failed to update user status.",
+        });
+        await expect(networkBanner).toBeVisible();
+        assertNoInternalDetails((await networkBanner.textContent()) || "");
+        await expect(ownerRow).toContainText("Active");
+        await expect(ownerRow.getByRole("button", { name: "Deactivate" })).toBeVisible();
+        await page.unroute("**/api/admin/users/*");
+
+        // 4d. Normal toggle deactivation -> reactivation succeeds against real PostgreSQL
+        await ownerRow.getByRole("button", { name: "Deactivate" }).click();
+        await expect(page.locator(".stale-banner")).toContainText(
+          `User ${reportOwnerCitizen.email} deactivated.`,
+        );
+        await expect(page.locator(".error-banner")).toHaveCount(0);
+        await expect(ownerRow).toContainText("Inactive");
+        await expect(ownerRow.getByRole("button", { name: "Activate" })).toBeVisible();
+
+        await ownerRow.getByRole("button", { name: "Activate" }).click();
+        await expect(page.locator(".stale-banner")).toContainText(
+          `User ${reportOwnerCitizen.email} activated.`,
+        );
+        await expect(ownerRow).toContainText("Active");
+        await expect(ownerRow.getByRole("button", { name: "Deactivate" })).toBeVisible();
+      },
+      undefined,
+      adminStorageState,
+    );
+  });
 });

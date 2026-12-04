@@ -98,15 +98,31 @@ export default function AdminUsersPage() {
   };
 
   const handleToggleActive = async (user: UserRecord) => {
+    setError(null);
+    setSuccessMsg(null);
     try {
       const res = await fetch(`/api/admin/users/${user.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ active: !user.active }),
       });
-      if (res.ok) {
-        await fetchUsers();
+
+      let data: { error?: string } | null = null;
+      try {
+        data = (await res.json()) as { error?: string };
+      } catch {
+        data = null;
       }
+
+      if (!res.ok) {
+        setError(data?.error || `Failed to update user status (${res.status}).`);
+        return;
+      }
+
+      setSuccessMsg(
+        `User ${user.email} ${user.active ? "deactivated" : "activated"}.`,
+      );
+      await fetchUsers();
     } catch {
       setError("Failed to update user status.");
     }

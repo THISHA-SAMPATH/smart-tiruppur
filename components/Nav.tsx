@@ -9,28 +9,70 @@ export default function Nav() {
   const pathname = usePathname();
   const { user, logout, loading } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
+  const [hoveredDropdown, setHoveredDropdown] = useState<string | null>(null);
+  const [pinnedDropdown, setPinnedDropdown] = useState<string | null>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const activeDropdown = pinnedDropdown ?? hoveredDropdown;
 
-  // Close dropdowns when pathname changes or when clicking outside
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const dropdownContainerRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const dropdownTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const userMenuContainerRef = useRef<HTMLDivElement | null>(null);
+  const userMenuButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const closeAllMenus = () => {
+    setHoveredDropdown(null);
+    setPinnedDropdown(null);
+    setUserMenuOpen(false);
+  };
+
+  // Close dropdowns when pathname changes or when clicking outside / pressing Escape
   useEffect(() => {
     setMobileMenuOpen(false);
-    setActiveDropdown(null);
-    setUserMenuOpen(false);
+    closeAllMenus();
   }, [pathname]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setActiveDropdown(null);
+        closeAllMenus();
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      const openName = pinnedDropdown ?? hoveredDropdown;
+      if (openName) {
+        const wasFocusedInside = Boolean(
+          dropdownContainerRefs.current[openName]?.contains(document.activeElement),
+        );
+        closeAllMenus();
+        if (wasFocusedInside) {
+          dropdownTriggerRefs.current[openName]?.focus();
+        }
+        return;
+      }
+      if (userMenuOpen) {
+        const wasUserFocused = Boolean(
+          userMenuContainerRef.current?.contains(document.activeElement),
+        );
         setUserMenuOpen(false);
+        if (wasUserFocused) {
+          userMenuButtonRef.current?.focus();
+        }
+        return;
+      }
+      if (mobileMenuOpen) {
+        setMobileMenuOpen(false);
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [hoveredDropdown, pinnedDropdown, userMenuOpen, mobileMenuOpen]);
 
   if (pathname === "/login") return null;
 
@@ -102,10 +144,124 @@ export default function Nav() {
     }
   };
 
-  const toggleDropdown = (name: string) => {
-    setActiveDropdown((prev) => (prev === name ? null : name));
-    setUserMenuOpen(false);
+  const handleDropdownMouseEnter = (name: string) => {
+    setHoveredDropdown(name);
+    if (pinnedDropdown && pinnedDropdown !== name) {
+      setPinnedDropdown(null);
+    }
   };
+
+  const handleDropdownMouseLeave = (name: string) => {
+    setHoveredDropdown((prev) => (prev === name ? null : prev));
+  };
+
+  const handleDropdownButtonClick = (name: string) => {
+    setUserMenuOpen(false);
+    if (pinnedDropdown === name) {
+      setPinnedDropdown(null);
+      setHoveredDropdown(null);
+    } else {
+      setPinnedDropdown(name);
+      setHoveredDropdown(name);
+    }
+  };
+
+  const handleDropdownKeyDown = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+    name: string,
+  ) => {
+    const container = dropdownContainerRefs.current[name];
+    if (!container) return;
+
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (activeDropdown !== name) {
+        setPinnedDropdown(name);
+        setHoveredDropdown(name);
+        requestAnimationFrame(() => {
+          const firstItem = container.querySelector<HTMLElement>(".nav-dropdown-item");
+          firstItem?.focus();
+        });
+        return;
+      }
+      const items = Array.from(
+        container.querySelectorAll<HTMLElement>(".nav-dropdown-item"),
+      );
+      if (items.length === 0) return;
+      const idx = items.indexOf(document.activeElement as HTMLElement);
+      const next = idx >= 0 ? items[(idx + 1) % items.length] : items[0];
+      next.focus();
+    } else if (event.key === "ArrowUp" && activeDropdown === name) {
+      event.preventDefault();
+      const items = Array.from(
+        container.querySelectorAll<HTMLElement>(".nav-dropdown-item"),
+      );
+      if (items.length === 0) return;
+      const idx = items.indexOf(document.activeElement as HTMLElement);
+      if (idx <= 0) {
+        dropdownTriggerRefs.current[name]?.focus();
+      } else {
+        items[idx - 1].focus();
+      }
+    }
+  };
+
+  const desktopDropdowns = user
+    ? [
+        {
+          id: "intelligence",
+          label: "Intelligence ▾",
+          activePaths: ["/monitoring", "/groundwater", "/steri", "/predictions"],
+          items: [
+            { href: "/monitoring", label: "Environment", trackActive: true },
+            { href: "/groundwater", label: "Groundwater", trackActive: true },
+            { href: "/steri", label: "STERI Index", trackActive: true },
+            { href: "/predictions", label: "Early Warning", trackActive: true },
+          ],
+        },
+        {
+          id: "operations",
+          label: "Operations ▾",
+          activePaths: [
+            "/actions",
+            "/flood-analysis",
+            getIndustryRouteForRole(user.role),
+            "/evidence",
+          ],
+          items: [
+            { href: "/actions", label: "Action Engine", trackActive: true },
+            { href: "/flood-analysis", label: "Flood Analysis", trackActive: true },
+            {
+              href: getIndustryRouteForRole(user.role),
+              label: getIndustryLabelForRole(user.role),
+              trackActive: true,
+            },
+            { href: "/evidence", label: "Incidents", trackActive: true },
+          ],
+        },
+        {
+          id: "compliance",
+          label: "Compliance ▾",
+          activePaths: ["/circularity", "/verify", "/evidence"],
+          items: [
+            { href: "/circularity", label: "Circularity", trackActive: true },
+            { href: "/verify", label: "DPP Verification", trackActive: true },
+            { href: "/evidence", label: "Evidence Ledger", trackActive: true },
+          ],
+        },
+        {
+          id: "more",
+          label: "More ▾",
+          activePaths: ["/map", "/scenarios", "/about"],
+          items: [
+            { href: "/map", label: "GIS Map", trackActive: true },
+            { href: "/scenarios", label: "Scenarios", trackActive: true },
+            { href: "/monitoring", label: "Data Sources", trackActive: false },
+            { href: "/about", label: "System Status", trackActive: true },
+          ],
+        },
+      ]
+    : [];
 
   return (
     <nav className="topnav" ref={dropdownRef}>
@@ -143,171 +299,56 @@ export default function Nav() {
             Environmental Analysis
           </Link>
 
-          {/* INTELLIGENCE Dropdown */}
-          <div
-            className="nav-dropdown"
-            onMouseEnter={() => setActiveDropdown("intelligence")}
-            onMouseLeave={() => setActiveDropdown(null)}
-          >
-            <button
-              type="button"
-              className={`nav-link-item ${isDropdownActive(["/monitoring", "/groundwater", "/steri", "/predictions"]) ? "active" : ""}`}
-              onClick={() => toggleDropdown("intelligence")}
-            >
-              Intelligence ▾
-            </button>
-            {activeDropdown === "intelligence" && (
-              <div className="nav-dropdown-menu">
-                <Link
-                  href="/monitoring"
-                  className={`nav-dropdown-item ${isActive("/monitoring") ? "active" : ""}`}
+          {/* Primary Desktop Dropdown Groups */}
+          {desktopDropdowns.map((group) => {
+            const isOpen = activeDropdown === group.id;
+            const menuId = `nav-menu-${group.id}`;
+            return (
+              <div
+                key={group.id}
+                ref={(el) => {
+                  dropdownContainerRefs.current[group.id] = el;
+                }}
+                className="nav-dropdown"
+                onMouseEnter={() => handleDropdownMouseEnter(group.id)}
+                onMouseLeave={() => handleDropdownMouseLeave(group.id)}
+                onKeyDown={(e) => handleDropdownKeyDown(e, group.id)}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setPinnedDropdown((prev) => (prev === group.id ? null : prev));
+                  }
+                }}
+              >
+                <button
+                  ref={(el) => {
+                    dropdownTriggerRefs.current[group.id] = el;
+                  }}
+                  type="button"
+                  aria-expanded={isOpen}
+                  aria-haspopup="true"
+                  aria-controls={menuId}
+                  className={`nav-link-item ${isDropdownActive(group.activePaths) ? "active" : ""}`}
+                  onClick={() => handleDropdownButtonClick(group.id)}
                 >
-                  Environment
-                </Link>
-                <Link
-                  href="/groundwater"
-                  className={`nav-dropdown-item ${isActive("/groundwater") ? "active" : ""}`}
-                >
-                  Groundwater
-                </Link>
-                <Link
-                  href="/steri"
-                  className={`nav-dropdown-item ${isActive("/steri") ? "active" : ""}`}
-                >
-                  STERI Index
-                </Link>
-                <Link
-                  href="/predictions"
-                  className={`nav-dropdown-item ${isActive("/predictions") ? "active" : ""}`}
-                >
-                  Early Warning
-                </Link>
+                  {group.label}
+                </button>
+                {isOpen && (
+                  <div id={menuId} className="nav-dropdown-menu">
+                    {group.items.map((item) => (
+                      <Link
+                        key={`${group.id}-${item.label}`}
+                        href={item.href}
+                        className={`nav-dropdown-item ${item.trackActive && isActive(item.href) ? "active" : ""}`}
+                        onClick={() => closeAllMenus()}
+                      >
+                        {item.label}
+                      </Link>
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-
-          {/* OPERATIONS Dropdown */}
-          <div
-            className="nav-dropdown"
-            onMouseEnter={() => setActiveDropdown("operations")}
-            onMouseLeave={() => setActiveDropdown(null)}
-          >
-            <button
-              type="button"
-              className={`nav-link-item ${isDropdownActive(["/actions", "/flood-analysis", getIndustryRouteForRole(user.role), "/evidence"]) ? "active" : ""}`}
-              onClick={() => toggleDropdown("operations")}
-            >
-              Operations ▾
-            </button>
-            {activeDropdown === "operations" && (
-              <div className="nav-dropdown-menu">
-                <Link
-                  href="/actions"
-                  className={`nav-dropdown-item ${isActive("/actions") ? "active" : ""}`}
-                >
-                  Action Engine
-                </Link>
-                <Link
-                  href="/flood-analysis"
-                  className={`nav-dropdown-item ${isActive("/flood-analysis") ? "active" : ""}`}
-                >
-                  Flood Analysis
-                </Link>
-                <Link
-                  href={getIndustryRouteForRole(user.role)}
-                  className={`nav-dropdown-item ${isActive(getIndustryRouteForRole(user.role)) ? "active" : ""}`}
-                >
-                  {getIndustryLabelForRole(user.role)}
-                </Link>
-                <Link
-                  href="/evidence"
-                  className={`nav-dropdown-item ${isActive("/evidence") ? "active" : ""}`}
-                >
-                  Incidents
-                </Link>
-              </div>
-            )}
-          </div>
-
-          {/* COMPLIANCE Dropdown */}
-          <div
-            className="nav-dropdown"
-            onMouseEnter={() => setActiveDropdown("compliance")}
-            onMouseLeave={() => setActiveDropdown(null)}
-          >
-            <button
-              type="button"
-              className={`nav-link-item ${isDropdownActive(["/circularity", "/verify", "/evidence"]) ? "active" : ""}`}
-              onClick={() => toggleDropdown("compliance")}
-            >
-              Compliance ▾
-            </button>
-            {activeDropdown === "compliance" && (
-              <div className="nav-dropdown-menu">
-                <Link
-                  href="/circularity"
-                  className={`nav-dropdown-item ${isActive("/circularity") ? "active" : ""}`}
-                >
-                  Circularity
-                </Link>
-                <Link
-                  href="/verify"
-                  className={`nav-dropdown-item ${isActive("/verify") ? "active" : ""}`}
-                >
-                  DPP Verification
-                </Link>
-                <Link
-                  href="/evidence"
-                  className={`nav-dropdown-item ${isActive("/evidence") ? "active" : ""}`}
-                >
-                  Evidence Ledger
-                </Link>
-              </div>
-            )}
-          </div>
-
-          {/* MORE Dropdown */}
-          <div
-            className="nav-dropdown"
-            onMouseEnter={() => setActiveDropdown("more")}
-            onMouseLeave={() => setActiveDropdown(null)}
-          >
-            <button
-              type="button"
-              className={`nav-link-item ${isDropdownActive(["/map", "/scenarios", "/about"]) ? "active" : ""}`}
-              onClick={() => toggleDropdown("more")}
-            >
-              More ▾
-            </button>
-            {activeDropdown === "more" && (
-              <div className="nav-dropdown-menu">
-                <Link
-                  href="/map"
-                  className={`nav-dropdown-item ${isActive("/map") ? "active" : ""}`}
-                >
-                  GIS Map
-                </Link>
-                <Link
-                  href="/scenarios"
-                  className={`nav-dropdown-item ${isActive("/scenarios") ? "active" : ""}`}
-                >
-                  Scenarios
-                </Link>
-                <Link
-                  href="/monitoring"
-                  className="nav-dropdown-item"
-                >
-                  Data Sources
-                </Link>
-                <Link
-                  href="/about"
-                  className={`nav-dropdown-item ${isActive("/about") ? "active" : ""}`}
-                >
-                  System Status
-                </Link>
-              </div>
-            )}
-          </div>
+            );
+          })}
         </div>
       )}
 
@@ -320,10 +361,17 @@ export default function Nav() {
         )}
 
         {!loading && user && (
-          <div style={{ position: "relative" }}>
+          <div ref={userMenuContainerRef} style={{ position: "relative" }}>
             <button
+              ref={userMenuButtonRef}
               type="button"
-              onClick={() => setUserMenuOpen(!userMenuOpen)}
+              aria-expanded={userMenuOpen}
+              aria-haspopup="true"
+              onClick={() => {
+                setPinnedDropdown(null);
+                setHoveredDropdown(null);
+                setUserMenuOpen((prev) => !prev);
+              }}
               style={{
                 display: "flex",
                 alignItems: "center",
