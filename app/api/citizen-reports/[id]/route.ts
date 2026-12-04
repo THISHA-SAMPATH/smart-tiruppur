@@ -19,7 +19,7 @@ const VALID_STATUSES: ReportStatus[] = [
 
 export async function PATCH(
   request: Request,
-  { params }: { params: { id: string } },
+  { params }: { params: Promise<{ id: string }> },
 ) {
   const originError = verifySameOrigin(request);
   if (originError) return originError;
@@ -30,7 +30,8 @@ export async function PATCH(
   const limit = applyRateLimit(apiGeneralLimiter, `citizen_report_patch:${auth.user.id}`);
   if (limit) return limit;
 
-  const reportId = typeof params?.id === "string" ? params.id.trim() : "";
+  const resolvedParams = await params;
+  const reportId = typeof resolvedParams?.id === "string" ? resolvedParams.id.trim() : "";
   if (!reportId || reportId.length > 128) {
     return NextResponse.json({ error: "Valid report ID is required." }, { status: 400 });
   }

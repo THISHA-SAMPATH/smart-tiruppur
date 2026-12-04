@@ -266,7 +266,7 @@ export async function verifySessionToken(
 /** Get session user from Next.js server components or API routes */
 export async function getCurrentUser(): Promise<UserSessionPayload | null> {
   try {
-    const cookieStore = cookies();
+    const cookieStore = await cookies();
     const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
     if (!token) return null;
     return await verifySessionToken(token);
