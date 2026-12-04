@@ -144,7 +144,7 @@ export async function getUnits() {
 export async function getUnit(unitId: string) {
   const res = await fetchWithFallback<LedgerUnit>(
     `unit_${unitId}`,
-    `${LEDGER_BASE_URL}/units/${unitId}`,
+    `${LEDGER_BASE_URL}/units/${encodeURIComponent(unitId)}`,
   );
   if (!res.data) {
     const fallback = FALLBACK_UNITS.find((u) => u.unit_id.toLowerCase() === unitId.toLowerCase()) || FALLBACK_UNITS[0];
@@ -194,7 +194,7 @@ function adaptLedgerDpp(dpp: LedgerDppResponse | DppResponse): DppResponse {
 export async function getUnitDpp(unitId: string): Promise<FetchResult<DppResponse>> {
   const res = await fetchWithFallback<LedgerDppResponse | DppResponse>(
     `dpp_${unitId}`,
-    `${LEDGER_BASE_URL}/units/${unitId}/dpp`,
+    `${LEDGER_BASE_URL}/units/${encodeURIComponent(unitId)}/dpp`,
   );
   if (!res.data) {
     return {
@@ -213,7 +213,7 @@ export async function getUnitDpp(unitId: string): Promise<FetchResult<DppRespons
 export function getUnitLedger(unitId: string) {
   return fetchWithFallback<UnitLedgerResponse>(
     `ledger_${unitId}`,
-    `${LEDGER_BASE_URL}/units/${unitId}/ledger`,
+    `${LEDGER_BASE_URL}/units/${encodeURIComponent(unitId)}/ledger`,
   );
 }
 

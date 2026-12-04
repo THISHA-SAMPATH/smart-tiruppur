@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
-import { db, Role } from "@/lib/db";
+import { DatabaseUnavailableError, db, Role } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
 import {
   ALL_VALID_ROLES,
   apiGeneralLimiter,
   applyRateLimit,
+  databaseUnavailableResponse,
+  logServerError,
   parseJsonBody,
   requireApiAuth,
   sanitizeUser,
@@ -117,7 +119,11 @@ export async function PATCH(
 
     return NextResponse.json({ success: true, user: sanitizeUser(updatedUser) });
   } catch (error) {
-    console.error("Update User Error:", error);
+    if (error instanceof DatabaseUnavailableError) {
+      logServerError("PATCH /api/admin/users/[id]", error);
+      return databaseUnavailableResponse();
+    }
+    logServerError("PATCH /api/admin/users/[id]", error);
     return NextResponse.json({ error: "Failed to update user." }, { status: 500 });
   }
 }
@@ -156,7 +162,11 @@ export async function DELETE(
 
     return NextResponse.json({ success: true, message: "User deleted." });
   } catch (error) {
-    console.error("Delete User Error:", error);
+    if (error instanceof DatabaseUnavailableError) {
+      logServerError("DELETE /api/admin/users/[id]", error);
+      return databaseUnavailableResponse();
+    }
+    logServerError("DELETE /api/admin/users/[id]", error);
     return NextResponse.json({ error: "Failed to delete user." }, { status: 500 });
   }
 }

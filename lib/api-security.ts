@@ -5,7 +5,7 @@ import {
   SESSION_COOKIE_NAME,
   verifySessionToken,
 } from "./auth";
-import { db, type Role, type User } from "./db";
+import { DatabaseUnavailableError, db, type Role, type User } from "./db";
 import { createRateLimiter, type RateLimiter } from "./rate-limit";
 
 export interface AuthenticatedServerUser {
@@ -201,7 +201,16 @@ export async function requireApiAuth(
   | { ok: true; user: AuthenticatedServerUser }
   | { ok: false; response: NextResponse }
 > {
-  const user = await authenticateRequest(request);
+  let user: AuthenticatedServerUser | null;
+  try {
+    user = await authenticateRequest(request);
+  } catch (err) {
+    if (err instanceof DatabaseUnavailableError) {
+      logServerError("requireApiAuth", err);
+      return { ok: false, response: databaseUnavailableResponse() };
+    }
+    throw err;
+  }
   if (!user) {
     return {
       ok: false,
@@ -313,5 +322,20 @@ export function sanitizeUser(user: User): Omit<User, "passwordHash"> {
 
 export function isValidEmailFormat(email: string): boolean {
   return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+export function databaseUnavailableResponse(): NextResponse {
+  return NextResponse.json(
+    { error: "Database service is temporarily unavailable." },
+    { status: 503 },
+  );
+}
+
+export function logServerError(context: string, error: unknown): void {
+  if (error instanceof Error) {
+    console.error(`[${context}] ${error.name}: ${error.message.slice(0, 200)}`);
+    return;
+  }
+  console.error(`[${context}] Unexpected non-error failure.`);
 }
 

@@ -26,7 +26,11 @@ export function resolveUpstreamInferenceBaseUrl(): string | null {
     }
     if (
       process.env.NODE_ENV === "production" &&
-      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+      (parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "0.0.0.0" ||
+        parsed.hostname === "::1" ||
+        parsed.hostname === "[::1]")
     ) {
       return null;
     }
@@ -41,7 +45,7 @@ export async function handleInferenceProxy(
   pathSegments: string[] | undefined,
   fetchFn: typeof fetch = fetch,
 ): Promise<NextResponse> {
-  if (request.method === "POST") {
+  if (request.method !== "GET" && request.method !== "HEAD") {
     const originError = verifySameOrigin(request);
     if (originError) return originError;
   }

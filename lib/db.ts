@@ -124,6 +124,31 @@ const inMemoryUsers: Map<string, User> = new Map(
 
 const inMemoryReports: Map<string, CitizenReport> = new Map();
 
+export class DatabaseUnavailableError extends Error {
+  constructor(message = "Database service is temporarily unavailable.") {
+    super(message);
+    this.name = "DatabaseUnavailableError";
+  }
+}
+
+function isProductionRuntime(): boolean {
+  return process.env.NODE_ENV === "production";
+}
+
+function isPrismaNotFoundError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { code?: unknown }).code === "P2025"
+  );
+}
+
+function isPrismaConstraintError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const code = (err as { code?: unknown }).code;
+  return code === "P2002" || code === "P2003";
+}
+
 // Check if a real PostgreSQL database URL is configured
 function isDatabaseConfigured(): boolean {
   const url = process.env.DATABASE_URL;
@@ -134,7 +159,7 @@ function isDatabaseConfigured(): boolean {
 }
 
 // Helper with timeout to prevent queries from hanging if database is unreachable
-async function withTimeout<T>(promise: Promise<T>, ms = 1200): Promise<T> {
+async function withTimeout<T>(promise: Promise<T>, ms = 5000): Promise<T> {
   let timer: NodeJS.Timeout;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("Database query timed out")), ms);
@@ -145,7 +170,7 @@ async function withTimeout<T>(promise: Promise<T>, ms = 1200): Promise<T> {
 let seedAttempted = false;
 
 async function ensureSeedUsers() {
-  if (seedAttempted || !isDatabaseConfigured()) return;
+  if (isProductionRuntime() || seedAttempted || !isDatabaseConfigured()) return;
   seedAttempted = true;
 
   try {
@@ -351,6 +376,9 @@ export function filterAndSortInMemoryReports(
 export const db = {
   user: {
     findMany: async (options?: { where?: Partial<User> }): Promise<User[]> => {
+      if (isProductionRuntime() && !isDatabaseConfigured()) {
+        throw new DatabaseUnavailableError();
+      }
       if (isDatabaseConfigured()) {
         try {
           const users: PrismaUserRecord[] = await withTimeout(
@@ -361,11 +389,14 @@ export const db = {
           );
           return users.map((u: PrismaUserRecord) => mapPrismaUserToDomain(u));
         } catch {
-          // Fall through to in-memory
+          if (isProductionRuntime()) {
+            throw new DatabaseUnavailableError();
+          }
+          // Fall through to in-memory in non-production
         }
       }
 
-      // Instant in-memory lookup
+      // Instant in-memory lookup (non-production only)
       const all = Array.from(inMemoryUsers.values());
       if (!options?.where) return all;
       return all.filter((u) => {
@@ -381,6 +412,9 @@ export const db = {
       const email = options.where.email?.toLowerCase().trim();
       const id = options.where.id;
 
+      if (isProductionRuntime() && !isDatabaseConfigured()) {
+        throw new DatabaseUnavailableError();
+      }
       if (isDatabaseConfigured()) {
         try {
           let raw = null;
@@ -398,14 +432,17 @@ export const db = {
             );
           }
           if (raw) return mapPrismaUserToDomain(raw);
-          if (isProduction) return null;
+          if (isProductionRuntime()) return null;
         } catch {
-          if (isProduction) return null;
+          if (isProductionRuntime()) {
+            throw new DatabaseUnavailableError();
+          }
           // Fall through to in-memory in non-production
         }
       }
+      if (isProductionRuntime()) return null;
 
-      // Instant in-memory lookup (0ms)
+      // Instant in-memory lookup (0ms, non-production only)
       if (email && inMemoryUsers.has(email)) {
         return inMemoryUsers.get(email)!;
       }
@@ -442,6 +479,9 @@ export const db = {
         updatedAt: new Date().toISOString(),
       };
 
+      if (isProductionRuntime() && !isDatabaseConfigured()) {
+        throw new DatabaseUnavailableError();
+      }
       if (isDatabaseConfigured()) {
         try {
           const created = await withTimeout(
@@ -459,13 +499,14 @@ export const db = {
             }),
           );
           const domainUser = mapPrismaUserToDomain(created);
-          if (!isProduction) {
+          if (!isProductionRuntime()) {
             inMemoryUsers.set(email, domainUser);
           }
           return domainUser;
         } catch (err) {
-          if (isProduction) {
-            throw err;
+          if (isProductionRuntime()) {
+            if (isPrismaConstraintError(err)) throw err;
+            throw new DatabaseUnavailableError();
           }
         }
       }
@@ -478,6 +519,9 @@ export const db = {
       where: { id: string };
       data: Partial<User>;
     }) => {
+      if (isProductionRuntime() && !isDatabaseConfigured()) {
+        throw new DatabaseUnavailableError();
+      }
       if (isDatabaseConfigured()) {
         try {
           const dataToUpdate: any = { ...options.data };
@@ -492,12 +536,16 @@ export const db = {
             }),
           );
           const domainUpdated = mapPrismaUserToDomain(updated);
-          if (!isProduction) {
+          if (!isProductionRuntime()) {
             inMemoryUsers.set(domainUpdated.email.toLowerCase().trim(), domainUpdated);
           }
           return domainUpdated;
-        } catch {
-          if (isProduction) return null;
+        } catch (err) {
+          if (isProductionRuntime()) {
+            if (isPrismaNotFoundError(err)) return null;
+            if (isPrismaConstraintError(err)) throw err;
+            throw new DatabaseUnavailableError();
+          }
         }
       }
 
@@ -513,6 +561,9 @@ export const db = {
     },
 
     delete: async (options: { where: { id: string } }) => {
+      if (isProductionRuntime() && !isDatabaseConfigured()) {
+        throw new DatabaseUnavailableError();
+      }
       if (isDatabaseConfigured()) {
         try {
           const deleted = await withTimeout(
@@ -521,12 +572,16 @@ export const db = {
             }),
           );
           const domainDeleted = mapPrismaUserToDomain(deleted);
-          if (!isProduction) {
+          if (!isProductionRuntime()) {
             inMemoryUsers.delete(domainDeleted.email.toLowerCase().trim());
           }
           return domainDeleted;
-        } catch {
-          if (isProduction) return null;
+        } catch (err) {
+          if (isProductionRuntime()) {
+            if (isPrismaNotFoundError(err)) return null;
+            if (isPrismaConstraintError(err)) throw err;
+            throw new DatabaseUnavailableError();
+          }
         }
       }
 
@@ -541,6 +596,9 @@ export const db = {
     },
 
     count: async (options?: { where?: Partial<User> }): Promise<number> => {
+      if (isProductionRuntime() && !isDatabaseConfigured()) {
+        throw new DatabaseUnavailableError();
+      }
       if (isDatabaseConfigured()) {
         try {
           return await withTimeout(
@@ -549,7 +607,9 @@ export const db = {
             }),
           );
         } catch {
-          if (isProduction) return 0;
+          if (isProductionRuntime()) {
+            throw new DatabaseUnavailableError();
+          }
         }
       }
       const all = Array.from(inMemoryUsers.values());
@@ -570,6 +630,9 @@ export const db = {
       const filters = parseCitizenReportWhere(options?.where);
       const sortDirection = parseCitizenReportSortDirection(options?.orderBy);
 
+      if (isProductionRuntime() && !isDatabaseConfigured()) {
+        throw new DatabaseUnavailableError();
+      }
       if (isDatabaseConfigured()) {
         try {
           const whereClause: { reporterId?: string; status?: ReportStatus } = {};
@@ -588,7 +651,10 @@ export const db = {
           );
           return reports.map((r: PrismaCitizenReportRecord) => mapPrismaReportToDomain(r));
         } catch {
-          // Fall through
+          if (isProductionRuntime()) {
+            throw new DatabaseUnavailableError();
+          }
+          // Fall through in non-production
         }
       }
 
@@ -599,6 +665,9 @@ export const db = {
     },
 
     findUnique: async (options: { where: { id: string } }) => {
+      if (isProductionRuntime() && !isDatabaseConfigured()) {
+        throw new DatabaseUnavailableError();
+      }
       if (isDatabaseConfigured()) {
         try {
           const raw = await withTimeout(
@@ -611,10 +680,15 @@ export const db = {
             }),
           );
           if (raw) return mapPrismaReportToDomain(raw);
+          if (isProductionRuntime()) return null;
         } catch {
-          // Fall through
+          if (isProductionRuntime()) {
+            throw new DatabaseUnavailableError();
+          }
+          // Fall through in non-production
         }
       }
+      if (isProductionRuntime()) return null;
       return inMemoryReports.get(options.where.id) || null;
     },
 
@@ -631,6 +705,10 @@ export const db = {
         reporterEmail?: string;
       };
     }) => {
+      if (isProductionRuntime() && !isDatabaseConfigured()) {
+        throw new DatabaseUnavailableError();
+      }
+
       const id = `rep_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       const now = new Date().toISOString();
       const newReport: CitizenReport = {
@@ -657,7 +735,9 @@ export const db = {
         ],
       };
 
-      inMemoryReports.set(id, newReport);
+      if (!isProductionRuntime()) {
+        inMemoryReports.set(id, newReport);
+      }
 
       if (isDatabaseConfigured()) {
         try {
@@ -688,8 +768,12 @@ export const db = {
             }),
           );
           return mapPrismaReportToDomain(created);
-        } catch {
-          // Handled
+        } catch (err) {
+          if (isProductionRuntime()) {
+            if (isPrismaConstraintError(err)) throw err;
+            throw new DatabaseUnavailableError();
+          }
+          // Handled in non-production
         }
       }
 
@@ -702,16 +786,23 @@ export const db = {
       updatedBy: string;
       notes?: string;
     }) => {
-      const rep = inMemoryReports.get(options.id);
-      if (rep) {
-        rep.status = options.status;
-        rep.updatedAt = new Date().toISOString();
-        rep.statusHistory.push({
-          status: options.status,
-          updatedAt: new Date().toISOString(),
-          updatedBy: options.updatedBy,
-          notes: options.notes || `Status changed to ${options.status}`,
-        });
+      if (isProductionRuntime() && !isDatabaseConfigured()) {
+        throw new DatabaseUnavailableError();
+      }
+
+      let rep: CitizenReport | undefined;
+      if (!isProductionRuntime()) {
+        rep = inMemoryReports.get(options.id);
+        if (rep) {
+          rep.status = options.status;
+          rep.updatedAt = new Date().toISOString();
+          rep.statusHistory.push({
+            status: options.status,
+            updatedAt: new Date().toISOString(),
+            updatedBy: options.updatedBy,
+            notes: options.notes || `Status changed to ${options.status}`,
+          });
+        }
       }
 
       if (isDatabaseConfigured()) {
@@ -736,8 +827,12 @@ export const db = {
             }),
           );
           return mapPrismaReportToDomain(updated);
-        } catch {
-          // Handled
+        } catch (err) {
+          if (isProductionRuntime()) {
+            if (isPrismaNotFoundError(err)) return null;
+            throw new DatabaseUnavailableError();
+          }
+          // Handled in non-production
         }
       }
 

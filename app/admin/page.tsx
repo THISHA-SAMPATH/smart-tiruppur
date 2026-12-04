@@ -9,9 +9,16 @@ export const dynamic = "force-dynamic";
 export default async function AdminDashboardPage() {
   const currentUser = await getCurrentUser();
 
-  // Fetch metrics from DB and existing services
-  const userCount: number = await db.user.count();
-  const activeUserCount: number = await db.user.count({ where: { active: true } });
+  // Fetch metrics from DB and existing services (degrade gracefully if DB is unavailable)
+  let userCount = 0;
+  let activeUserCount = 0;
+  let dbUnavailable = false;
+  try {
+    userCount = await db.user.count();
+    activeUserCount = await db.user.count({ where: { active: true } });
+  } catch {
+    dbUnavailable = true;
+  }
 
   const [unitsRes, eventsRes, zonesRes] = await Promise.all([
     getUnits(),
@@ -46,8 +53,12 @@ export default async function AdminDashboardPage() {
       <section className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "16px", marginBottom: "32px" }}>
         <div className="card">
           <p className="small muted" style={{ margin: 0 }}>Registered Platform Users</p>
-          <strong style={{ fontSize: "28px", fontFamily: "Fraunces, serif" }}>{userCount}</strong>
-          <p className="small muted" style={{ margin: "4px 0 0" }}>{activeUserCount} active user sessions</p>
+          <strong style={{ fontSize: "28px", fontFamily: "Fraunces, serif" }}>
+            {dbUnavailable ? "—" : userCount}
+          </strong>
+          <p className="small muted" style={{ margin: "4px 0 0" }}>
+            {dbUnavailable ? "Database temporarily unavailable" : `${activeUserCount} active user sessions`}
+          </p>
         </div>
 
         <div className="card">

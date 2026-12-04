@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
-import { db, ReportStatus } from "@/lib/db";
+import { DatabaseUnavailableError, db, ReportStatus } from "@/lib/db";
 import {
   apiGeneralLimiter,
   applyRateLimit,
+  databaseUnavailableResponse,
+  logServerError,
   parseJsonBody,
   requireApiAuth,
   verifySameOrigin,
@@ -73,7 +75,11 @@ export async function PATCH(
 
     return NextResponse.json({ ok: true, report: updatedReport });
   } catch (err) {
-    console.error("Error in PATCH /api/citizen-reports/[id]:", err);
+    if (err instanceof DatabaseUnavailableError) {
+      logServerError("PATCH /api/citizen-reports/[id]", err);
+      return databaseUnavailableResponse();
+    }
+    logServerError("PATCH /api/citizen-reports/[id]", err);
     return NextResponse.json(
       { error: "Failed to update report status." },
       { status: 500 },

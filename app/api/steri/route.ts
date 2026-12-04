@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { calculateSteri, evaluateSteriModels, DEFAULT_STERI_WEIGHTS } from "@/lib/steri/calculator";
 import { SteriScenarioInput, SteriWeights } from "@/lib/steri/types";
-import { db, type CitizenReport } from "@/lib/db";
+import { DatabaseUnavailableError, db, type CitizenReport } from "@/lib/db";
 import {
   apiGeneralLimiter,
   applyRateLimit,
+  databaseUnavailableResponse,
+  logServerError,
   parseJsonBody,
   requireApiAuth,
   verifySameOrigin,
@@ -192,7 +194,11 @@ export async function GET(request: NextRequest) {
     );
     return NextResponse.json(overview);
   } catch (error) {
-    console.error("Error in GET /api/steri:", error);
+    if (error instanceof DatabaseUnavailableError) {
+      logServerError("GET /api/steri", error);
+      return databaseUnavailableResponse();
+    }
+    logServerError("GET /api/steri", error);
     return NextResponse.json(
       { error: "Failed to calculate Smart Tiruppur Environmental Risk Index (STERI)" },
       { status: 500 },
@@ -247,7 +253,11 @@ export async function POST(request: NextRequest) {
     );
     return NextResponse.json(overview);
   } catch (error) {
-    console.error("Error in POST /api/steri:", error);
+    if (error instanceof DatabaseUnavailableError) {
+      logServerError("POST /api/steri", error);
+      return databaseUnavailableResponse();
+    }
+    logServerError("POST /api/steri", error);
     return NextResponse.json(
       { error: "Invalid STERI payload or weight configuration" },
       { status: 400 },

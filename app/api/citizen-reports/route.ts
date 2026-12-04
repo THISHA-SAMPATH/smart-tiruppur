@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
+import { DatabaseUnavailableError, db } from "@/lib/db";
 import {
   apiGeneralLimiter,
   applyRateLimit,
   citizenReportWriteLimiter,
+  databaseUnavailableResponse,
+  logServerError,
   parseJsonBody,
   requireApiAuth,
   verifySameOrigin,
@@ -48,23 +50,35 @@ export async function GET(request: Request) {
   const limit = applyRateLimit(apiGeneralLimiter, `citizen_reports_get:${auth.user.id}`);
   if (limit) return limit;
 
-  if (auth.user.role === "CITIZEN") {
-    const userReports = await db.citizenReport.findMany({
-      where: { reporterId: auth.user.id },
-    });
-    const sanitizedReports = userReports.map(({ reporterEmail: _email, ...rest }) => rest);
-    return NextResponse.json({ reports: sanitizedReports });
-  }
+  try {
+    if (auth.user.role === "CITIZEN") {
+      const userReports = await db.citizenReport.findMany({
+        where: { reporterId: auth.user.id },
+      });
+      const sanitizedReports = userReports.map(({ reporterEmail: _email, ...rest }) => rest);
+      return NextResponse.json({ reports: sanitizedReports });
+    }
 
-  if (auth.user.role === "REGULATOR" || auth.user.role === "ADMIN") {
-    const allReports = await db.citizenReport.findMany();
-    return NextResponse.json({ reports: allReports });
-  }
+    if (auth.user.role === "REGULATOR" || auth.user.role === "ADMIN") {
+      const allReports = await db.citizenReport.findMany();
+      return NextResponse.json({ reports: allReports });
+    }
 
-  return NextResponse.json(
-    { error: "Forbidden: Role does not have access to citizen reports" },
-    { status: 403 },
-  );
+    return NextResponse.json(
+      { error: "Forbidden: Role does not have access to citizen reports" },
+      { status: 403 },
+    );
+  } catch (err) {
+    if (err instanceof DatabaseUnavailableError) {
+      logServerError("GET /api/citizen-reports", err);
+      return databaseUnavailableResponse();
+    }
+    logServerError("GET /api/citizen-reports", err);
+    return NextResponse.json(
+      { error: "Failed to fetch citizen reports." },
+      { status: 500 },
+    );
+  }
 }
 
 export async function POST(request: Request) {
@@ -159,7 +173,11 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: true, report }, { status: 201 });
   } catch (err) {
-    console.error("Error in POST /api/citizen-reports:", err);
+    if (err instanceof DatabaseUnavailableError) {
+      logServerError("POST /api/citizen-reports", err);
+      return databaseUnavailableResponse();
+    }
+    logServerError("POST /api/citizen-reports", err);
     return NextResponse.json(
       { error: "Failed to create citizen report." },
       { status: 500 },

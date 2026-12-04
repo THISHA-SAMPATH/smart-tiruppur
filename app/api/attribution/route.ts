@@ -3,7 +3,12 @@ import { readFile } from "fs/promises";
 import path from "path";
 import { buildRiverGraph, rankUpstreamSources } from "@/lib/attribution/engine";
 import { ENVIRONMENTAL_SENSOR_REGISTRY } from "@/lib/digital-twin/sensors";
-import { apiGeneralLimiter, applyRateLimit, requireApiAuth } from "@/lib/api-security";
+import {
+  apiGeneralLimiter,
+  applyRateLimit,
+  logServerError,
+  requireApiAuth,
+} from "@/lib/api-security";
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +42,7 @@ export async function GET(request: NextRequest) {
       candidates: rankUpstreamSources(buildRiverGraph(geojson), stationId),
     });
   } catch (error) {
-    console.error("attribution", error);
+    logServerError("GET /api/attribution", error);
     return NextResponse.json(
       { error: "Unable to compute modelled inspection priorities" },
       { status: 500 },

@@ -1,12 +1,26 @@
 import { NextResponse } from "next/server";
-import { authenticateRequest } from "@/lib/api-security";
+import {
+  authenticateRequest,
+  databaseUnavailableResponse,
+  logServerError,
+} from "@/lib/api-security";
+import { DatabaseUnavailableError } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const user = await authenticateRequest(request);
-  if (!user) {
-    return NextResponse.json({ user: null, error: "Unauthorized" }, { status: 401 });
+  try {
+    const user = await authenticateRequest(request);
+    if (!user) {
+      return NextResponse.json({ user: null, error: "Unauthorized" }, { status: 401 });
+    }
+    return NextResponse.json({ user });
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) {
+      logServerError("GET /api/auth/me", error);
+      return databaseUnavailableResponse();
+    }
+    logServerError("GET /api/auth/me", error);
+    return NextResponse.json({ error: "Authentication check failed." }, { status: 500 });
   }
-  return NextResponse.json({ user });
 }
