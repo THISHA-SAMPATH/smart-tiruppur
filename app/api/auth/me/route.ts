@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { authenticateRequest } from "@/lib/api-security";
 
-export async function GET() {
-  const user = await getCurrentUser();
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request) {
+  const user = await authenticateRequest(request);
   if (!user) {
-    return NextResponse.json({ user: null }, { status: 401 });
+    return NextResponse.json({ user: null, error: "Unauthorized" }, { status: 401 });
   }
   return NextResponse.json({ user });
 }

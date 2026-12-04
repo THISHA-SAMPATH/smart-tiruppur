@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
 import { db, ReportStatus } from "@/lib/db";
+import {
+  apiGeneralLimiter,
+  applyRateLimit,
+  parseJsonBody,
+  requireApiAuth,
+  verifySameOrigin,
+} from "@/lib/api-security";
 
 export const dynamic = "force-dynamic";
 
@@ -13,49 +19,63 @@ const VALID_STATUSES: ReportStatus[] = [
 
 export async function PATCH(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: { id: string } },
 ) {
-  const currentUser = await getCurrentUser();
-  if (!currentUser) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const originError = verifySameOrigin(request);
+  if (originError) return originError;
+
+  const auth = await requireApiAuth(request, ["REGULATOR", "ADMIN"]);
+  if (!auth.ok) return auth.response;
+
+  const limit = applyRateLimit(apiGeneralLimiter, `citizen_report_patch:${auth.user.id}`);
+  if (limit) return limit;
+
+  const reportId = typeof params?.id === "string" ? params.id.trim() : "";
+  if (!reportId || reportId.length > 128) {
+    return NextResponse.json({ error: "Valid report ID is required." }, { status: 400 });
   }
 
-  if (currentUser.role !== "REGULATOR" && currentUser.role !== "ADMIN") {
-    return NextResponse.json(
-      { error: "Forbidden: Only regulators can update report status" },
-      { status: 403 }
-    );
-  }
-
-  const reportId = params.id;
-  if (!reportId) {
-    return NextResponse.json({ error: "Missing report ID" }, { status: 400 });
-  }
+  const parsedBody = await parseJsonBody(request, 16 * 1024);
+  if (!parsedBody.ok) return parsedBody.response;
 
   try {
-    const body = await request.json();
-    const status = body.status as ReportStatus;
-    const notes = typeof body.notes === "string" ? body.notes.trim() : undefined;
+    const rawStatus = parsedBody.data.status;
+    const rawNotes = parsedBody.data.notes;
 
-    if (!VALID_STATUSES.includes(status)) {
+    if (typeof rawStatus !== "string" || !VALID_STATUSES.includes(rawStatus as ReportStatus)) {
       return NextResponse.json(
         { error: `Invalid status. Must be one of: ${VALID_STATUSES.join(", ")}` },
-        { status: 400 }
+        { status: 400 },
       );
     }
+
+    if (rawNotes !== undefined && (typeof rawNotes !== "string" || rawNotes.length > 2000)) {
+      return NextResponse.json(
+        { error: "notes must be a string (max 2000 characters)." },
+        { status: 400 },
+      );
+    }
+
+    const status = rawStatus as ReportStatus;
+    const notes = typeof rawNotes === "string" ? rawNotes.trim() : undefined;
 
     const updatedReport = await db.citizenReport.updateStatus({
       id: reportId,
       status,
-      updatedBy: `${currentUser.name} (${currentUser.role})`,
+      updatedBy: `${auth.user.name} (${auth.user.role})`,
       notes: notes || `Status updated to ${status} by regulator`,
     });
 
+    if (!updatedReport) {
+      return NextResponse.json({ error: "Citizen report not found." }, { status: 404 });
+    }
+
     return NextResponse.json({ ok: true, report: updatedReport });
   } catch (err) {
+    console.error("Error in PATCH /api/citizen-reports/[id]:", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update report status" },
-      { status: 500 }
+      { error: "Failed to update report status." },
+      { status: 500 },
     );
   }
 }

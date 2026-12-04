@@ -1,71 +1,103 @@
 import { NextResponse } from "next/server";
 import { db, Role, User } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
 import { hashPassword } from "@/lib/password";
+import {
+  ALL_VALID_ROLES,
+  apiGeneralLimiter,
+  applyRateLimit,
+  isValidEmailFormat,
+  parseJsonBody,
+  requireApiAuth,
+  sanitizeUser,
+  verifySameOrigin,
+} from "@/lib/api-security";
 
-export async function GET() {
-  const currentUser = await getCurrentUser();
-  if (!currentUser || currentUser.role !== "ADMIN") {
-    return NextResponse.json(
-      { error: "Unauthorized access. Admin role required." },
-      { status: 403 }
-    );
-  }
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request) {
+  const auth = await requireApiAuth(request, ["ADMIN"]);
+  if (!auth.ok) return auth.response;
+
+  const limit = applyRateLimit(apiGeneralLimiter, `admin_users_get:${auth.user.id}`);
+  if (limit) return limit;
 
   const users = await db.user.findMany();
-
-  const sanitizedUsers = users.map((u: User) => {
-    const { passwordHash, ...rest } = u;
-    return rest;
-  });
-
-  return NextResponse.json({ users: sanitizedUsers });
+  return NextResponse.json({ users: users.map((u: User) => sanitizeUser(u)) });
 }
 
 export async function POST(request: Request) {
-  const currentUser = await getCurrentUser();
-  if (!currentUser || currentUser.role !== "ADMIN") {
-    return NextResponse.json(
-      { error: "Unauthorized access. Admin role required." },
-      { status: 403 }
-    );
-  }
+  const originError = verifySameOrigin(request);
+  if (originError) return originError;
+
+  const auth = await requireApiAuth(request, ["ADMIN"]);
+  if (!auth.ok) return auth.response;
+
+  const limit = applyRateLimit(apiGeneralLimiter, `admin_users_post:${auth.user.id}`);
+  if (limit) return limit;
+
+  const parsedBody = await parseJsonBody(request, 16 * 1024);
+  if (!parsedBody.ok) return parsedBody.response;
 
   try {
-    const body = await request.json();
-    const { name, email, password, role, industryUnitId, organization } = body;
+    const { name, email, password, role, industryUnitId, organization } = parsedBody.data;
 
     if (
       typeof name !== "string" ||
       name.trim().length === 0 ||
+      name.trim().length > 120 ||
       typeof email !== "string" ||
       email.trim().length === 0 ||
       typeof password !== "string" ||
-      password.length === 0 ||
-      !role
+      password.length < 8 ||
+      password.length > 128 ||
+      typeof role !== "string"
     ) {
       return NextResponse.json(
-        { error: "Name, email, password, and role are required." },
-        { status: 400 }
+        { error: "Valid name, email, password (8-128 chars), and role are required." },
+        { status: 400 },
       );
     }
 
-    const validRoles: Role[] = ["ADMIN", "REGULATOR", "INDUSTRY", "GROUNDWATER_OFFICER", "CITIZEN"];
-    if (!validRoles.includes(role as Role)) {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!isValidEmailFormat(normalizedEmail)) {
+      return NextResponse.json({ error: "Invalid email format." }, { status: 400 });
+    }
+
+    if (!ALL_VALID_ROLES.includes(role as Role)) {
+      return NextResponse.json({ error: "Invalid role specified." }, { status: 400 });
+    }
+
+    let normalizedUnitId: string | null = null;
+    if (industryUnitId !== undefined && industryUnitId !== null) {
+      if (typeof industryUnitId !== "string" || industryUnitId.trim().length > 64) {
+        return NextResponse.json({ error: "Invalid industryUnitId." }, { status: 400 });
+      }
+      normalizedUnitId = industryUnitId.trim() || null;
+    }
+
+    if (role === "INDUSTRY" && !normalizedUnitId) {
       return NextResponse.json(
-        { error: "Invalid role specified." },
-        { status: 400 }
+        { error: "industryUnitId is required for INDUSTRY users." },
+        { status: 400 },
       );
+    }
+
+    let normalizedOrganization: string | null = null;
+    if (organization !== undefined && organization !== null) {
+      if (typeof organization !== "string" || organization.trim().length > 160) {
+        return NextResponse.json({ error: "Invalid organization." }, { status: 400 });
+      }
+      normalizedOrganization = organization.trim() || null;
     }
 
     const existingUser = await db.user.findUnique({
-      where: { email: String(email).trim().toLowerCase() },
+      where: { email: normalizedEmail },
     });
 
     if (existingUser) {
       return NextResponse.json(
         { error: "A user with this email address already exists." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -73,24 +105,22 @@ export async function POST(request: Request) {
 
     const newUser = await db.user.create({
       data: {
-        name: String(name).trim(),
-        email: String(email).trim().toLowerCase(),
+        name: name.trim(),
+        email: normalizedEmail,
         passwordHash,
         role: role as Role,
-        industryUnitId: industryUnitId || null,
-        organization: organization || null,
+        industryUnitId: normalizedUnitId,
+        organization: normalizedOrganization,
         active: true,
       },
     });
 
-    const { passwordHash: unusedHash, ...sanitizedNewUser } = newUser;
-
-    return NextResponse.json({ success: true, user: sanitizedNewUser }, { status: 201 });
+    return NextResponse.json(
+      { success: true, user: sanitizeUser(newUser) },
+      { status: 201 },
+    );
   } catch (error) {
     console.error("Create User Error:", error);
-    return NextResponse.json(
-      { error: "Failed to create user." },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to create user." }, { status: 500 });
   }
 }

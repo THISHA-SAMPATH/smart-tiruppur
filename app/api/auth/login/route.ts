@@ -2,50 +2,88 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { comparePassword } from "@/lib/password";
 import { AuthConfigError, createSessionToken, SESSION_COOKIE_NAME } from "@/lib/auth";
+import {
+  applyRateLimit,
+  getClientIp,
+  isValidEmailFormat,
+  loginAccountFailureLimiter,
+  loginIpLimiter,
+  parseJsonBody,
+  rateLimitExceededResponse,
+  verifySameOrigin,
+} from "@/lib/api-security";
 
 export async function POST(request: Request) {
+  const originError = verifySameOrigin(request);
+  if (originError) return originError;
+
+  const clientIp = getClientIp(request);
+  const ipLimit = applyRateLimit(loginIpLimiter, `login_ip:${clientIp}`);
+  if (ipLimit) return ipLimit;
+
+  const parsedBody = await parseJsonBody(request, 8 * 1024);
+  if (!parsedBody.ok) return parsedBody.response;
+
   try {
-    const body = await request.json();
-    const email = body?.email;
-    const password = body?.password;
+    const rawEmail = parsedBody.data.email;
+    const rawPassword = parsedBody.data.password;
 
     if (
-      typeof email !== "string" ||
-      email.trim().length === 0 ||
-      typeof password !== "string" ||
-      password.length === 0
+      typeof rawEmail !== "string" ||
+      rawEmail.trim().length === 0 ||
+      typeof rawPassword !== "string" ||
+      rawPassword.length === 0
     ) {
       return NextResponse.json(
         { error: "Email and password are required." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
+    const normalizedEmail = rawEmail.trim().toLowerCase();
+    if (!isValidEmailFormat(normalizedEmail) || rawPassword.length > 256) {
+      return NextResponse.json(
+        { error: "Invalid email or password format." },
+        { status: 400 },
+      );
+    }
+
+    const accountKey = `login_acct:${clientIp}:${normalizedEmail}`;
+    const accountCheck = loginAccountFailureLimiter.check(accountKey);
+    if (!accountCheck.allowed) {
+      return rateLimitExceededResponse(accountCheck.retryAfterSeconds);
+    }
+
     const user = await db.user.findUnique({
-      where: { email: String(email).trim().toLowerCase() },
+      where: { email: normalizedEmail },
     });
 
     if (!user) {
+      loginAccountFailureLimiter.consume(accountKey);
       return NextResponse.json(
         { error: "Invalid email or password." },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
     if (!user.active) {
+      loginAccountFailureLimiter.consume(accountKey);
       return NextResponse.json(
         { error: "This user account has been deactivated." },
-        { status: 403 }
+        { status: 403 },
       );
     }
 
-    const isMatch = await comparePassword(password, user.passwordHash);
+    const isMatch = await comparePassword(rawPassword, user.passwordHash);
     if (!isMatch) {
+      loginAccountFailureLimiter.consume(accountKey);
       return NextResponse.json(
         { error: "Invalid email or password." },
-        { status: 401 }
+        { status: 401 },
       );
     }
+
+    loginAccountFailureLimiter.resetKey(accountKey);
 
     const userPayload = {
       id: user.id,
@@ -68,7 +106,7 @@ export async function POST(request: Request) {
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
       path: "/",
-      maxAge: 60 * 60 * 24 * 7, // 7 days
+      maxAge: 60 * 60 * 24 * 7,
     });
 
     return response;
@@ -77,13 +115,13 @@ export async function POST(request: Request) {
       console.error("Login API Configuration Error:", error.message);
       return NextResponse.json(
         { error: "Authentication service is misconfigured." },
-        { status: 500 }
+        { status: 500 },
       );
     }
     console.error("Login API Error:", error);
     return NextResponse.json(
       { error: "An error occurred during authentication." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
