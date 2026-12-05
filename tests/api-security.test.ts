@@ -1152,4 +1152,205 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
       (err: unknown) => err instanceof bootstrapMod.AdminBootstrapError,
     );
   });
+
+  it("10. Enforces tokenVersion revocation across logout, security updates, profile updates, and middleware/page auth", async () => {
+    const adminToken = seededUsers.admin.token;
+    const targetEmail = "revocation.target@smarttiruppur.local";
+    const initialPassword = "InitialStrongPass2026!";
+    const nextPassword = "ResetStrongPass2026!";
+
+    // Create dedicated test user
+    const createRes = await adminUsersRoute.POST(
+      makeNextRequest("/api/admin/users", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: "Revocation Target",
+          email: targetEmail,
+          password: initialPassword,
+          role: "INDUSTRY",
+          industryUnitId: "unit_001",
+          organization: "Initial Org",
+        },
+      }),
+    );
+    assert.equal(createRes.status, 201);
+    const createdPayload = await createRes.json();
+    const targetId = createdPayload.user.id;
+    assert.equal("tokenVersion" in createdPayload.user, false);
+    assert.equal("passwordHash" in createdPayload.user, false);
+
+    const extractCookieToken = (res: Response) => {
+      const cookie = res.headers.get("set-cookie") || "";
+      const match = cookie.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`));
+      return match ? decodeURIComponent(match[1]) : "";
+    };
+
+    const loginWithPassword = async (password: string, ip: string) => {
+      const res = await loginRoute.POST(
+        makeNextRequest("/api/auth/login", {
+          method: "POST",
+          headers: { "x-forwarded-for": ip },
+          body: { email: targetEmail, password },
+        }),
+      );
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal("tokenVersion" in body.user, false);
+      assert.equal("passwordHash" in body.user, false);
+      return extractCookieToken(res);
+    };
+
+    const tokenV0A = await loginWithPassword(initialPassword, "198.51.100.40");
+    const tokenV0B = await loginWithPassword(initialPassword, "198.51.100.41");
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: tokenV0A }))).status,
+      200,
+    );
+
+    // Unrelated profile updates (name, organization, industryUnitId) MUST NOT increment tokenVersion
+    const profilePatch = await adminUserIdRoute.PATCH(
+      makeNextRequest(`/api/admin/users/${targetId}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: {
+          name: "Updated Name Only",
+          organization: "Updated Org Only",
+          industryUnitId: "unit_002",
+        },
+      }),
+      { params: Promise.resolve({ id: targetId }) },
+    );
+    assert.equal(profilePatch.status, 200);
+    const profilePatchBody = await profilePatch.json();
+    assert.equal("tokenVersion" in profilePatchBody.user, false);
+    assert.equal("passwordHash" in profilePatchBody.user, false);
+    assert.equal((await db.user.findUnique({ where: { id: targetId } }))?.tokenVersion, 0);
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: tokenV0A }))).status,
+      200,
+    );
+
+    // Password reset increments tokenVersion -> invalidates old tokens
+    const pwPatch = await adminUserIdRoute.PATCH(
+      makeNextRequest(`/api/admin/users/${targetId}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { password: nextPassword },
+      }),
+      { params: Promise.resolve({ id: targetId }) },
+    );
+    assert.equal(pwPatch.status, 200);
+    assert.equal((await db.user.findUnique({ where: { id: targetId } }))?.tokenVersion, 1);
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: tokenV0A }))).status,
+      401,
+    );
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: tokenV0B }))).status,
+      401,
+    );
+
+    // Log in again (v1) across two browser sessions; logout in one revokes both globally
+    const tokenV1A = await loginWithPassword(nextPassword, "198.51.100.42");
+    const tokenV1B = await loginWithPassword(nextPassword, "198.51.100.43");
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: tokenV1B }))).status,
+      200,
+    );
+
+    const logoutRes = await logoutRoute.POST(
+      makeNextRequest("/api/auth/logout", { method: "POST", token: tokenV1A }),
+    );
+    assert.equal(logoutRes.status, 200);
+    assert.equal((await db.user.findUnique({ where: { id: targetId } }))?.tokenVersion, 2);
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: tokenV1A }))).status,
+      401,
+    );
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: tokenV1B }))).status,
+      401,
+    );
+
+    // Second logout with already-revoked token is idempotent (no double increment, still 200)
+    const idempotentLogout = await logoutRoute.POST(
+      makeNextRequest("/api/auth/logout", { method: "POST", token: tokenV1B }),
+    );
+    assert.equal(idempotentLogout.status, 200);
+    assert.equal((await db.user.findUnique({ where: { id: targetId } }))?.tokenVersion, 2);
+
+    // Role change increments tokenVersion -> invalidates current session
+    const tokenV2 = await loginWithPassword(nextPassword, "198.51.100.44");
+    const rolePatch = await adminUserIdRoute.PATCH(
+      makeNextRequest(`/api/admin/users/${targetId}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { role: "REGULATOR" },
+      }),
+      { params: Promise.resolve({ id: targetId }) },
+    );
+    assert.equal(rolePatch.status, 200);
+    assert.equal((await db.user.findUnique({ where: { id: targetId } }))?.tokenVersion, 3);
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: tokenV2 }))).status,
+      401,
+    );
+
+    // Deactivation increments tokenVersion; old token remains invalid even after reactivation
+    const tokenV3 = await loginWithPassword(nextPassword, "198.51.100.45");
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${targetId}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { active: false },
+          }),
+          { params: Promise.resolve({ id: targetId }) },
+        )
+      ).status,
+      200,
+    );
+    assert.equal((await db.user.findUnique({ where: { id: targetId } }))?.tokenVersion, 4);
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${targetId}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { active: true },
+          }),
+          { params: Promise.resolve({ id: targetId }) },
+        )
+      ).status,
+      200,
+    );
+    assert.equal(
+      (await meRoute.GET(makeNextRequest("/api/auth/me", { token: tokenV3 }))).status,
+      401,
+    );
+
+    // Verify middleware does not bounce revoked tokens off /login and keeps public GIS routes open
+    const middlewareMod = await import("../middleware");
+    const loginWithRevokedCookie = await middlewareMod.middleware(
+      makeNextRequest("/login", { token: tokenV3 }),
+    );
+    assert.equal(loginWithRevokedCookie.status, 200);
+    assert.equal(loginWithRevokedCookie.headers.get("location"), null);
+
+    const geoRes = await middlewareMod.middleware(makeNextRequest("/geo/noyyal-river.geojson"));
+    assert.equal(geoRes.status, 200);
+
+    // Verify GET /api/admin/users never leaks tokenVersion or passwordHash
+    const listRes = await adminUsersRoute.GET(
+      makeNextRequest("/api/admin/users", { token: adminToken }),
+    );
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    for (const u of listJson.users as Array<Record<string, unknown>>) {
+      assert.equal("tokenVersion" in u, false);
+      assert.equal("passwordHash" in u, false);
+    }
+  });
 });

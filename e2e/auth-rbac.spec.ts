@@ -23,6 +23,9 @@ test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E",
   let industryUnit1User: CreatedTestUser;
   let groundwaterUser: CreatedTestUser;
   let deactivatedUser: CreatedTestUser;
+  let regulatorStorageState: Awaited<
+    ReturnType<import("@playwright/test").BrowserContext["storageState"]>
+  >;
 
   test.beforeAll(async () => {
     await registry.verifyTargetDatabase();
@@ -373,6 +376,7 @@ test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E",
           { email: regulatorUser.email, password: regulatorUser.password },
           /\/regulator$/,
         );
+        regulatorStorageState = await page.context().storageState();
 
         const nav = page.locator("nav.topnav");
         await expect(nav.locator(".links-desktop")).toBeVisible();
@@ -481,5 +485,92 @@ test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E",
       },
       { width: 375, height: 812 },
     );
+  });
+
+  test("13. Global logout and security updates revoke existing browser contexts and block protected SSR pages", async ({
+    browser,
+  }) => {
+    // Part A: Logout in Browser Context A globally revokes copied session in Context B
+    let copiedCitizenState: Awaited<
+      ReturnType<import("@playwright/test").BrowserContext["storageState"]>
+    >;
+    await withIsolatedContext(browser, async (pageA) => {
+      await loginViaUI(
+        pageA,
+        { email: citizenUser.email, password: citizenUser.password },
+        /\/citizen$/,
+      );
+      copiedCitizenState = await pageA.context().storageState();
+
+      await withIsolatedContext(
+        browser,
+        async (pageB) => {
+          await pageB.goto("/citizen", { waitUntil: "domcontentloaded" });
+          await expect(pageB.getByRole("heading", { name: "Public Environmental Overview" })).toBeVisible();
+
+          // Context A logs out -> bumps tokenVersion globally
+          await logoutViaUI(pageA, { userFirstName: "E2ECitizen" });
+
+          // Context B still carries old signed cookie; protected SSR pages must reject & redirect without looping
+          await pageB.goto("/citizen", { waitUntil: "domcontentloaded" });
+          await expect(pageB).toHaveURL(/\/login\?callbackUrl=%2Fcitizen$/);
+          await expect(pageB.locator("#login-submit-btn")).toBeVisible();
+
+          await pageB.goto("/actions", { waitUntil: "domcontentloaded" });
+          await expect(pageB).toHaveURL(/\/login\?callbackUrl=%2Factions$/);
+
+          const sessionAfterRevoke = await getSessionStatus(pageB);
+          expect(sessionAfterRevoke.status).toBe(401);
+
+          // Public GIS page /map remains accessible
+          await pageB.goto("/map", { waitUntil: "domcontentloaded" });
+          await expect(pageB).toHaveURL(/\/map$/);
+        },
+        undefined,
+        copiedCitizenState,
+      );
+    });
+
+    // Part B: Admin password reset revokes Regulator's existing browser context
+    expect(regulatorStorageState).toBeTruthy();
+    await withIsolatedContext(browser, async (adminPage) => {
+      await loginViaUI(
+        adminPage,
+        { email: adminUser.email, password: adminUser.password },
+        /\/admin$/,
+      );
+
+      await withIsolatedContext(
+        browser,
+        async (regPage) => {
+          await regPage.goto("/regulator", { waitUntil: "domcontentloaded" });
+          await expect(
+            regPage.getByRole("heading", { name: "Regulator Operations Centre" }),
+          ).toBeVisible();
+
+          const resetStatus = await adminPage.evaluate(async (regId) => {
+            const res = await fetch(`/api/admin/users/${regId}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ password: "ResetRegulatorPass#2026!" }),
+            });
+            return res.status;
+          }, regulatorUser.id);
+          expect(resetStatus).toBe(200);
+
+          // Existing regulator context is immediately blocked on protected SSR pages
+          await regPage.goto("/regulator", { waitUntil: "domcontentloaded" });
+          await expect(regPage).toHaveURL(/\/login\?callbackUrl=%2Fregulator$/);
+          await expect(regPage.locator("#login-submit-btn")).toBeVisible();
+
+          await regPage.goto("/monitoring", { waitUntil: "domcontentloaded" });
+          await expect(regPage).toHaveURL(/\/login\?callbackUrl=%2Fmonitoring$/);
+
+          expect((await getSessionStatus(regPage)).status).toBe(401);
+        },
+        undefined,
+        regulatorStorageState,
+      );
+    });
   });
 });

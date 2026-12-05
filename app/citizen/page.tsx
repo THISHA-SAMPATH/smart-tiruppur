@@ -1,12 +1,15 @@
 import Link from "next/link";
-import { getCurrentUser } from "@/lib/auth";
+import { requireServerPageAuth } from "@/lib/server-auth";
 import CitizenReportSection from "@/components/CitizenReportSection";
 import CitizenWorkspaceClient from "@/components/CitizenWorkspaceClient";
 
 export const dynamic = "force-dynamic";
 
 export default async function CitizenDashboardPage() {
-  const currentUser = await getCurrentUser();
+  const currentUser = await requireServerPageAuth({
+    allowedRoles: ["ADMIN", "CITIZEN"],
+    callbackUrl: "/citizen",
+  });
 
   return (
     <div className="workspace-page">

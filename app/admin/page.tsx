@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getCurrentUser } from "@/lib/auth";
+import { requireServerPageAuth } from "@/lib/server-auth";
 import { db } from "@/lib/db";
 import { getGlobalEvents, getUnits, getGroundwaterZones } from "@/lib/api";
 import TnpcbReportButton from "@/components/TnpcbReportButton";
@@ -7,7 +7,10 @@ import TnpcbReportButton from "@/components/TnpcbReportButton";
 export const dynamic = "force-dynamic";
 
 export default async function AdminDashboardPage() {
-  const currentUser = await getCurrentUser();
+  const currentUser = await requireServerPageAuth({
+    allowedRoles: ["ADMIN"],
+    callbackUrl: "/admin",
+  });
 
   // Fetch metrics from DB and existing services (degrade gracefully if DB is unavailable)
   let userCount = 0;

@@ -1,11 +1,14 @@
 import Link from "next/link";
-import { getCurrentUser } from "@/lib/auth";
+import { requireServerPageAuth } from "@/lib/server-auth";
 import { LEDGER_BASE_URL, INFERENCE_BASE_URL, GROUNDWATER_BASE_URL } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminSettingsPage() {
-  const currentUser = await getCurrentUser();
+  const currentUser = await requireServerPageAuth({
+    allowedRoles: ["ADMIN"],
+    callbackUrl: "/admin/settings",
+  });
 
   return (
     <div className="workspace-page">

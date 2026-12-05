@@ -66,6 +66,7 @@ const INITIAL_USERS: User[] = isProduction
     industryUnitId: null,
     organization: "Smart Tiruppur Core Admin",
     active: true,
+    tokenVersion: 0,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   },
@@ -78,6 +79,7 @@ const INITIAL_USERS: User[] = isProduction
     industryUnitId: null,
     organization: "Tamil Nadu Pollution Control Board",
     active: true,
+    tokenVersion: 0,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   },
@@ -90,6 +92,7 @@ const INITIAL_USERS: User[] = isProduction
     industryUnitId: "unit_001",
     organization: "Arulpuram CETP Textile Dyeing Unit 001",
     active: true,
+    tokenVersion: 0,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   },
@@ -102,6 +105,7 @@ const INITIAL_USERS: User[] = isProduction
     industryUnitId: null,
     organization: "Central Ground Water Board - Tiruppur",
     active: true,
+    tokenVersion: 0,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   },
@@ -114,6 +118,7 @@ const INITIAL_USERS: User[] = isProduction
     industryUnitId: null,
     organization: "Civic Environmental Forum",
     active: true,
+    tokenVersion: 0,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   },
@@ -532,14 +537,18 @@ export const db = {
 
     update: async (options: {
       where: { id: string };
-      data: Partial<User>;
+      data: Partial<User> & { incrementTokenVersion?: boolean };
     }) => {
+      const { incrementTokenVersion, ...restData } = options.data;
       if (isDatabaseConfigured()) {
         try {
-          const dataToUpdate: any = { ...options.data };
+          const dataToUpdate: any = { ...restData };
           delete dataToUpdate.id;
           delete dataToUpdate.createdAt;
           delete dataToUpdate.updatedAt;
+          if (incrementTokenVersion) {
+            dataToUpdate.tokenVersion = { increment: 1 };
+          }
 
           const updated = await withTimeout(
             prisma.user.update({
@@ -560,13 +569,63 @@ export const db = {
 
       for (const [key, user] of inMemoryUsers.entries()) {
         if (user.id === options.where.id) {
-          const updated = { ...user, ...options.data, updatedAt: new Date().toISOString() };
+          const currentVersion = typeof user.tokenVersion === "number" ? user.tokenVersion : 0;
+          const nextTokenVersion = incrementTokenVersion
+            ? currentVersion + 1
+            : typeof restData.tokenVersion === "number"
+              ? restData.tokenVersion
+              : currentVersion;
+          const updated = {
+            ...user,
+            ...restData,
+            tokenVersion: nextTokenVersion,
+            updatedAt: new Date().toISOString(),
+          };
           inMemoryUsers.set(key, updated);
           return updated;
         }
       }
 
       return null;
+    },
+
+    revokeSessionsIfTokenVersionMatches: async (
+      id: string,
+      expectedTokenVersion: number,
+    ): Promise<boolean> => {
+      if (isDatabaseConfigured()) {
+        try {
+          const result = await withTimeout(
+            prisma.user.updateMany({
+              where: { id, tokenVersion: expectedTokenVersion },
+              data: { tokenVersion: { increment: 1 } },
+            }),
+          );
+          return result.count > 0;
+        } catch {
+          throw new DatabaseUnavailableError();
+        }
+      }
+      if (isProductionRuntime()) {
+        throw new DatabaseUnavailableError();
+      }
+
+      for (const [key, user] of inMemoryUsers.entries()) {
+        if (user.id === id) {
+          const currentVersion = typeof user.tokenVersion === "number" ? user.tokenVersion : 0;
+          if (currentVersion !== expectedTokenVersion) {
+            return false;
+          }
+          inMemoryUsers.set(key, {
+            ...user,
+            tokenVersion: currentVersion + 1,
+            updatedAt: new Date().toISOString(),
+          });
+          return true;
+        }
+      }
+
+      return false;
     },
 
     delete: async (options: { where: { id: string } }) => {

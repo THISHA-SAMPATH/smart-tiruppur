@@ -21,32 +21,27 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // Public routes and static assets require zero DB/session checks in Edge middleware.
+  // Authoritative session redirect for /login is handled in app/login/page.tsx.
+  if (
+    pathname === "/login" ||
+    pathname === "/about" ||
+    pathname === "/map" ||
+    pathname === "/" ||
+    pathname.startsWith("/verify") ||
+    pathname.startsWith("/simulator")
+  ) {
+    return NextResponse.next();
+  }
+
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const user = token ? await verifySessionToken(token) : null;
 
-  // 1. Unauthenticated users trying to access public pages can proceed
+  // 1. Unauthenticated / malformed / missing-tokenVersion requests redirect to login
   if (!user) {
-    if (
-      pathname === "/login" ||
-      pathname === "/about" ||
-      pathname === "/map" ||
-      pathname === "/" ||
-      pathname.startsWith("/verify") ||
-      pathname.startsWith("/simulator")
-    ) {
-      return NextResponse.next();
-    }
-    // Any other protected route redirects to login
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("callbackUrl", pathname);
     return NextResponse.redirect(loginUrl);
-  }
-
-  // 2. Authenticated user trying to access /login -> redirect to their role dashboard
-  if (pathname === "/login") {
-    return NextResponse.redirect(
-      new URL(getRoleDefaultDashboard(user.role), request.url)
-    );
   }
 
   // 3. Scoped check for INDUSTRY user accessing /units/[id]

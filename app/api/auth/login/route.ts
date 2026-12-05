@@ -106,7 +106,10 @@ export async function POST(request: Request) {
       organization: user.organization,
     };
 
-    const token = await createSessionToken(userPayload);
+    const token = await createSessionToken({
+      ...userPayload,
+      tokenVersion: typeof user.tokenVersion === "number" ? user.tokenVersion : 0,
+    });
 
     const response = NextResponse.json({
       success: true,

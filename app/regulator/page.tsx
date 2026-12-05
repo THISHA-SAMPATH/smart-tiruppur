@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getCurrentUser } from "@/lib/auth";
+import { requireServerPageAuth } from "@/lib/server-auth";
 import { getGlobalEvents, getUnits, getGroundwaterZones } from "@/lib/api";
 import RegulatorCitizenReportsSection from "@/components/RegulatorCitizenReportsSection";
 import CetpCapacitySimulator from "@/components/CetpCapacitySimulator";
@@ -8,7 +8,10 @@ import TnpcbReportButton from "@/components/TnpcbReportButton";
 export const dynamic = "force-dynamic";
 
 export default async function RegulatorDashboardPage() {
-  const currentUser = await getCurrentUser();
+  const currentUser = await requireServerPageAuth({
+    allowedRoles: ["ADMIN", "REGULATOR"],
+    callbackUrl: "/regulator",
+  });
 
   const [eventsRes, unitsRes, zonesRes] = await Promise.all([
     getGlobalEvents(),

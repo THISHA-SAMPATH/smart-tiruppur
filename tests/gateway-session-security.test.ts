@@ -417,4 +417,109 @@ describe("Phase 0B.4 Inference Gateway, Session Lifecycle & Deployment Security"
     const apiHeaderMap = new Map(apiRule.headers.map((h) => [h.key, h.value]));
     assert.match(apiHeaderMap.get("Cache-Control") || "", /no-store/);
   });
+
+  it("7. Validates JWT tokenVersion claim bounds and rejects missing or malformed tokenVersion tokens", async () => {
+    const middlewareMod = await import("../middleware");
+
+    // Valid tokenVersion 0 and 4 round-trip cleanly
+    const v0Token = await createSessionToken({
+      id: "usr_tv",
+      name: "TV User",
+      email: "tv@smarttiruppur.local",
+      role: "CITIZEN",
+      industryUnitId: null,
+      organization: null,
+      tokenVersion: 0,
+    });
+    const v0Verified = await verifySessionToken(v0Token);
+    assert.equal(v0Verified?.tokenVersion, 0);
+
+    const v4Token = await createSessionToken({
+      id: "usr_tv",
+      name: "TV User",
+      email: "tv@smarttiruppur.local",
+      role: "CITIZEN",
+      industryUnitId: null,
+      organization: null,
+      tokenVersion: 4,
+    });
+    assert.equal((await verifySessionToken(v4Token))?.tokenVersion, 4);
+
+    // Invalid tokenVersion on creation throws
+    for (const invalidVersion of [-1, 1.5, Number.NaN]) {
+      await assert.rejects(() =>
+        createSessionToken({
+          id: "usr_tv",
+          name: "TV User",
+          email: "tv@smarttiruppur.local",
+          role: "CITIZEN",
+          industryUnitId: null,
+          organization: null,
+          tokenVersion: invalidVersion,
+        }),
+      );
+    }
+
+    // Mint signed HS256 JWTs with missing or malformed tokenVersion directly
+    const signRawPayload = async (payloadObj: Record<string, unknown>) => {
+      const b64url = (s: string) =>
+        Buffer.from(s, "utf8")
+          .toString("base64")
+          .replace(/=/g, "")
+          .replace(/\+/g, "-")
+          .replace(/\//g, "_");
+      const headerPart = b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+      const payloadPart = b64url(JSON.stringify(payloadObj));
+      const signingInput = `${headerPart}.${payloadPart}`;
+      const key = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(TEST_JWT_SECRET),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      );
+      const sig = await crypto.subtle.sign(
+        "HMAC",
+        key,
+        new TextEncoder().encode(signingInput),
+      );
+      const sigPart = Buffer.from(new Uint8Array(sig))
+        .toString("base64")
+        .replace(/=/g, "")
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_");
+      return `${signingInput}.${sigPart}`;
+    };
+
+    const now = Math.floor(Date.now() / 1000);
+    const baseClaims = {
+      id: "usr_tv",
+      name: "TV User",
+      email: "tv@smarttiruppur.local",
+      role: "ADMIN",
+      industryUnitId: null,
+      organization: null,
+      iat: now,
+      exp: now + 3600,
+    };
+
+    const malformedTokens = await Promise.all([
+      signRawPayload(baseClaims), // missing tokenVersion
+      signRawPayload({ ...baseClaims, tokenVersion: "0" }),
+      signRawPayload({ ...baseClaims, tokenVersion: null }),
+      signRawPayload({ ...baseClaims, tokenVersion: -1 }),
+      signRawPayload({ ...baseClaims, tokenVersion: 2.7 }),
+    ]);
+
+    for (const badToken of malformedTokens) {
+      assert.equal(await verifySessionToken(badToken), null);
+      const mwRes = await middlewareMod.middleware(
+        makeRequest("/admin", {
+          headers: { cookie: `${SESSION_COOKIE_NAME}=${badToken}` },
+        }),
+      );
+      assert.equal(mwRes.status, 307);
+      assert.match(mwRes.headers.get("location") || "", /\/login\?callbackUrl=%2Fadmin/);
+    }
+  });
 });

@@ -188,6 +188,12 @@ export async function authenticateRequest(
     return null;
   }
 
+  const currentTokenVersion =
+    typeof dbUser.tokenVersion === "number" ? dbUser.tokenVersion : 0;
+  if (sessionUser.tokenVersion !== currentTokenVersion) {
+    return null;
+  }
+
   return {
     id: dbUser.id,
     name: dbUser.name,
