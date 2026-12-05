@@ -161,9 +161,10 @@ export function rateLimitExceededResponse(retryAfterSeconds: number): NextRespon
 export async function applyRateLimit(
   limiter: SharedRateLimiter,
   key: string,
+  cost = 1,
 ): Promise<NextResponse | null> {
   try {
-    const result = await limiter.consume(key);
+    const result = await limiter.consume(key, Date.now(), cost);
     if (!result.allowed) {
       return rateLimitExceededResponse(result.retryAfterSeconds);
     }

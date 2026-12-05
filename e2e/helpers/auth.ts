@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
-import { PrismaClient, Role } from "@prisma/client";
+import type { PrismaClient, Role } from "@prisma/client";
 import { expect, type Browser, type Page } from "@playwright/test";
 import {
   assertE2EOptIn,
+  disconnectSharedE2EPrisma,
+  getSharedE2EPrisma,
   loadDotEnvIfNeeded,
   verifyDedicatedTestDatabaseConnection,
   verifyDedicatedTestDatabaseUrl,
@@ -31,9 +33,33 @@ export interface CreateTestUserOptions {
   active?: boolean;
 }
 
+async function retryOnTransientPoolError<T>(
+  op: () => Promise<T>,
+  attempts = 3,
+): Promise<T> {
+  let lastError: unknown;
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return await op();
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient =
+        msg.includes("P2024") ||
+        msg.includes("timed out") ||
+        msg.includes("ECONNRESET") ||
+        msg.includes("Can't reach");
+      if (!isTransient || i + 1 >= attempts) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+    }
+  }
+  throw lastError;
+}
+
 export class E2EUserRegistry {
   public readonly runTag: string;
-  private readonly prisma: PrismaClient;
   private readonly createdUserIds: string[] = [];
   private readonly auditedUserIds: string[] = [];
   private readonly createdReportIds: string[] = [];
@@ -44,11 +70,14 @@ export class E2EUserRegistry {
     loadDotEnvIfNeeded(process.cwd());
     verifyDedicatedTestDatabaseUrl();
     this.runTag = `e2e_${runLabel}_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
-    this.prisma = new PrismaClient();
   }
 
   get client(): PrismaClient {
-    return this.prisma;
+    return getSharedE2EPrisma();
+  }
+
+  private get prisma(): PrismaClient {
+    return getSharedE2EPrisma();
   }
 
   async verifyTargetDatabase(): Promise<void> {
@@ -140,55 +169,61 @@ export class E2EUserRegistry {
   async cleanup(): Promise<void> {
     let cleanupErr: unknown = null;
     try {
-      if (this.createdReportIds.length > 0) {
-        await this.prisma.citizenReport.deleteMany({
-          where: { id: { in: this.createdReportIds } },
-        });
-        const remainingReports = await this.prisma.citizenReport.count({
-          where: { id: { in: this.createdReportIds } },
-        });
-        const remainingHistory = await this.prisma.reportStatusHistory.count({
-          where: { reportId: { in: this.createdReportIds } },
-        });
-        assert.equal(
-          remainingReports,
-          0,
-          `Expected 0 remaining E2E reports after cleanup, found ${remainingReports}`,
-        );
-        assert.equal(
-          remainingHistory,
-          0,
-          `Expected 0 remaining E2E status history rows after cleanup, found ${remainingHistory}`,
-        );
-      }
+      await retryOnTransientPoolError(async () => {
+        if (this.createdReportIds.length > 0) {
+          await this.prisma.citizenReport.deleteMany({
+            where: { id: { in: this.createdReportIds } },
+          });
+          const remainingReports = await this.prisma.citizenReport.count({
+            where: { id: { in: this.createdReportIds } },
+          });
+          const remainingHistory = await this.prisma.reportStatusHistory.count({
+            where: { reportId: { in: this.createdReportIds } },
+          });
+          assert.equal(
+            remainingReports,
+            0,
+            `Expected 0 remaining E2E reports after cleanup, found ${remainingReports}`,
+          );
+          assert.equal(
+            remainingHistory,
+            0,
+            `Expected 0 remaining E2E status history rows after cleanup, found ${remainingHistory}`,
+          );
+        }
 
-      if (this.auditedUserIds.length > 0) {
-        await this.prisma.user.updateMany({
-          where: { id: { in: this.auditedUserIds } },
-          data: { active: false, tokenVersion: { increment: 1 } },
-        });
-      }
+        if (this.auditedUserIds.length > 0) {
+          await this.prisma.user.updateMany({
+            where: { id: { in: this.auditedUserIds } },
+            data: { active: false, tokenVersion: { increment: 1 } },
+          });
+        }
 
-      if (this.createdUserIds.length > 0) {
-        await this.prisma.user.deleteMany({
-          where: { id: { in: this.createdUserIds } },
-        });
-        const remainingUsers = await this.prisma.user.count({
-          where: { id: { in: this.createdUserIds } },
-        });
-        assert.equal(
-          remainingUsers,
-          0,
-          `Expected 0 remaining E2E test users after cleanup, found ${remainingUsers}`,
-        );
-      }
+        if (this.createdUserIds.length > 0) {
+          await this.prisma.user.deleteMany({
+            where: { id: { in: this.createdUserIds } },
+          });
+          const remainingUsers = await this.prisma.user.count({
+            where: { id: { in: this.createdUserIds } },
+          });
+          assert.equal(
+            remainingUsers,
+            0,
+            `Expected 0 remaining E2E test users after cleanup, found ${remainingUsers}`,
+          );
+        }
+
+        this.createdReportIds.length = 0;
+        this.createdUserIds.length = 0;
+        this.auditedUserIds.length = 0;
+      });
     } catch (err) {
       cleanupErr = err;
       console.error(
         `E2E cleanup failure for reportIds=[${this.createdReportIds.join(",")}] userIds=[${this.createdUserIds.join(",")}]`,
       );
     } finally {
-      await this.prisma.$disconnect();
+      await disconnectSharedE2EPrisma();
     }
 
     if (cleanupErr) {

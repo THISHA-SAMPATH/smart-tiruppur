@@ -1,7 +1,23 @@
+import { lookup as dnsLookup } from "node:dns/promises";
 import { logServerError } from "./api-security";
 
 export const DEFAULT_UPSTREAM_TIMEOUT_MS = 8_000;
 export const DEFAULT_MAX_UPSTREAM_RESPONSE_BYTES = 1024 * 1024; // 1 MB
+
+const REBINDING_TEST_DOMAINS = [
+  "localtest.me",
+  "lvh.me",
+  "nip.io",
+  "sslip.io",
+  "xip.io",
+  "vcap.me",
+  "localhost.localdomain",
+] as const;
+
+export type DnsLookupAllFn = (
+  hostname: string,
+  options: { all: true },
+) => Promise<Array<{ address: string; family: number }>>;
 
 export function isValidUpstreamSafeId(raw: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(raw);
@@ -47,15 +63,26 @@ export function isDisallowedIpv4Octets(
 export function extractMappedIpv4FromIpv6(
   cleanHost: string,
 ): [number, number, number, number] | null {
-  const dottedMatch = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(cleanHost);
+  const normalized = cleanHost.toLowerCase();
+
+  // Dotted IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible (::a.b.c.d),
+  // expanded zero prefixes, and NAT64 (64:ff9b::a.b.c.d)
+  const dottedMatch =
+    /^(?:::ffff:|::|(?:0+:){5}ffff:|(?:0+:){6}|64:ff9b::)(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(
+      normalized,
+    );
   if (dottedMatch) {
     return parseIpv4Octets(dottedMatch[1]);
   }
 
-  const normalized = cleanHost.toLowerCase();
-  const hexMatch = /^(?:::ffff:|(?:0+:){5}ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(
-    normalized,
-  );
+  // Canonicalized WHATWG URL hex forms:
+  // ::ffff:XXXX:YYYY, 0:0:0:0:0:ffff:XXXX:YYYY (IPv4-mapped)
+  // ::XXXX:YYYY, 0:0:0:0:0:0:XXXX:YYYY (IPv4-compatible, e.g. [::127.0.0.1] -> ::7f00:1)
+  // 64:ff9b::XXXX:YYYY (NAT64)
+  const hexMatch =
+    /^(?:::ffff:|::|(?:0+:){5}ffff:|(?:0+:){6}|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(
+      normalized,
+    );
   if (!hexMatch) {
     return null;
   }
@@ -100,11 +127,25 @@ export function isDisallowedHostname(hostname: string, isProduction: boolean): b
       return true;
     }
 
+    // NAT64 (64:ff9b::/96), Teredo (2001:0::/32), 6to4 (2002::/16)
+    if (
+      cleanHost.startsWith("64:ff9b:") ||
+      cleanHost.startsWith("2001:0:") ||
+      cleanHost.startsWith("2001::") ||
+      cleanHost.startsWith("2002:")
+    ) {
+      return true;
+    }
+
     if (isProduction) {
-      if (cleanHost === "::1" || cleanHost === "::" || cleanHost === "0:0:0:0:0:0:0:1") {
-        return true;
-      }
-      if (cleanHost.includes(":ffff:")) {
+      if (
+        cleanHost === "::1" ||
+        cleanHost === "::" ||
+        cleanHost === "0:0:0:0:0:0:0:1" ||
+        /^::[0-9a-f]{1,4}$/i.test(cleanHost) ||
+        cleanHost.startsWith("::") ||
+        cleanHost.includes(":ffff:")
+      ) {
         return true;
       }
     }
@@ -119,6 +160,11 @@ export function isDisallowedHostname(hostname: string, isProduction: boolean): b
     ) {
       return true;
     }
+    for (const domain of REBINDING_TEST_DOMAINS) {
+      if (cleanHost === domain || cleanHost.endsWith(`.${domain}`)) {
+        return true;
+      }
+    }
   }
 
   return false;
@@ -128,12 +174,28 @@ export interface ResolveUpstreamBaseUrlOptions {
   envKeys: readonly string[];
   prodDefaultUrl: string | null;
   devDefaultUrl: string | null;
+  allowedHostsEnvKey?: string;
+}
+
+function parseExplicitHostAllowlist(envKey?: string): Set<string> | null {
+  if (!envKey) return null;
+  const raw = process.env[envKey];
+  if (raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return new Set<string>();
+  return new Set(
+    trimmed
+      .split(",")
+      .map((entry) => entry.trim().toLowerCase().replace(/^\[|\]$/g, ""))
+      .filter(Boolean),
+  );
 }
 
 /**
  * Validates and normalizes an upstream service origin on the server side.
- * In production, requires strict HTTPS and blocks credentials, queries, fragments,
- * extra paths, loopback, RFC1918, link-local, metadata, and unsafe IPv6 targets.
+ * In production, requires strict HTTPS, blocks credentials, queries, fragments,
+ * extra paths, loopback, RFC1918, link-local, metadata, unsafe IPv6 targets,
+ * wildcard loopback DNS domains, and enforces explicit hostname allowlists when configured.
  */
 export function resolveSafeUpstreamBaseUrl(
   options: ResolveUpstreamBaseUrlOptions,
@@ -187,9 +249,65 @@ export function resolveSafeUpstreamBaseUrl(
       return null;
     }
 
+    if (isProduction && options.allowedHostsEnvKey) {
+      const allowlist = parseExplicitHostAllowlist(options.allowedHostsEnvKey);
+      if (allowlist !== null) {
+        const cleanHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+        if (!allowlist.has(cleanHost)) {
+          return null;
+        }
+      }
+    }
+
     return parsed.origin;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Pre-flight DNS validation for production upstream connections.
+ * Blocks hostnames whose DNS records resolve to loopback, private, link-local,
+ * metadata, or unsafe IPv6 ranges. Note: global fetch() (Undici) resolves DNS
+ * independently without socket-level IP pinning across TTL=0 rebinding, so
+ * strict explicit *_ALLOWED_HOSTS allowlisting should also be set in production.
+ */
+export async function verifyResolvedUpstreamHost(
+  baseUrl: string,
+  lookupFn: DnsLookupAllFn = dnsLookup,
+): Promise<boolean> {
+  const isProduction = process.env.NODE_ENV === "production";
+  if (!isProduction) return true;
+
+  let hostname: string;
+  try {
+    hostname = new URL(baseUrl).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  } catch {
+    return false;
+  }
+
+  if (isDisallowedHostname(hostname, true)) {
+    return false;
+  }
+
+  // Literal IP already validated by isDisallowedHostname
+  if (parseIpv4Octets(hostname) || hostname.includes(":")) {
+    return true;
+  }
+
+  try {
+    const addresses = await lookupFn(hostname, { all: true });
+    if (!Array.isArray(addresses) || addresses.length === 0) {
+      return false;
+    }
+    for (const entry of addresses) {
+      if (!entry?.address || isDisallowedHostname(entry.address, true)) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -285,12 +403,14 @@ export interface FetchSafeUpstreamJsonOptions<T> {
   passthroughErrorStatuses?: readonly number[];
   validate: (raw: unknown) => T | null;
   fetchFn?: typeof fetch;
+  lookupFn?: DnsLookupAllFn;
 }
 
 /**
  * Executes a fail-closed server-to-server JSON request with SSRF-validated baseUrl,
- * redirect blocking, streaming byte limit, JSON Content-Type validation, AbortController timeout,
- * runtime payload schema validation, and redacted error responses.
+ * pre-flight DNS IP verification, redirect blocking, streaming byte limit,
+ * JSON Content-Type validation, AbortController timeout, runtime payload schema
+ * validation, and redacted error responses.
  */
 export async function fetchSafeUpstreamJson<T>(
   options: FetchSafeUpstreamJsonOptions<T>,
@@ -308,6 +428,7 @@ export async function fetchSafeUpstreamJson<T>(
     passthroughErrorStatuses = [],
     validate,
     fetchFn = fetch,
+    lookupFn,
   } = options;
 
   if (!baseUrl || !pathAndQuery.startsWith("/")) {
@@ -316,6 +437,21 @@ export async function fetchSafeUpstreamJson<T>(
       status: 503,
       error: `Upstream ${serviceLabel} service is unavailable or misconfigured.`,
     };
+  }
+
+  if (process.env.NODE_ENV === "production" && (fetchFn === fetch || lookupFn)) {
+    const dnsAllowed = await verifyResolvedUpstreamHost(baseUrl, lookupFn);
+    if (!dnsAllowed) {
+      logServerError(
+        `upstream_ssrf_dns:${serviceLabel}`,
+        new Error("Upstream hostname failed DNS IP validation."),
+      );
+      return {
+        ok: false,
+        status: 503,
+        error: `Upstream ${serviceLabel} service is unavailable or misconfigured.`,
+      };
+    }
   }
 
   const headers: Record<string, string> = {

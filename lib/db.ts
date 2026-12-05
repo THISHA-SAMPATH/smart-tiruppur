@@ -190,13 +190,23 @@ export function isDatabaseConfigured(): boolean {
   return /^postgres(ql)?:\/\//i.test(url);
 }
 
-// Helper with timeout to prevent queries from hanging if database is unreachable
-export async function withTimeout<T>(promise: Promise<T>, ms = 5000): Promise<T> {
-  let timer: NodeJS.Timeout;
+/**
+ * Bounds async DB awaits so callers do not hang indefinitely when the pool or
+ * database stalls. Note: Promise.race does not abort an underlying Prisma
+ * query at the socket level; keep DATABASE_URL connection_limit and
+ * pool_timeout bounded so timed-out queries release pool slots promptly.
+ * Also attaches a no-op catch handler to avoid unhandled rejection crashes if
+ * the underlying promise rejects after the timeout fires.
+ */
+export async function withTimeout<T>(promise: Promise<T>, ms = 8000): Promise<T> {
+  void promise.catch(() => {});
+  let timer: NodeJS.Timeout | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("Database query timed out")), ms);
   });
-  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
 }
 
 let seedAttempted = false;

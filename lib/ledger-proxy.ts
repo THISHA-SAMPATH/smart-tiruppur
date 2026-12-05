@@ -53,20 +53,46 @@ function asFiniteNumber(value: unknown): number | null {
   return value;
 }
 
-function sanitizeSafeQrPath(rawQrUrl: unknown, verificationId: string): string {
+function sanitizeSafeQrPath(rawQrUrl: unknown, verificationId: string): string | null {
   const safeDefault = `/verify?verification_id=${encodeURIComponent(verificationId)}`;
-  if (typeof rawQrUrl !== "string") return safeDefault;
+  if (rawQrUrl === undefined || rawQrUrl === null) return safeDefault;
+  if (typeof rawQrUrl !== "string") return null;
   const trimmed = rawQrUrl.trim();
-  if (!trimmed || trimmed.length > 256) return safeDefault;
+  if (!trimmed || trimmed.length > 256) return null;
   if (/^\/[A-Za-z0-9._~!$&'()*+,;=:@/?%-]*$/.test(trimmed) && !trimmed.startsWith("//")) {
     return trimmed;
   }
-  return safeDefault;
+
+  const upstreamBase = resolveUpstreamLedgerBaseUrl();
+  if (upstreamBase) {
+    try {
+      const parsed = new URL(trimmed);
+      const expectedOrigin = new URL(upstreamBase).origin;
+      if (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        parsed.origin === expectedOrigin
+      ) {
+        const rel = `${parsed.pathname}${parsed.search}`;
+        if (
+          rel.length <= 256 &&
+          /^\/[A-Za-z0-9._~!$&'()*+,;=:@/?%-]*$/.test(rel) &&
+          !rel.startsWith("//")
+        ) {
+          return rel;
+        }
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }
 
 export function resolveUpstreamLedgerBaseUrl(): string | null {
   return resolveSafeUpstreamBaseUrl({
     envKeys: ["LEDGER_INTERNAL_URL"],
+    allowedHostsEnvKey: "LEDGER_ALLOWED_HOSTS",
     prodDefaultUrl: null,
     devDefaultUrl: "http://localhost:8000",
   });
@@ -118,9 +144,18 @@ export function authorizeLedgerUnitAccess(
   return { ok: true, unitId: trimmed };
 }
 
-export function validateLedgerUnit(raw: unknown): LedgerUnit | null {
+export function validateLedgerUnit(
+  raw: unknown,
+  expectedUnitId?: string,
+): LedgerUnit | null {
   if (!isPlainRecord(raw)) return null;
   const unit_id = asNonEmptyString(raw.unit_id, 64);
+  if (
+    expectedUnitId !== undefined &&
+    (!unit_id || unit_id.toLowerCase() !== expectedUnitId.trim().toLowerCase())
+  ) {
+    return null;
+  }
   const name = asNonEmptyString(raw.name, 200);
   const cetp_zld_status = asNonEmptyString(raw.cetp_zld_status, 120);
   const compliance_status = asNonEmptyString(raw.compliance_status, 120);
@@ -178,7 +213,10 @@ export function validateLedgerUnitArray(raw: unknown): LedgerUnit[] | null {
   return out;
 }
 
-export function validateAndAdaptDpp(raw: unknown): DppResponse | null {
+export function validateAndAdaptDpp(
+  raw: unknown,
+  expectedUnitId?: string,
+): DppResponse | null {
   if (!isPlainRecord(raw)) return null;
 
   const issue_date = asNonEmptyString(raw.issue_date, 64);
@@ -188,11 +226,14 @@ export function validateAndAdaptDpp(raw: unknown): DppResponse | null {
   }
 
   const qr_url = sanitizeSafeQrPath(raw.qr_url, verification_id);
+  if (!qr_url) {
+    return null;
+  }
 
   // Dashboard-normalized shape
   if (typeof raw.compliance_summary === "string") {
     const unit_id = asNonEmptyString(raw.unit_id, 64);
-    const unit_profile = validateLedgerUnit(raw.unit_profile);
+    const unit_profile = validateLedgerUnit(raw.unit_profile, expectedUnitId ?? unit_id ?? undefined);
     const compliance_summary = asNonEmptyString(raw.compliance_summary, 500);
     const reuse = isPlainRecord(raw.reuse_and_energy)
       ? asFiniteNumber(raw.reuse_and_energy.reuse_percentage)
@@ -207,7 +248,10 @@ export function validateAndAdaptDpp(raw: unknown): DppResponse | null {
 
     if (
       !unit_id ||
+      (expectedUnitId !== undefined &&
+        unit_id.toLowerCase() !== expectedUnitId.trim().toLowerCase()) ||
       !unit_profile ||
+      unit_profile.unit_id.toLowerCase() !== unit_id.toLowerCase() ||
       !compliance_summary ||
       reuse === null ||
       renewable === null ||
@@ -252,8 +296,14 @@ export function validateAndAdaptDpp(raw: unknown): DppResponse | null {
   }
 
   // Raw external ledger DPP shape
-  const unit = validateLedgerUnit(raw.unit);
+  const unit = validateLedgerUnit(raw.unit, expectedUnitId);
   if (!unit || !isPlainRecord(raw.compliance_summary) || !isPlainRecord(raw.environmental_evidence)) {
+    return null;
+  }
+  if (
+    typeof raw.unit_id === "string" &&
+    raw.unit_id.trim().toLowerCase() !== unit.unit_id.toLowerCase()
+  ) {
     return null;
   }
 
@@ -302,7 +352,12 @@ export function validateAndAdaptDpp(raw: unknown): DppResponse | null {
   };
 }
 
-export function validateLedgerEntry(raw: unknown): LedgerEntry | null {
+const SAFE_LEDGER_HASH_PATTERN = /^[A-Za-z0-9:_-]{4,128}$/;
+
+export function validateLedgerEntry(
+  raw: unknown,
+  expectedUnitId?: string,
+): LedgerEntry | null {
   if (!isPlainRecord(raw)) return null;
 
   const event_id = asNonEmptyString(raw.event_id, 128);
@@ -317,12 +372,19 @@ export function validateLedgerEntry(raw: unknown): LedgerEntry | null {
   if (
     !event_id ||
     !timestamp ||
+    Number.isNaN(Date.parse(timestamp)) ||
     !unit_id ||
+    (expectedUnitId !== undefined &&
+      unit_id.toLowerCase() !== expectedUnitId.trim().toLowerCase()) ||
     !decision ||
     confidence === null ||
     confidence < 0 ||
     confidence > 1 ||
-    !model_version
+    !model_version ||
+    !SAFE_LEDGER_HASH_PATTERN.test(current_hash) ||
+    (previous_hash !== "" &&
+      previous_hash !== "0" &&
+      !SAFE_LEDGER_HASH_PATTERN.test(previous_hash))
   ) {
     return null;
   }
@@ -347,22 +409,35 @@ export function validateLedgerEntry(raw: unknown): LedgerEntry | null {
   };
 }
 
-export function validateLedgerEntryArray(raw: unknown): LedgerEntry[] | null {
+export function validateLedgerEntryArray(
+  raw: unknown,
+  expectedUnitId?: string,
+): LedgerEntry[] | null {
   if (!Array.isArray(raw) || raw.length > MAX_ARRAY_ITEMS) return null;
   const out: LedgerEntry[] = [];
   for (const item of raw) {
-    const valid = validateLedgerEntry(item);
+    const valid = validateLedgerEntry(item, expectedUnitId);
     if (!valid) return null;
     out.push(valid);
   }
   return out;
 }
 
-export function validateUnitLedgerResponse(raw: unknown): UnitLedgerResponse | null {
+export function validateUnitLedgerResponse(
+  raw: unknown,
+  expectedUnitId?: string,
+): UnitLedgerResponse | null {
   if (!isPlainRecord(raw)) return null;
   const unit_id = asNonEmptyString(raw.unit_id, 64);
-  if (!unit_id || typeof raw.chain_valid !== "boolean") return null;
-  const entries = validateLedgerEntryArray(raw.entries);
+  if (
+    !unit_id ||
+    (expectedUnitId !== undefined &&
+      unit_id.toLowerCase() !== expectedUnitId.trim().toLowerCase()) ||
+    typeof raw.chain_valid !== "boolean"
+  ) {
+    return null;
+  }
+  const entries = validateLedgerEntryArray(raw.entries, expectedUnitId ?? unit_id);
   if (!entries) return null;
 
   return {
@@ -628,7 +703,7 @@ export async function proxyLedgerGetUnit(
     method: "GET",
     bearerToken: getOptionalLedgerBearerToken(),
     passthroughErrorStatuses: [404],
-    validate: validateLedgerUnit,
+    validate: (raw) => validateLedgerUnit(raw, unitId),
     fetchFn,
   });
 }
@@ -644,7 +719,7 @@ export async function proxyLedgerGetUnitDpp(
     method: "GET",
     bearerToken: getOptionalLedgerBearerToken(),
     passthroughErrorStatuses: [404],
-    validate: validateAndAdaptDpp,
+    validate: (raw) => validateAndAdaptDpp(raw, unitId),
     fetchFn,
   });
 }
@@ -660,7 +735,7 @@ export async function proxyLedgerGetUnitLedger(
     method: "GET",
     bearerToken: getOptionalLedgerBearerToken(),
     passthroughErrorStatuses: [404],
-    validate: validateUnitLedgerResponse,
+    validate: (raw) => validateUnitLedgerResponse(raw, unitId),
     fetchFn,
   });
 }

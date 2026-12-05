@@ -628,12 +628,40 @@ describe("Phase 2D.2A — External Ledger & Groundwater Security Boundary Suite"
     assert.equal(first.data?.[0]?.name, "User A Cached Unit");
     assert.equal(store.size > 0, true);
 
-    // 403 must NOT return cached data from localStorage
+    // 401 and 403 must fail closed (data: null / assessments: {}, stale: false), never substituting fallbacks or stale cache
     globalThis.fetch = (async () =>
       Response.json({ error: "Forbidden" }, { status: 403 })) as typeof fetch;
     const forbidden = await apiMod.getUnits();
-    assert.equal(forbidden.stale, true);
-    assert.notEqual(forbidden.data?.[0]?.name, "User A Cached Unit");
+    assert.equal(forbidden.stale, false);
+    assert.equal(forbidden.data, null);
+    assert.equal(forbidden.httpStatus, 403);
+
+    const forbiddenUnit = await apiMod.getUnit("unit_001");
+    assert.equal(forbiddenUnit.stale, false);
+    assert.equal(forbiddenUnit.data, null);
+    assert.equal(forbiddenUnit.httpStatus, 403);
+
+    const forbiddenDpp = await apiMod.getUnitDpp("unit_001");
+    assert.equal(forbiddenDpp.stale, false);
+    assert.equal(forbiddenDpp.data, null);
+    assert.equal(forbiddenDpp.httpStatus, 403);
+
+    const forbiddenGwZones = await apiMod.getGroundwaterZones();
+    assert.equal(forbiddenGwZones.stale, false);
+    assert.equal(forbiddenGwZones.data, null);
+    assert.equal(forbiddenGwZones.httpStatus, 403);
+
+    const forbiddenGwSingle = await apiMod.getGroundwaterAssessment("tiruppur_south", 1);
+    assert.equal(forbiddenGwSingle.stale, false);
+    assert.equal(forbiddenGwSingle.data, null);
+    assert.equal(forbiddenGwSingle.httpStatus, 403);
+
+    globalThis.fetch = (async () =>
+      Response.json({ error: "Unauthorized" }, { status: 401 })) as typeof fetch;
+    const unauthGwBatch = await apiMod.getGroundwaterAssessmentsBatch(1, ["tiruppur_south"]);
+    assert.equal(unauthGwBatch.stale, false);
+    assert.deepEqual(unauthGwBatch.assessments, {});
+    assert.equal(unauthGwBatch.httpStatus, 401);
 
     // Switching user / logging out clears previous user's cache completely
     apiMod.setApiCacheScope({ id: "user_b", role: "INDUSTRY" });
@@ -680,5 +708,533 @@ describe("Phase 2D.2A — External Ledger & Groundwater Security Boundary Suite"
     assert.equal(verifyPageSrc.includes("getUnits"), false);
     assert.equal(verifyPageSrc.includes("getUnitDpp"), false);
     assert.equal(verifyPageSrc.includes("getVerify"), true);
+  });
+
+  it("9. Hardens SSRF checks against IPv4-compatible IPv6, NAT64, wildcard DNS domains, explicit allowlists, and DNS rebinding", async () => {
+    const prevEnv = mutableEnv.NODE_ENV;
+    const prevLedger = mutableEnv.LEDGER_INTERNAL_URL;
+    const prevGw = mutableEnv.GROUNDWATER_INTERNAL_URL;
+    const prevLedgerAllow = mutableEnv.LEDGER_ALLOWED_HOSTS;
+    const prevGwAllow = mutableEnv.GROUNDWATER_ALLOWED_HOSTS;
+
+    try {
+      mutableEnv.NODE_ENV = "production";
+      delete mutableEnv.LEDGER_ALLOWED_HOSTS;
+      delete mutableEnv.GROUNDWATER_ALLOWED_HOSTS;
+
+      const bypassHosts = [
+        "https://[::127.0.0.1]",
+        "https://[::7f00:1]",
+        "https://[::169.254.169.254]",
+        "https://[::a9fe:a9fe]",
+        "https://[0:0:0:0:0:0:127.0.0.1]",
+        "https://[64:ff9b::127.0.0.1]",
+        "https://[2001:0::1]",
+        "https://localtest.me",
+        "https://127.0.0.1.nip.io",
+        "https://169.254.169.254.sslip.io",
+        "https://app.lvh.me",
+      ];
+
+      for (const bad of bypassHosts) {
+        mutableEnv.LEDGER_INTERNAL_URL = bad;
+        mutableEnv.GROUNDWATER_INTERNAL_URL = bad;
+        assert.equal(ledgerProxyMod.resolveUpstreamLedgerBaseUrl(), null, `Rejected ${bad}`);
+        assert.equal(gwProxyMod.resolveUpstreamGroundwaterBaseUrl(), null, `Rejected ${bad}`);
+      }
+
+      // Explicit host allowlist rejects unlisted public hosts and permits allowlisted hosts
+      mutableEnv.LEDGER_INTERNAL_URL = "https://unlisted.smarttiruppur.example";
+      mutableEnv.LEDGER_ALLOWED_HOSTS = "ledger.smarttiruppur.example";
+      assert.equal(ledgerProxyMod.resolveUpstreamLedgerBaseUrl(), null);
+
+      mutableEnv.LEDGER_INTERNAL_URL = "https://ledger.smarttiruppur.example";
+      assert.equal(ledgerProxyMod.resolveUpstreamLedgerBaseUrl(), "https://ledger.smarttiruppur.example");
+
+      // DNS resolution check blocks private/loopback/metadata A/AAAA records (rebinding mitigation)
+      for (const resolvedIp of [
+        { address: "127.0.0.1", family: 4 },
+        { address: "169.254.169.254", family: 4 },
+        { address: "::1", family: 6 },
+        { address: "fc00::1", family: 6 },
+        { address: "::ffff:127.0.0.1", family: 6 },
+        { address: "::127.0.0.1", family: 6 },
+      ]) {
+        const rebindRes = await upstreamMod.fetchSafeUpstreamJson({
+          serviceLabel: "ledger",
+          baseUrl: "https://ledger.smarttiruppur.example",
+          pathAndQuery: "/units",
+          validate: (raw) => raw,
+          lookupFn: async () => [resolvedIp],
+          fetchFn: async () => {
+            throw new Error("Should not call upstream fetch on prohibited DNS IP");
+          },
+        });
+        assert.equal(rebindRes.ok, false);
+        if (!rebindRes.ok) {
+          assert.equal(rebindRes.status, 503);
+        }
+      }
+
+      // DNS failure fails closed cleanly
+      const dnsErrRes = await upstreamMod.fetchSafeUpstreamJson({
+        serviceLabel: "ledger",
+        baseUrl: "https://ledger.smarttiruppur.example",
+        pathAndQuery: "/units",
+        validate: (raw) => raw,
+        lookupFn: async () => {
+          throw new Error("ENOTFOUND");
+        },
+        fetchFn: async () => Response.json([]),
+      });
+      assert.equal(dnsErrRes.ok, false);
+
+      // Public DNS answer permits upstream call
+      const okPublicRes = await upstreamMod.fetchSafeUpstreamJson({
+        serviceLabel: "ledger",
+        baseUrl: "https://ledger.smarttiruppur.example",
+        pathAndQuery: "/units",
+        validate: (raw) => raw,
+        lookupFn: async () => [{ address: "93.184.216.34", family: 4 }],
+        fetchFn: async () => Response.json([{ unit_id: "unit_001" }], { status: 200 }),
+      });
+      assert.equal(okPublicRes.ok, true);
+    } finally {
+      if (prevEnv === undefined) delete mutableEnv.NODE_ENV;
+      else mutableEnv.NODE_ENV = prevEnv;
+      if (prevLedger === undefined) delete mutableEnv.LEDGER_INTERNAL_URL;
+      else mutableEnv.LEDGER_INTERNAL_URL = prevLedger;
+      if (prevGw === undefined) delete mutableEnv.GROUNDWATER_INTERNAL_URL;
+      else mutableEnv.GROUNDWATER_INTERNAL_URL = prevGw;
+      if (prevLedgerAllow === undefined) delete mutableEnv.LEDGER_ALLOWED_HOSTS;
+      else mutableEnv.LEDGER_ALLOWED_HOSTS = prevLedgerAllow;
+      if (prevGwAllow === undefined) delete mutableEnv.GROUNDWATER_ALLOWED_HOSTS;
+      else mutableEnv.GROUNDWATER_ALLOWED_HOSTS = prevGwAllow;
+    }
+  });
+
+  it("10. Enforces Groundwater zone allowlist, deduplication, bounded batch concurrency, weighted rate limits, and PUT/PATCH 405", async () => {
+    const gwTok = tokens.groundwater;
+
+    assert.equal((await gwAssessRoute.PUT()).status, 405);
+    assert.equal((await gwAssessRoute.PATCH()).status, 405);
+
+    let upstreamCalls = 0;
+    globalThis.fetch = (async () => {
+      upstreamCalls += 1;
+      return Response.json({}, { status: 200 });
+    }) as typeof fetch;
+
+    // Unknown single & batch zones rejected with 400 before hitting upstream
+    assert.equal(
+      (await gwAssessRoute.GET(makeRequest("/api/groundwater/assess?zoneId=unknown_firka", { token: gwTok }))).status,
+      400,
+    );
+    assert.equal(
+      (
+        await gwAssessRoute.GET(
+          makeRequest("/api/groundwater/assess?batch=1&zoneIds=tiruppur_south,unknown_firka", { token: gwTok }),
+        )
+      ).status,
+      400,
+    );
+
+    // Oversized zoneIds length or > 33 entries (even duplicates) rejected with 400
+    const allZones = gwProxyMod.getKnownGroundwaterZoneIds();
+    const over33 = [...allZones, allZones[0]].join(",");
+    assert.equal(
+      (
+        await gwAssessRoute.GET(
+          makeRequest(`/api/groundwater/assess?batch=1&zoneIds=${over33}`, { token: gwTok }),
+        )
+      ).status,
+      400,
+    );
+    assert.equal(upstreamCalls, 0);
+
+    // Valid duplicates deduplicated to 1 upstream call, and concurrency stays <= 5 for large batch
+    let currentInFlight = 0;
+    let maxInFlight = 0;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      upstreamCalls += 1;
+      currentInFlight += 1;
+      maxInFlight = Math.max(maxInFlight, currentInFlight);
+      await new Promise((r) => setTimeout(r, 15));
+      currentInFlight -= 1;
+
+      const match = /\/zones\/([^/]+)\/assess/.exec(String(input));
+      const zoneId = match?.[1] || "tiruppur_south";
+      return Response.json(
+        {
+          zone_id: zoneId,
+          name: zoneId.toUpperCase(),
+          assessment_year: 2024,
+          num_piezometers: 2,
+          cgwb_baseline: {
+            annual_extractable_resource_ham: 1000,
+            total_extraction_ham: 900,
+            stage_percent: 90,
+            category: "Critical",
+          },
+          simulation: {
+            status: "assessed",
+            estimated_extraction_ham: 900,
+            resource_ham: 1000,
+            estimated_stage_percent: 90,
+            confidence: 0.8,
+            risk: "Critical",
+            observations: [10.1, 11.2],
+            valid_observations: 2,
+            total_observations: 2,
+          },
+        },
+        { status: 200 },
+      );
+    }) as typeof fetch;
+
+    const dedupRes = await gwAssessRoute.GET(
+      makeRequest("/api/groundwater/assess?batch=1&zoneIds=tiruppur_south,tiruppur_south", {
+        token: gwTok,
+      }),
+    );
+    assert.equal(dedupRes.status, 200);
+    assert.equal(upstreamCalls, 1);
+
+    // Test concurrency cap <= 5 across 12 unique valid zones and weighted rate-limit exhaustion
+    const twelveZones = allZones.slice(0, 12).join(",");
+    upstreamCalls = 0;
+    const concRes = await gwAssessRoute.GET(
+      makeRequest(`/api/groundwater/assess?batch=1&zoneIds=${twelveZones}`, { token: gwTok }),
+    );
+    assert.equal(concRes.status, 200);
+    assert.equal(upstreamCalls, 12);
+    assert.equal(maxInFlight <= 5, true, `Expected maxInFlight <= 5, got ${maxInFlight}`);
+
+    // Weighted rate limit: apiGeneralLimiter maxRequests=120. After 1+12=13, 3x33 (99) + 9 > 120 triggers 429
+    const thirtyThree = allZones.join(",");
+    for (let i = 0; i < 3; i += 1) {
+      const okBatch = await gwAssessRoute.GET(
+        makeRequest(`/api/groundwater/assess?batch=1&zoneIds=${thirtyThree}`, { token: gwTok }),
+      );
+      assert.equal(okBatch.status, 200);
+    }
+    const throttledBatch = await gwAssessRoute.GET(
+      makeRequest(`/api/groundwater/assess?batch=1&zoneIds=${twelveZones}`, { token: gwTok }),
+    );
+    assert.equal(throttledBatch.status, 429);
+
+    // Mismatched zone_id in upstream response is rejected cleanly by validator
+    assert.equal(
+      gwProxyMod.validateGroundwaterAssessment(
+        {
+          zone_id: "other_zone",
+          name: "Other",
+          assessment_year: 2024,
+          num_piezometers: 1,
+          cgwb_baseline: {
+            annual_extractable_resource_ham: 100,
+            total_extraction_ham: 50,
+            stage_percent: 50,
+            category: "Safe",
+          },
+          simulation: {
+            status: "ok",
+            estimated_extraction_ham: 50,
+            resource_ham: 100,
+            estimated_stage_percent: 50,
+            confidence: 0.9,
+            risk: "Safe",
+            observations: [12.3],
+            valid_observations: 1,
+            total_observations: 1,
+          },
+        },
+        "tiruppur_south",
+      ),
+      null,
+    );
+  });
+
+  it("11. Enforces Ledger unit-id binding, timestamp/hash validation, strict qr_url rejection, and POST CSRF/size checks", async () => {
+    const regTok = tokens.regulator;
+    const unit1Ctx = { params: Promise.resolve({ id: "unit_001" }) };
+
+    // Mismatched unit_id on /units/[id], /dpp, /ledger must fail closed with 502
+    globalThis.fetch = (async () =>
+      Response.json(
+        {
+          unit_id: "unit_002",
+          name: "Spoofed Unit Two",
+          cetp_zld_status: "Operational",
+          reuse_percentage: 90,
+          renewable_energy_percentage: 60,
+          compliance_status: "Compliant",
+          certifications: [],
+        },
+        { status: 200 },
+      )) as typeof fetch;
+    const spoofedUnitRes = await ledgerUnitRoute.GET(
+      makeRequest("/api/ledger/units/unit_001", { token: regTok }),
+      unit1Ctx,
+    );
+    assert.equal(spoofedUnitRes.status, 502);
+
+    // Mismatched unit_id inside entries[] fails validateUnitLedgerResponse
+    assert.equal(
+      ledgerProxyMod.validateUnitLedgerResponse(
+        {
+          unit_id: "unit_001",
+          chain_valid: true,
+          entries: [
+            {
+              event_id: "evt_1",
+              timestamp: "2026-12-01T00:00:00Z",
+              unit_id: "unit_002",
+              decision: "normal",
+              confidence: 0.9,
+              model_version: "v1",
+              previous_hash: "0",
+              current_hash: "abcd1234",
+            },
+          ],
+        },
+        "unit_001",
+      ),
+      null,
+    );
+
+    // Invalid timestamp & malformed/missing hashes rejected by validateLedgerEntry
+    assert.equal(
+      ledgerProxyMod.validateLedgerEntry({
+        event_id: "evt_1",
+        timestamp: "not-a-timestamp",
+        unit_id: "unit_001",
+        decision: "normal",
+        confidence: 0.9,
+        model_version: "v1",
+        previous_hash: "0",
+        current_hash: "abcd1234",
+      }),
+      null,
+    );
+    assert.equal(
+      ledgerProxyMod.validateLedgerEntry({
+        event_id: "evt_1",
+        timestamp: "2026-12-01T00:00:00Z",
+        unit_id: "unit_001",
+        decision: "normal",
+        confidence: 0.9,
+        model_version: "v1",
+        previous_hash: "0",
+        current_hash: "<script>alert(1)</script>",
+      }),
+      null,
+    );
+
+    // Unsafe qr_url values fail closed (null -> 502) instead of silently swapping defaults
+    const baseDppPayload = {
+      unit_id: "unit_001",
+      unit: {
+        unit_id: "unit_001",
+        name: "Unit 1",
+        cetp_zld_status: "Operational",
+        reuse_percentage: 90,
+        renewable_energy_percentage: 50,
+        compliance_status: "Compliant",
+        certifications: [],
+      },
+      compliance_summary: {
+        cetp_zld_status: "Operational",
+        compliance_status: "Compliant",
+        certifications: [],
+      },
+      environmental_evidence: { status: "Verified", latest_confidence: 0.95 },
+      issue_date: "2026-12-01T00:00:00Z",
+      verification_id: "vrf_001",
+    };
+
+    for (const badQr of [
+      "javascript:alert(1)",
+      "data:text/html,<script>",
+      "//evil.example/phish",
+      "https://evil.example/verify?verification_id=vrf_001",
+      "",
+    ]) {
+      assert.equal(
+        ledgerProxyMod.validateAndAdaptDpp({ ...baseDppPayload, qr_url: badQr }, "unit_001"),
+        null,
+        `Expected null for unsafe qr_url: ${badQr}`,
+      );
+    }
+
+    const validDpp = ledgerProxyMod.validateAndAdaptDpp(
+      { ...baseDppPayload, qr_url: "/verify?verification_id=vrf_001" },
+      "unit_001",
+    );
+    assert.equal(validDpp?.qr_url, "/verify?verification_id=vrf_001");
+
+    // Write endpoints enforce same-origin CSRF, Content-Type, and bounded body size
+    const csrfRes = await ledgerEventsRoute.POST(
+      makeRequest("/api/ledger/events", {
+        method: "POST",
+        token: regTok,
+        headers: { origin: "https://attacker.example", host: "localhost:3000" },
+        body: { event_id: "evt_1" },
+      }),
+    );
+    assert.equal(csrfRes.status, 403);
+
+    const wrongCtRes = await ledgerEventActionRoute.POST(
+      new NextRequest("http://localhost:3000/api/ledger/events/evt_001/action", {
+        method: "POST",
+        headers: {
+          cookie: `${authMod.SESSION_COOKIE_NAME}=${regTok}`,
+          origin: "http://localhost:3000",
+          host: "localhost:3000",
+          "content-type": "text/plain",
+        },
+        body: '{"regulator_action":"Inspect"}',
+      }),
+      { params: Promise.resolve({ id: "evt_001" }) },
+    );
+    assert.equal(wrongCtRes.status, 415);
+
+    const hugeBodyRes = await ledgerEventsRoute.POST(
+      makeRequest("/api/ledger/events", {
+        method: "POST",
+        token: regTok,
+        headers: { origin: "http://localhost:3000", host: "localhost:3000" },
+        body: { pad: "x".repeat(20_000) },
+      }),
+    );
+    assert.equal(hugeBodyRes.status, 413);
+  });
+
+  it("12. Denies revoked, deactivated, or demoted users across proxies and handles /verify ID mismatch & 404/410 cleanly", async () => {
+    // Public verify upstream 404 & mismatched verification_id
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ detail: "Secret internal trace" }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
+    const notFoundVerify = await publicVerifyRoute.GET(
+      makeRequest("/api/public/verify/vrf_missing_01", {
+        headers: { "x-forwarded-for": "203.0.113.10" },
+      }),
+      { params: Promise.resolve({ id: "vrf_missing_01" }) },
+    );
+    assert.equal(notFoundVerify.status, 404);
+    assert.equal((await notFoundVerify.text()).includes("Secret internal trace"), false);
+
+    globalThis.fetch = (async () =>
+      Response.json(
+        {
+          verification_id: "vrf_DIFFERENT_ID",
+          unit_id: "unit_002",
+          valid: true,
+          issue_date: "2026-11-01T00:00:00.000Z",
+          compliance_status: "Compliant",
+        },
+        { status: 200 },
+      )) as typeof fetch;
+    const mismatchVerify = await publicVerifyRoute.GET(
+      makeRequest("/api/public/verify/vrf_requested_01", {
+        headers: { "x-forwarded-for": "203.0.113.11" },
+      }),
+      { params: Promise.resolve({ id: "vrf_requested_01" }) },
+    );
+    assert.equal(mismatchVerify.status, 502);
+
+    // Create a fresh REGULATOR user, verify 200, then deactivate and demote
+    const pwHash = await passwordMod.hashPassword("RevokeTest2026!");
+    const mutableUser = await dbMod.db.user.create({
+      data: {
+        name: "Transient Regulator",
+        email: `transient.reg.${Date.now()}@test.local`,
+        passwordHash: pwHash,
+        role: "REGULATOR",
+        industryUnitId: null,
+        organization: "Temp Reg",
+        active: true,
+      },
+    });
+    const tok = await authMod.createSessionToken({
+      id: mutableUser.id,
+      name: mutableUser.name,
+      email: mutableUser.email,
+      role: mutableUser.role,
+      industryUnitId: null,
+      organization: mutableUser.organization,
+      tokenVersion: mutableUser.tokenVersion,
+    });
+
+    globalThis.fetch = (async () => Response.json([], { status: 200 })) as typeof fetch;
+    assert.equal(
+      (await ledgerUnitsRoute.GET(makeRequest("/api/ledger/units", { token: tok }))).status,
+      200,
+    );
+
+    // Demote to CITIZEN -> denied with 403 on next request
+    await dbMod.db.user.update({
+      where: { id: mutableUser.id },
+      data: { role: "CITIZEN" },
+    });
+    assert.equal(
+      (await ledgerUnitsRoute.GET(makeRequest("/api/ledger/units", { token: tok }))).status,
+      403,
+    );
+
+    // Increment tokenVersion -> denied with 401
+    await dbMod.db.user.update({
+      where: { id: mutableUser.id },
+      data: { role: "REGULATOR", tokenVersion: (mutableUser.tokenVersion ?? 1) + 1 },
+    });
+    assert.equal(
+      (await ledgerUnitsRoute.GET(makeRequest("/api/ledger/units", { token: tok }))).status,
+      401,
+    );
+
+    // Deactivate account -> denied with 401
+    const v2Tok = await authMod.createSessionToken({
+      id: mutableUser.id,
+      name: mutableUser.name,
+      email: mutableUser.email,
+      role: "REGULATOR",
+      industryUnitId: null,
+      organization: mutableUser.organization,
+      tokenVersion: (mutableUser.tokenVersion ?? 1) + 1,
+    });
+    await dbMod.db.user.update({
+      where: { id: mutableUser.id },
+      data: { active: false },
+    });
+    assert.equal(
+      (await ledgerUnitsRoute.GET(makeRequest("/api/ledger/units", { token: v2Tok }))).status,
+      401,
+    );
+  });
+
+  it("13. Bounds PostgreSQL connection_limit and pool_timeout parameters safely on Prisma URLs", async () => {
+    const prismaMod = await import("../lib/prisma");
+    const bounded = prismaMod.buildBoundedPostgresUrl(
+      "postgresql://user:pass@db.example.com:5432/app?sslmode=require",
+      5,
+      15,
+    );
+    assert.ok(bounded);
+    const parsed = new URL(bounded);
+    assert.equal(parsed.searchParams.get("connection_limit"), "5");
+    assert.equal(parsed.searchParams.get("pool_timeout"), "15");
+    assert.equal(parsed.searchParams.get("sslmode"), "require");
+
+    // Preserves caller-specified limits if already present
+    const preserved = prismaMod.buildBoundedPostgresUrl(
+      "postgresql://user:pass@db.example.com:5432/app?connection_limit=2&pool_timeout=30",
+      5,
+      15,
+    );
+    const parsedPreserved = new URL(preserved!);
+    assert.equal(parsedPreserved.searchParams.get("connection_limit"), "2");
+    assert.equal(parsedPreserved.searchParams.get("pool_timeout"), "30");
   });
 });

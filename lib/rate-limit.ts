@@ -15,7 +15,7 @@ export interface RateLimitResult {
 
 export interface RateLimiter {
   check: (key: string, now?: number) => RateLimitResult;
-  consume: (key: string, now?: number) => RateLimitResult;
+  consume: (key: string, now?: number, cost?: number) => RateLimitResult;
   resetKey: (key: string) => void;
   clear: () => void;
 }
@@ -23,7 +23,7 @@ export interface RateLimiter {
 export interface SharedRateLimiter {
   readonly scope: string;
   check: (key: string, now?: number) => Promise<RateLimitResult>;
-  consume: (key: string, now?: number) => Promise<RateLimitResult>;
+  consume: (key: string, now?: number, cost?: number) => Promise<RateLimitResult>;
   resetKey: (key: string) => Promise<void>;
   clear: () => Promise<void>;
 }
@@ -108,13 +108,19 @@ export function hashRateLimitKey(scope: string, key: string): string {
   return `${scope}:${digest}`;
 }
 
+let pruneInFlight: Promise<void> | null = null;
+
 function maybePruneExpiredBuckets(nowMs: number): void {
-  if (nowMs - lastPruneMs < PRUNE_INTERVAL_MS) return;
+  if (pruneInFlight || nowMs - lastPruneMs < PRUNE_INTERVAL_MS) return;
   lastPruneMs = nowMs;
-  void prisma.rateLimitBucket
+  pruneInFlight = prisma.rateLimitBucket
     .deleteMany({ where: { resetAt: { lte: new Date(nowMs) } } })
+    .then(() => undefined)
     .catch(() => {
       // Best-effort opportunistic cleanup only; primary enforcement uses resetAt comparisons.
+    })
+    .finally(() => {
+      pruneInFlight = null;
     });
 }
 
@@ -196,7 +202,10 @@ export function createRateLimiter(options: {
       };
     },
 
-    consume(key, now = Date.now()) {
+    consume(key, now = Date.now(), cost = 1) {
+      if (!Number.isInteger(cost) || cost < 1) {
+        throw new Error(`Invalid rate limit cost: ${cost}`);
+      }
       let entry = readActiveBucket(key, now);
       if (!entry) {
         pruneIfNeeded(now);
@@ -204,7 +213,7 @@ export function createRateLimiter(options: {
         buckets.set(key, entry);
       }
 
-      if (entry.count >= maxRequests) {
+      if (entry.count >= maxRequests || entry.count + cost > maxRequests) {
         return {
           allowed: false,
           remaining: 0,
@@ -212,7 +221,7 @@ export function createRateLimiter(options: {
         };
       }
 
-      entry.count += 1;
+      entry.count += cost;
       return {
         allowed: true,
         remaining: Math.max(0, maxRequests - entry.count),
@@ -304,25 +313,29 @@ export function createSharedRateLimiter(options: {
       }
     },
 
-    async consume(key, now = Date.now()) {
+    async consume(key, now = Date.now(), cost = 1) {
+      if (!Number.isInteger(cost) || cost < 1) {
+        throw new Error(`Invalid rate limit cost: ${cost}`);
+      }
       if (!isDatabaseConfigured()) {
         assertAllowedToUseMemoryFallback();
-        return fallback.consume(key, now);
+        return fallback.consume(key, now, cost);
       }
 
       const keyHash = hashRateLimitKey(scope, key);
       const nowDate = new Date(now);
       const nextResetAt = new Date(now + windowMs);
+      const cappedCost = Math.min(cost, maxRequests + 1);
 
       try {
         const rows = await withTimeout(
           prisma.$queryRaw<Array<{ count: number; resetAt: Date }>>`
             INSERT INTO "RateLimitBucket" ("keyHash", "scope", "count", "resetAt", "updatedAt")
-            VALUES (${keyHash}, ${scope}, 1, ${nextResetAt}, CURRENT_TIMESTAMP)
+            VALUES (${keyHash}, ${scope}, ${cappedCost}, ${nextResetAt}, CURRENT_TIMESTAMP)
             ON CONFLICT ("keyHash") DO UPDATE SET
               "count" = CASE
-                WHEN "RateLimitBucket"."resetAt" <= ${nowDate} THEN 1
-                ELSE LEAST("RateLimitBucket"."count" + 1, ${maxRequests + 1})
+                WHEN "RateLimitBucket"."resetAt" <= ${nowDate} THEN ${cappedCost}
+                ELSE LEAST("RateLimitBucket"."count" + ${cappedCost}, ${maxRequests + 1})
               END,
               "resetAt" = CASE
                 WHEN "RateLimitBucket"."resetAt" <= ${nowDate} THEN ${nextResetAt}

@@ -179,7 +179,7 @@ test.describe("Phase 2D.2A — External Proxy Boundary, Isolation & Fallback Lab
     });
   });
 
-  test("4. Logout purges client localStorage fallback caches cleanly", async ({
+  test("4. Logout purges client localStorage fallback caches cleanly and isolates User A from User B across sessions", async ({
     browser,
   }) => {
     await withIsolatedContext(browser, async (page) => {
@@ -192,9 +192,15 @@ test.describe("Phase 2D.2A — External Proxy Boundary, Isolation & Fallback Lab
       await page.goto("/groundwater", { waitUntil: "domcontentloaded" });
       await page.waitForTimeout(400);
 
-      // Simulate cached item under active scope, then log out and verify purge
+      // Simulate cached item under User A's active scope, then log out and verify purge
       await page.evaluate(() => {
-        window.localStorage.setItem("noyyalsense_cache_probe_key", JSON.stringify({ data: "secret" }));
+        window.localStorage.setItem(
+          "noyyalsense_cache_u_probe_user_a",
+          JSON.stringify({
+            data: [{ unit_id: "unit_001", name: "User A Confidential Cache Record" }],
+            fetchedAt: new Date().toISOString(),
+          }),
+        );
       });
 
       await logoutViaUI(page, {
@@ -205,6 +211,18 @@ test.describe("Phase 2D.2A — External Proxy Boundary, Isolation & Fallback Lab
         Object.keys(window.localStorage).filter((k) => k.startsWith("noyyalsense_cache_")),
       );
       expect(remainingKeys).toEqual([]);
+
+      // Log in as User B (INDUSTRY) under simulated backend outage and verify User A cache never reappears
+      await page.route("**/api/ledger/**", async (route) => {
+        await route.abort();
+      });
+      await loginViaUI(
+        page,
+        { email: industryUser.email, password: industryUser.password },
+        /\/industry$/,
+      );
+      await page.waitForTimeout(400);
+      await expect(page.locator("body")).not.toContainText("User A Confidential Cache Record");
     });
   });
 });

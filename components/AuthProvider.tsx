@@ -19,6 +19,20 @@ const AuthContext = createContext<AuthContextType>({
   refetchUser: async () => {},
 });
 
+export const AUTH_SYNC_STORAGE_KEY = "noyyalsense_auth_sync";
+
+function isPublicPathname(pathname: string | null): boolean {
+  if (!pathname) return true;
+  return (
+    pathname === "/" ||
+    pathname === "/login" ||
+    pathname === "/about" ||
+    pathname === "/map" ||
+    pathname.startsWith("/verify") ||
+    pathname.startsWith("/simulator")
+  );
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserSessionPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,6 +64,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void fetchCurrentUser();
   }, [pathname]);
 
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== AUTH_SYNC_STORAGE_KEY) return;
+      clearApiClientCache();
+      setApiCacheScope(null);
+      setUser(null);
+      if (!isPublicPathname(pathname)) {
+        router.replace("/login");
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [pathname, router]);
+
   const logout = async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
@@ -57,6 +85,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearApiClientCache();
       setApiCacheScope(null);
       setUser(null);
+      try {
+        window.localStorage.setItem(AUTH_SYNC_STORAGE_KEY, `logout:${Date.now()}`);
+      } catch {
+        // Ignore storage write errors
+      }
       router.push("/login");
       router.refresh();
     }
