@@ -11,6 +11,8 @@ export interface VerifyPersistedActionAuditChainOptions {
 
 export const DEFAULT_VERIFY_BATCH_SIZE = 500;
 export const MAX_VERIFY_BATCH_SIZE = 5000;
+export const AUDIT_VERIFY_TX_MAX_WAIT_MS = 10_000;
+export const AUDIT_VERIFY_TX_TIMEOUT_MS = 25_000;
 
 export class InvalidVerifyBatchSizeError extends Error {
   constructor(message: string) {
@@ -97,6 +99,10 @@ export async function verifyPersistedActionAuditChain(
 
       return verifier.finish();
     },
-    { isolationLevel: "RepeatableRead" },
+    {
+      isolationLevel: "RepeatableRead",
+      maxWait: AUDIT_VERIFY_TX_MAX_WAIT_MS,
+      timeout: AUDIT_VERIFY_TX_TIMEOUT_MS,
+    },
   );
 }

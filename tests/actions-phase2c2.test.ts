@@ -9,6 +9,9 @@ type DbModule = typeof import("../lib/db");
 type PasswordModule = typeof import("../lib/password");
 type ValidationModule = typeof import("../lib/actions/validation");
 type VerifyModule = typeof import("../lib/actions/audit-verify");
+type AuditHashModule = typeof import("../lib/actions/audit-hash");
+type PrismaModule = typeof import("../lib/prisma");
+type HttpModule = typeof import("../lib/actions/http");
 type EngineModule = typeof import("../lib/actions/engine");
 type ServiceModule = typeof import("../lib/actions/service");
 type ClientDraftModule = typeof import("../lib/actions/client-draft");
@@ -22,6 +25,9 @@ let dbMod: DbModule;
 let passwordMod: PasswordModule;
 let validationMod: ValidationModule;
 let verifyMod: VerifyModule;
+let auditHashMod: AuditHashModule;
+let prismaMod: PrismaModule;
+let httpMod: HttpModule;
 let engineMod: EngineModule;
 let serviceMod: ServiceModule;
 let clientDraftMod: ClientDraftModule;
@@ -106,6 +112,9 @@ describe("Phase 2C.2: Action state machine, validation, RBAC & offline fail-clos
     passwordMod = await import("../lib/password");
     validationMod = await import("../lib/actions/validation");
     verifyMod = await import("../lib/actions/audit-verify");
+    auditHashMod = await import("../lib/actions/audit-hash");
+    prismaMod = await import("../lib/prisma");
+    httpMod = await import("../lib/actions/http");
     engineMod = await import("../lib/actions/engine");
     serviceMod = await import("../lib/actions/service");
     clientDraftMod = await import("../lib/actions/client-draft");
@@ -593,6 +602,174 @@ describe("Phase 2C.2: Action state machine, validation, RBAC & offline fail-clos
       (await actionVerifyRoute.GET(makeNextRequest("/api/actions/ledger/verify", { token: adminToken }))).status,
       503,
     );
+  });
+
+  it("configures RepeatableRead transaction timeouts, verifies >500 multi-page chains with gaps, detects tampering, and logs DB errors safely", async () => {
+    const entries: Array<{
+      id: string;
+      seq: number;
+      actionId: string;
+      eventType: "CREATED" | "UPDATED";
+      changedFields: string[];
+      actorUserId: string;
+      actorNameSnapshot: string;
+      actorRoleSnapshot: string;
+      beforeState: Record<string, unknown> | null;
+      afterState: Record<string, unknown>;
+      idempotencyKey: string | null;
+      requestFingerprint: string | null;
+      createdAt: Date;
+      prevHash: string | null;
+      hash: string;
+    }> = [];
+
+    let prevHash: string | null = null;
+    for (let i = 0; i < 515; i += 1) {
+      // Include sequence gaps within and across the 500-row pagination boundary
+      const seq = i === 0 ? 1 : entries[i - 1].seq + (i === 200 || i === 505 ? 3 : 1);
+      const createdAt = new Date(Date.UTC(2026, 11, 5, 0, 0, i));
+      const base = {
+        id: `aud_mp_${i + 1}`,
+        seq,
+        actionId: `act_mp_${Math.floor(i / 5) + 1}`,
+        eventType: (i % 5 === 0 ? "CREATED" : "UPDATED") as "CREATED" | "UPDATED",
+        changedFields: ["status"],
+        actorUserId: "usr_mp_admin",
+        actorNameSnapshot: "MultiPage Admin",
+        actorRoleSnapshot: "ADMIN",
+        beforeState: i % 5 === 0 ? null : { status: "OPEN", version: 1 },
+        afterState: { status: "IN_PROGRESS", version: (i % 5) + 1 },
+        idempotencyKey: `idem_mp_${i + 1}`,
+        requestFingerprint: `fp_mp_${i + 1}`,
+        createdAt,
+        prevHash,
+      };
+      const hash = auditHashMod.computeActionAuditHash(base);
+      entries.push({ ...base, hash });
+      prevHash = hash;
+    }
+
+    const origTransaction = prismaMod.prisma.$transaction.bind(prismaMod.prisma);
+    const seenTxOptions: unknown[] = [];
+    const seenCursors: Array<number | undefined> = [];
+    let dataset = entries;
+
+    (prismaMod.prisma as unknown as { $transaction: unknown }).$transaction = async (
+      fn: (tx: unknown) => Promise<unknown>,
+      txOptions?: unknown,
+    ) => {
+      seenTxOptions.push(txOptions);
+      const fakeTx = {
+        actionAuditEntry: {
+          findMany: async (args: {
+            where?: { seq?: { gt?: number } };
+            take: number;
+          }) => {
+            const gtSeq = args.where?.seq?.gt;
+            seenCursors.push(gtSeq);
+            const filtered =
+              gtSeq !== undefined
+                ? dataset.filter((row) => row.seq > gtSeq)
+                : dataset;
+            return filtered.slice(0, args.take);
+          },
+        },
+      };
+      return fn(fakeTx);
+    };
+
+    try {
+      // 1. Multi-page (> 500 entries) verification with default batchSize=500 & sequence gaps
+      const multiPageResult = await verifyMod.verifyPersistedActionAuditChain();
+      assert.equal(multiPageResult.valid, true);
+      assert.equal(multiPageResult.checkedCount, 515);
+      assert.equal(multiPageResult.sequenceGapCount, 2);
+      assert.equal(multiPageResult.headHash, entries[entries.length - 1].hash);
+      assert.deepEqual(seenTxOptions[0], {
+        isolationLevel: "RepeatableRead",
+        maxWait: 10_000,
+        timeout: 25_000,
+      });
+      assert.deepEqual(seenCursors, [undefined, entries[499].seq]);
+
+      // 2. Tampering on page 2 (> 500th row) fails verification deterministically
+      dataset = entries.map((entry, idx) =>
+        idx === 510
+          ? { ...entry, afterState: { status: "TAMPERED", version: 99 } }
+          : entry,
+      );
+      const invalidResult = await verifyMod.verifyPersistedActionAuditChain();
+      assert.equal(invalidResult.valid, false);
+      if (!invalidResult.valid) {
+        assert.equal(invalidResult.failureCode, "HASH_MISMATCH");
+        assert.equal(invalidResult.failedEntryId, "aud_mp_511");
+      }
+
+      // 3. Database failures inside verifyLedger log diagnostic context server-side and return sanitized 503
+      (prismaMod.prisma as unknown as { $transaction: unknown }).$transaction = async () => {
+        const err = new Error(
+          "P2028 Transaction API error against postgresql://secret:pw@internal.pooler:5432/db",
+        );
+        err.name = "PrismaClientKnownRequestError";
+        throw err;
+      };
+      mutableEnv.DATABASE_URL = "postgresql://unit:test@localhost:5432/test";
+
+      const loggedErrors: string[] = [];
+      const origConsoleError = console.error;
+      console.error = (...args: unknown[]) => {
+        loggedErrors.push(args.map(String).join(" "));
+      };
+      try {
+        await assert.rejects(
+          () => serviceMod.actionService.verifyLedger(),
+          (caught: unknown) => {
+            assert.ok(caught instanceof dbMod.DatabaseUnavailableError);
+            const res = httpMod.handleActionRouteError(
+              "GET /api/actions/ledger/verify",
+              caught,
+              "Failed to verify action audit ledger",
+            );
+            assert.equal(res.status, 503);
+            return true;
+          },
+        );
+      } finally {
+        console.error = origConsoleError;
+      }
+
+      assert.equal(
+        loggedErrors.some(
+          (line) =>
+            line.includes("[actionService.verifyLedger]") &&
+            line.includes("P2028"),
+        ),
+        true,
+      );
+      assert.equal(
+        loggedErrors.some(
+          (line) =>
+            line.includes("[GET /api/actions/ledger/verify]") &&
+            line.includes("DatabaseUnavailableError"),
+        ),
+        true,
+      );
+    } finally {
+      (prismaMod.prisma as unknown as { $transaction: unknown }).$transaction = origTransaction;
+      mutableEnv.DATABASE_URL = "";
+      mutableEnv.NODE_ENV = prevNodeEnv;
+    }
+
+    // Confirm HTTP handler returns generic 503 without internal DB details when production DB is unavailable
+    mutableEnv.NODE_ENV = "production";
+    mutableEnv.DATABASE_URL = "";
+    const errRes = await actionVerifyRoute.GET(
+      makeNextRequest("/api/actions/ledger/verify", { token: adminToken }),
+    );
+    assert.equal(errRes.status, 503);
+    const errText = await errRes.text();
+    assert.equal(errText, JSON.stringify({ error: "Database service is temporarily unavailable." }));
+    assert.equal(errText.includes("P2028"), false);
   });
 });
 
