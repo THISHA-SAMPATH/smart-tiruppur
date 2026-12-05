@@ -187,11 +187,25 @@ export async function DELETE(
       logServerError("DELETE /api/admin/users/[id]", error);
       return databaseUnavailableResponse();
     }
+    const errObj =
+      typeof error === "object" && error !== null
+        ? (error as { code?: unknown; message?: unknown })
+        : {};
+    const errMsg = String(errObj.message || "");
     if (
-      typeof error === "object" &&
-      error !== null &&
-      (error as { code?: unknown }).code === "P2003"
+      errObj.code === "P2004" ||
+      errMsg.includes("23514") ||
+      errMsg.includes("ActionAuditEntry is append-only")
     ) {
+      return NextResponse.json(
+        {
+          error:
+            "Cannot delete user because immutable audit ledger entries exist. Deactivate the account instead.",
+        },
+        { status: 409 },
+      );
+    }
+    if (errObj.code === "P2003") {
       return NextResponse.json(
         {
           error:

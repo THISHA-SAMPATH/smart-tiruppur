@@ -9,8 +9,35 @@ export interface VerifyPersistedActionAuditChainOptions {
   batchSize?: number;
 }
 
-const DEFAULT_BATCH_SIZE = 500;
-const MAX_BATCH_SIZE = 5000;
+export const DEFAULT_VERIFY_BATCH_SIZE = 500;
+export const MAX_VERIFY_BATCH_SIZE = 5000;
+
+export class InvalidVerifyBatchSizeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidVerifyBatchSizeError";
+  }
+}
+
+export function normalizeVerifyBatchSize(rawBatchSize?: unknown): number {
+  if (rawBatchSize === undefined) {
+    return DEFAULT_VERIFY_BATCH_SIZE;
+  }
+
+  if (
+    typeof rawBatchSize !== "number" ||
+    !Number.isFinite(rawBatchSize) ||
+    !Number.isInteger(rawBatchSize) ||
+    rawBatchSize < 1 ||
+    rawBatchSize > MAX_VERIFY_BATCH_SIZE
+  ) {
+    throw new InvalidVerifyBatchSizeError(
+      `batchSize must be a finite integer between 1 and ${MAX_VERIFY_BATCH_SIZE}.`,
+    );
+  }
+
+  return rawBatchSize;
+}
 
 /**
  * Read-only PostgreSQL verification utility for the `ActionAuditEntry` ledger.
@@ -20,8 +47,7 @@ const MAX_BATCH_SIZE = 5000;
 export async function verifyPersistedActionAuditChain(
   options: VerifyPersistedActionAuditChainOptions = {},
 ): Promise<AuditChainVerificationResult> {
-  const rawBatchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
-  const batchSize = Math.min(MAX_BATCH_SIZE, Math.max(1, Math.trunc(rawBatchSize)));
+  const batchSize = normalizeVerifyBatchSize(options.batchSize);
 
   return prisma.$transaction(
     async (tx) => {
@@ -74,4 +100,3 @@ export async function verifyPersistedActionAuditChain(
     { isolationLevel: "RepeatableRead" },
   );
 }
-
