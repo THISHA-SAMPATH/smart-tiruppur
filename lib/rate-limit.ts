@@ -33,21 +33,68 @@ interface BucketEntry {
   resetAt: number;
 }
 
+export class RateLimitConfigError extends DatabaseUnavailableError {
+  constructor(
+    message = "Server configuration error: rate-limit key secret is missing or invalid.",
+  ) {
+    super(message);
+    this.name = "RateLimitConfigError";
+  }
+}
+
 const EPHEMERAL_DEV_HMAC_KEY = crypto.randomBytes(32);
+const MIN_RATE_LIMIT_KEY_SECRET_LENGTH = 32;
+const MIN_RATE_LIMIT_KEY_UNIQUE_CHARS = 8;
+const DISALLOWED_PLACEHOLDER_SECRETS = new Set([
+  "your_rate_limit_key_secret_here",
+  "your_rate_limit_hmac_secret_here",
+  "your_jwt_secret_key_here",
+  "changeme",
+  "change-me",
+  "secret",
+  "password",
+  "default",
+  "test-secret",
+]);
 const PRUNE_INTERVAL_MS = 5 * 60 * 1000;
 let lastPruneMs = 0;
 
-function getRateLimitHmacKey(): string | Buffer {
-  const configured =
-    process.env.RATE_LIMIT_SECRET?.trim() || process.env.JWT_SECRET?.trim();
-  if (configured && configured.length > 0) {
-    return configured;
+function validateConfiguredRateLimitKeySecret(rawSecret: string): string {
+  const trimmed = rawSecret.trim();
+  if (trimmed.length === 0) {
+    throw new RateLimitConfigError();
   }
-  if (isProductionRuntime()) {
-    throw new DatabaseUnavailableError(
-      "Rate limit service configuration is unavailable.",
+  if (DISALLOWED_PLACEHOLDER_SECRETS.has(trimmed.toLowerCase())) {
+    throw new RateLimitConfigError(
+      "Server configuration error: rate-limit key secret cannot use a placeholder or default value.",
     );
   }
+  if (trimmed.length < MIN_RATE_LIMIT_KEY_SECRET_LENGTH) {
+    throw new RateLimitConfigError(
+      `Server configuration error: rate-limit key secret must be at least ${MIN_RATE_LIMIT_KEY_SECRET_LENGTH} characters.`,
+    );
+  }
+  if (new Set(trimmed).size < MIN_RATE_LIMIT_KEY_UNIQUE_CHARS) {
+    throw new RateLimitConfigError(
+      "Server configuration error: rate-limit key secret does not meet minimum character entropy.",
+    );
+  }
+  return trimmed;
+}
+
+export function getRateLimitHmacKey(): string | Buffer {
+  const rawSecret = process.env.RATE_LIMIT_KEY_SECRET;
+  if (typeof rawSecret === "string" && rawSecret.trim().length > 0) {
+    return validateConfiguredRateLimitKeySecret(rawSecret);
+  }
+
+  // Never fall back to JWT_SECRET, hardcoded secrets, or defaults.
+  // An ephemeral process-local CSPRNG secret is permitted ONLY in non-production
+  // offline mode when PostgreSQL rate limiting is not configured.
+  if (isProductionRuntime() || isDatabaseConfigured()) {
+    throw new RateLimitConfigError();
+  }
+
   return EPHEMERAL_DEV_HMAC_KEY;
 }
 

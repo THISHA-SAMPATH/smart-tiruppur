@@ -165,9 +165,11 @@ Create a `.env.local` file in the project root:
 ```env
 DATABASE_URL="postgresql://user:password@ep-sample-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require"
 JWT_SECRET="your-secure-jwt-secret-key"
+RATE_LIMIT_KEY_SECRET="your-dedicated-rate-limit-hmac-secret"
 NEXT_PUBLIC_LEDGER_BASE_URL="http://localhost:8000"
 NEXT_PUBLIC_INFERENCE_BASE_URL="http://localhost:8001"
 ```
+Generate independent `>= 32`-character random secrets for `JWT_SECRET` and `RATE_LIMIT_KEY_SECRET` (for example with `openssl rand -hex 32` or `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`). See [docs/RATE_LIMITING.md](docs/RATE_LIMITING.md) for rate-limiting secret requirements and key-rotation guidance.
 
 ### 3. Database Initialization
 ```bash
