@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { Prisma } from "@prisma/client";
-import type { AuthenticatedServerUser } from "@/lib/api-security";
+import { logServerError, type AuthenticatedServerUser } from "@/lib/api-security";
 import {
   DatabaseUnavailableError,
   db,
@@ -534,6 +534,7 @@ class TransactionalActionService {
         return rows.map(mapPrismaActionToDomain);
       } catch (err) {
         if (isDomainActionError(err)) throw err;
+        logServerError("actionService.listActions", err);
         throw new DatabaseUnavailableError();
       }
     }
@@ -590,7 +591,8 @@ class TransactionalActionService {
           role: u.role as ActionAssigneeOption["role"],
           organization: u.organization,
         }));
-      } catch {
+      } catch (err) {
+        logServerError("actionService.listAssignableUsers", err);
         throw new DatabaseUnavailableError();
       }
     }
@@ -729,6 +731,7 @@ class TransactionalActionService {
         if (isPrismaUniqueViolation(err)) {
           throw new ActionConflictError("Conflicting write or idempotency violation.");
         }
+        logServerError("actionService.createAction", err);
         throw new DatabaseUnavailableError();
       }
     }
@@ -1028,6 +1031,7 @@ class TransactionalActionService {
         if (isPrismaUniqueViolation(err)) {
           throw new ActionConflictError("Conflicting write or idempotency violation.");
         }
+        logServerError("actionService.updateAction", err);
         throw new DatabaseUnavailableError();
       }
     }
@@ -1222,6 +1226,7 @@ class TransactionalActionService {
         return entries.map(mapPrismaAuditToDto);
       } catch (err) {
         if (isDomainActionError(err)) throw err;
+        logServerError("actionService.getActionAuditTrail", err);
         throw new DatabaseUnavailableError();
       }
     }
@@ -1250,6 +1255,7 @@ class TransactionalActionService {
         );
       } catch (err) {
         if (isDomainActionError(err)) throw err;
+        logServerError("actionService.verifyLedger", err);
         throw new DatabaseUnavailableError();
       }
     }

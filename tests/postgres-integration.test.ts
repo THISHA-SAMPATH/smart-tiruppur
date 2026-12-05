@@ -2086,6 +2086,11 @@ describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against sm
     });
     assert.equal(afterConcurrentVerify.valid, true);
 
+    const defaultBatchMultiPageVerify = await auditVerifyMod.verifyPersistedActionAuditChain();
+    assert.equal(defaultBatchMultiPageVerify.valid, true);
+    assert.equal(defaultBatchMultiPageVerify.checkedCount > 500, true);
+    assert.equal(defaultBatchMultiPageVerify.sequenceGapCount >= 0, true);
+
     // 6. User deletion attempt on an audit author must return 409 and NOT mutate audit rows
     const beforeAuditSnapshot = await prismaMod.prisma.actionAuditEntry.findMany({
       where: { actorUserId: pgRegulator.id },
