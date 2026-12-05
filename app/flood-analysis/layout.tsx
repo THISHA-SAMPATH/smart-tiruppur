@@ -7,4 +7,3 @@ export default async function FloodAnalysisLayout({ children }: { children: Reac
   await requireServerPageAuth({ callbackUrl: "/flood-analysis" });
   return <>{children}</>;
 }
-

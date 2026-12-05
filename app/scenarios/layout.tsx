@@ -7,4 +7,3 @@ export default async function ScenariosLayout({ children }: { children: ReactNod
   await requireServerPageAuth({ callbackUrl: "/scenarios" });
   return <>{children}</>;
 }
-

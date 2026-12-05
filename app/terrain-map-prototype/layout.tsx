@@ -7,4 +7,3 @@ export default async function TerrainMapPrototypeLayout({ children }: { children
   await requireServerPageAuth({ callbackUrl: "/terrain-map-prototype" });
   return <>{children}</>;
 }
-

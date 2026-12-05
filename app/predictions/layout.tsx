@@ -7,4 +7,3 @@ export default async function PredictionsLayout({ children }: { children: ReactN
   await requireServerPageAuth({ callbackUrl: "/predictions" });
   return <>{children}</>;
 }
-

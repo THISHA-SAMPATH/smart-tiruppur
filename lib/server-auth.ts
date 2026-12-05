@@ -57,4 +57,3 @@ export async function requireServerPageAuth(options?: {
 
   return user;
 }
-
