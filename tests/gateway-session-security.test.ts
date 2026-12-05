@@ -596,9 +596,22 @@ describe("Phase 0B.4 Inference Gateway, Session Lifecycle & Deployment Security"
     }
 
     // HMAC bucket key hashing must keep raw IP/email identifiers out of storage keys
-    const keyHash = rateLimitMod.hashRateLimitKey("login_ip", "login_ip:203.0.113.77");
-    assert.ok(keyHash.startsWith("login_ip:"));
-    assert.equal(keyHash.includes("203.0.113.77"), false);
+    // and isolate offline ephemeral mode from dedicated RATE_LIMIT_KEY_SECRET without JWT fallback
+    const prevRateLimitKeySecret = process.env.RATE_LIMIT_KEY_SECRET;
+    try {
+      delete process.env.RATE_LIMIT_KEY_SECRET;
+      const offlineHash = rateLimitMod.hashRateLimitKey("login_ip", "login_ip:203.0.113.77");
+      assert.ok(offlineHash.startsWith("login_ip:"));
+      assert.equal(offlineHash.includes("203.0.113.77"), false);
+
+      process.env.RATE_LIMIT_KEY_SECRET = "gw-dedicated-rate-limit-hmac-secret-32chars!";
+      const keyedHash = rateLimitMod.hashRateLimitKey("login_ip", "login_ip:203.0.113.77");
+      assert.ok(keyedHash.startsWith("login_ip:"));
+      assert.notEqual(keyedHash, offlineHash);
+    } finally {
+      if (prevRateLimitKeySecret === undefined) delete process.env.RATE_LIMIT_KEY_SECRET;
+      else process.env.RATE_LIMIT_KEY_SECRET = prevRateLimitKeySecret;
+    }
 
     // Offline shared limiter fallback enforces exact concurrent cap and window expiry
     const shared = rateLimitMod.createSharedRateLimiter({

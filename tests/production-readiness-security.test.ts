@@ -25,9 +25,12 @@ let adminUsersRoute: AdminUsersRoute;
 let citizenReportsRoute: CitizenReportsRoute;
 
 const TEST_JWT_SECRET = "test-jwt-secret-phase-0d-at-least-32-chars!!";
+const TEST_RATE_LIMIT_KEY_SECRET = "test-rate-limit-hmac-secret-2b21-32-chars!";
 const mutableEnv = process.env as Record<string, string | undefined>;
 const origNodeEnv = mutableEnv.NODE_ENV;
 const origJwtSecret = mutableEnv.JWT_SECRET;
+const origRateLimitKeySecret = mutableEnv.RATE_LIMIT_KEY_SECRET;
+const origLegacyRateLimitSecret = mutableEnv.RATE_LIMIT_SECRET;
 const origDbUrl = mutableEnv.DATABASE_URL;
 const origInferenceUrl = mutableEnv.INFERENCE_INTERNAL_URL;
 
@@ -61,6 +64,7 @@ function makeRequest(
 describe("Phase 0D Production Security & Deployment Readiness", () => {
   before(async () => {
     mutableEnv.JWT_SECRET = TEST_JWT_SECRET;
+    mutableEnv.RATE_LIMIT_KEY_SECRET = TEST_RATE_LIMIT_KEY_SECRET;
     mutableEnv.DATABASE_URL = "";
 
     const projectRoot = process.cwd();
@@ -101,6 +105,10 @@ describe("Phase 0D Production Security & Deployment Readiness", () => {
     else mutableEnv.NODE_ENV = origNodeEnv;
     if (origJwtSecret === undefined) delete mutableEnv.JWT_SECRET;
     else mutableEnv.JWT_SECRET = origJwtSecret;
+    if (origRateLimitKeySecret === undefined) delete mutableEnv.RATE_LIMIT_KEY_SECRET;
+    else mutableEnv.RATE_LIMIT_KEY_SECRET = origRateLimitKeySecret;
+    if (origLegacyRateLimitSecret === undefined) delete mutableEnv.RATE_LIMIT_SECRET;
+    else mutableEnv.RATE_LIMIT_SECRET = origLegacyRateLimitSecret;
     if (origDbUrl === undefined) delete mutableEnv.DATABASE_URL;
     else mutableEnv.DATABASE_URL = origDbUrl;
     if (origInferenceUrl === undefined) delete mutableEnv.INFERENCE_INTERNAL_URL;
@@ -382,6 +390,117 @@ describe("Phase 0D Production Security & Deployment Readiness", () => {
     );
     assert.ok(crossSiteRes);
     assert.equal(crossSiteRes.status, 403);
+  });
+
+  it("6. Requires dedicated RATE_LIMIT_KEY_SECRET in production/DB mode without JWT_SECRET fallback", async () => {
+    const rateLimitMod = await import("../lib/rate-limit");
+    const logoutRoute = await import("../app/api/auth/logout/route");
+
+    const prevEnv = mutableEnv.NODE_ENV;
+    const prevJwt = mutableEnv.JWT_SECRET;
+    const prevRateSecret = mutableEnv.RATE_LIMIT_KEY_SECRET;
+    const prevLegacySecret = mutableEnv.RATE_LIMIT_SECRET;
+    const prevDb = mutableEnv.DATABASE_URL;
+
+    try {
+      // Dedicated secret hash is independent of JWT_SECRET
+      mutableEnv.NODE_ENV = "test";
+      mutableEnv.DATABASE_URL = "";
+      mutableEnv.RATE_LIMIT_KEY_SECRET = TEST_RATE_LIMIT_KEY_SECRET;
+      mutableEnv.JWT_SECRET = TEST_JWT_SECRET;
+      const hashWithJwtA = rateLimitMod.hashRateLimitKey("login_ip", "login_ip:203.0.113.10");
+
+      mutableEnv.JWT_SECRET = "completely-different-jwt-secret-at-least-32-chars!";
+      const hashWithJwtB = rateLimitMod.hashRateLimitKey("login_ip", "login_ip:203.0.113.10");
+      assert.equal(hashWithJwtA, hashWithJwtB);
+
+      // Non-production offline mode (no DB configured) still works with ephemeral key when secret unset
+      delete mutableEnv.RATE_LIMIT_KEY_SECRET;
+      const ephemeralHash = rateLimitMod.hashRateLimitKey("login_ip", "login_ip:203.0.113.10");
+      assert.ok(ephemeralHash.startsWith("login_ip:"));
+      assert.notEqual(ephemeralHash, hashWithJwtA);
+
+      // Even in non-production, configuring PostgreSQL without RATE_LIMIT_KEY_SECRET must fail closed
+      mutableEnv.DATABASE_URL = "postgresql://local:local@127.0.0.1:5432/smart_tiruppur_test";
+      assert.throws(
+        () => rateLimitMod.getRateLimitHmacKey(),
+        (err: unknown) =>
+          err instanceof rateLimitMod.RateLimitConfigError &&
+          err instanceof dbMod.DatabaseUnavailableError,
+      );
+
+      // Production missing, legacy-named, placeholder, short, or low-entropy secrets all fail closed (503)
+      mutableEnv.NODE_ENV = "production";
+      mutableEnv.JWT_SECRET = TEST_JWT_SECRET;
+      mutableEnv.RATE_LIMIT_SECRET = "legacy-secret-should-not-be-used-at-least-32-chars!";
+
+      const adminToken = await authMod.createSessionToken({
+        id: "usr_admin_001",
+        name: "Admin",
+        email: "admin@smarttiruppur.local",
+        role: "ADMIN",
+        industryUnitId: null,
+        organization: null,
+      });
+
+      const invalidSecrets: Array<string | undefined> = [
+        undefined,
+        "",
+        "   ",
+        "your_rate_limit_key_secret_here",
+        "your_jwt_secret_key_here",
+        "changeme",
+        "too-short-secret-under-32",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      ];
+
+      for (const badSecret of invalidSecrets) {
+        if (badSecret === undefined) delete mutableEnv.RATE_LIMIT_KEY_SECRET;
+        else mutableEnv.RATE_LIMIT_KEY_SECRET = badSecret;
+
+        assert.throws(
+          () => rateLimitMod.getRateLimitHmacKey(),
+          (err: unknown) => {
+            if (!(err instanceof rateLimitMod.RateLimitConfigError)) return false;
+            assert.equal(err.message.includes("JWT_SECRET"), false);
+            if (badSecret && badSecret.trim().length >= 8) {
+              assert.equal(err.message.includes(badSecret.trim()), false);
+            }
+            return true;
+          },
+        );
+
+        const meRes = await meRoute.GET(makeRequest("/api/auth/me", { token: adminToken }));
+        assert.equal(meRes.status, 503);
+        const meJson = await meRes.json();
+        assert.equal(JSON.stringify(meJson).includes("RATE_LIMIT"), false);
+        assert.equal(JSON.stringify(meJson).includes("JWT_SECRET"), false);
+
+        const logoutRes = await logoutRoute.POST(
+          makeRequest("/api/auth/logout", { method: "POST", token: adminToken }),
+        );
+        assert.equal(logoutRes.status, 503);
+
+        const loginRes = await loginRoute.POST(
+          makeRequest("/api/auth/login", {
+            method: "POST",
+            body: { email: "admin@smarttiruppur.local", password: "AnyPassword123!" },
+          }),
+        );
+        assert.equal(loginRes.status, 503);
+      }
+    } finally {
+      if (prevEnv === undefined) delete mutableEnv.NODE_ENV;
+      else mutableEnv.NODE_ENV = prevEnv;
+      if (prevJwt === undefined) delete mutableEnv.JWT_SECRET;
+      else mutableEnv.JWT_SECRET = prevJwt;
+      if (prevRateSecret === undefined) delete mutableEnv.RATE_LIMIT_KEY_SECRET;
+      else mutableEnv.RATE_LIMIT_KEY_SECRET = prevRateSecret;
+      if (prevLegacySecret === undefined) delete mutableEnv.RATE_LIMIT_SECRET;
+      else mutableEnv.RATE_LIMIT_SECRET = prevLegacySecret;
+      if (prevDb === undefined) delete mutableEnv.DATABASE_URL;
+      else mutableEnv.DATABASE_URL = prevDb;
+    }
   });
 });
 

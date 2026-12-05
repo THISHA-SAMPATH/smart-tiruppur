@@ -35,10 +35,12 @@ let citizenReportsRoute: CitizenReportsRoute;
 let citizenReportIdRoute: CitizenReportIdRoute;
 
 const TEST_JWT_SECRET = "postgres-integration-test-jwt-secret-32chars!!";
+const TEST_RATE_LIMIT_KEY_SECRET = "postgres-integration-rate-limit-secret-32c!!";
 const RUN_TAG = `p11_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
 const mutableEnv = process.env as Record<string, string | undefined>;
 
 const origJwtSecret = mutableEnv.JWT_SECRET;
+const origRateLimitKeySecret = mutableEnv.RATE_LIMIT_KEY_SECRET;
 const origDatabaseUrl = mutableEnv.DATABASE_URL;
 const origNodeEnv = mutableEnv.NODE_ENV;
 
@@ -177,6 +179,7 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
     verifyDedicatedTestDatabaseEnv();
 
     mutableEnv.JWT_SECRET = TEST_JWT_SECRET;
+    mutableEnv.RATE_LIMIT_KEY_SECRET = TEST_RATE_LIMIT_KEY_SECRET;
 
     const moduleInternals = Module as unknown as {
       _resolveFilename: (
@@ -329,6 +332,8 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
       else mutableEnv.NODE_ENV = origNodeEnv;
       if (origJwtSecret === undefined) delete mutableEnv.JWT_SECRET;
       else mutableEnv.JWT_SECRET = origJwtSecret;
+      if (origRateLimitKeySecret === undefined) delete mutableEnv.RATE_LIMIT_KEY_SECRET;
+      else mutableEnv.RATE_LIMIT_KEY_SECRET = origRateLimitKeySecret;
       if (origDatabaseUrl === undefined) delete mutableEnv.DATABASE_URL;
       else mutableEnv.DATABASE_URL = origDatabaseUrl;
     }
@@ -821,6 +826,7 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
         NODE_ENV: "production",
         DATABASE_URL: "postgresql://outage:outage@127.0.0.1:59999/unavailable?connect_timeout=1",
         JWT_SECRET: TEST_JWT_SECRET,
+        RATE_LIMIT_KEY_SECRET: TEST_RATE_LIMIT_KEY_SECRET,
       },
       encoding: "utf8",
       timeout: 30000,
@@ -1302,10 +1308,18 @@ describe("Phase 2B.2 PostgreSQL Shared Rate Limiting against smart-tiruppur-test
       rateLimitMod.hashRateLimitKey(testScopePrune, "active-key"),
     );
 
-    // Production fail-closed enforcement (returns 503 when DB backing store is unavailable)
+    // Production & DB-configured fail-closed enforcement (missing/invalid RATE_LIMIT_KEY_SECRET or missing DB returns 503)
     const prevEnv = mutableEnv.NODE_ENV;
     const prevDb = mutableEnv.DATABASE_URL;
+    const prevRateSecret = mutableEnv.RATE_LIMIT_KEY_SECRET;
     try {
+      delete mutableEnv.RATE_LIMIT_KEY_SECRET;
+      await assert.rejects(
+        () => expiryLimiter.consume("missing-secret-key", t0),
+        (err: unknown) => err instanceof rateLimitMod.RateLimitConfigError,
+      );
+
+      mutableEnv.RATE_LIMIT_KEY_SECRET = TEST_RATE_LIMIT_KEY_SECRET;
       mutableEnv.NODE_ENV = "production";
       mutableEnv.DATABASE_URL = "";
       const failClosedMe = await meRoute.GET(makeNextRequest("/api/auth/me"));
@@ -1314,6 +1328,8 @@ describe("Phase 2B.2 PostgreSQL Shared Rate Limiting against smart-tiruppur-test
       if (prevEnv === undefined) delete mutableEnv.NODE_ENV;
       else mutableEnv.NODE_ENV = prevEnv;
       mutableEnv.DATABASE_URL = prevDb;
+      if (prevRateSecret === undefined) delete mutableEnv.RATE_LIMIT_KEY_SECRET;
+      else mutableEnv.RATE_LIMIT_KEY_SECRET = prevRateSecret;
     }
   });
 });

@@ -18,7 +18,7 @@ const SENSITIVE_PATTERNS = [
   /\bSELECT\b.*\bFROM\b/i,
   /PrismaClient/i,
   /\.tsbuildinfo|node_modules[\\/]|stack/i,
-  /JWT_SECRET|DATABASE_URL/i,
+  /JWT_SECRET|RATE_LIMIT_KEY_SECRET|DATABASE_URL/i,
 ];
 
 function assertNoInternalDetails(text: string) {

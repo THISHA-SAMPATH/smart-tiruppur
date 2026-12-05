@@ -22,8 +22,9 @@ if (!fs.existsSync(buildIdPath)) {
 
 await verifyDedicatedTestDatabaseConnection();
 
-// Ephemeral per-run JWT secret passed strictly via child server memory/env (never logged or saved).
+// Ephemeral per-run secrets passed strictly via child server memory/env (never logged or saved).
 const ephemeralJwtSecret = crypto.randomBytes(48).toString("hex");
+const ephemeralRateLimitKeySecret = crypto.randomBytes(48).toString("hex");
 const nextBin = path.join(rootDir, "node_modules", "next", "dist", "bin", "next");
 
 const server = spawn(process.execPath, [nextBin, "start", "-p", "3100", "-H", "localhost"], {
@@ -32,6 +33,7 @@ const server = spawn(process.execPath, [nextBin, "start", "-p", "3100", "-H", "l
     ...process.env,
     NODE_ENV: "production",
     JWT_SECRET: ephemeralJwtSecret,
+    RATE_LIMIT_KEY_SECRET: ephemeralRateLimitKeySecret,
   },
   stdio: "inherit",
 });
