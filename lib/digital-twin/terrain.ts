@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { TerrainGrid, LayerBuilderContext } from "./types";
+import { GeographicBounds, TerrainGrid, TerrainSourceType, LayerBuilderContext } from "./types";
 import {
   elevationMetersToWorldY,
   getVerticalExaggeration,
@@ -9,11 +9,28 @@ import {
   vector3DToGeo,
 } from "../geo/projection";
 
+export const TERRAIN_PLANE_WIDTH = 140;
+export const TERRAIN_PLANE_DEPTH = 140;
+export const TERRAIN_PLANE_SEGMENTS = 120;
+
+export function getTerrainCanvasBounds(): GeographicBounds {
+  const sw = vector3DToGeo(-TERRAIN_PLANE_WIDTH / 2, TERRAIN_PLANE_DEPTH / 2);
+  const ne = vector3DToGeo(TERRAIN_PLANE_WIDTH / 2, -TERRAIN_PLANE_DEPTH / 2);
+  return {
+    minLat: sw.lat,
+    maxLat: ne.lat,
+    minLon: sw.lon,
+    maxLon: ne.lon,
+  };
+}
+
 export interface TerrainBuilderResult {
   terrainGroup: THREE.Group;
   contourGroup: THREE.Group;
   terrainMesh: THREE.Mesh;
   terrainGrid: TerrainGrid;
+  sourceType: TerrainSourceType;
+  nodataVertexCount: number;
 }
 
 /**
@@ -88,12 +105,21 @@ export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResul
   contourGroup.name = "Layer_Contours";
 
   const activeGrid = ctx.terrainGrid || createProceduralTerrainGrid();
+  const verticalExaggeration = getVerticalExaggeration();
 
-  const terrainWidth = 140;
-  const terrainDepth = 140;
-  const terrainSegs = 120;
-  const geometry = new THREE.PlaneGeometry(terrainWidth, terrainDepth, terrainSegs, terrainSegs);
+  const geometry = new THREE.PlaneGeometry(
+    TERRAIN_PLANE_WIDTH,
+    TERRAIN_PLANE_DEPTH,
+    TERRAIN_PLANE_SEGMENTS,
+    TERRAIN_PLANE_SEGMENTS,
+  );
   geometry.rotateX(-Math.PI / 2);
+
+  const fallbackVoidY =
+    activeGrid.sourceType === "REAL"
+      ? elevationMetersToWorldY(activeGrid.minElevation, verticalExaggeration)
+      : 0;
+  let nodataVertexCount = 0;
 
   const posAttr = geometry.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
@@ -101,8 +127,19 @@ export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResul
     const z = posAttr.getZ(i);
     const { lat, lon } = vector3DToGeo(x, z);
 
-    const elev = sampleGridElevation(lat, lon, activeGrid);
-    posAttr.setY(i, elev);
+    if (activeGrid.sourceType === "REAL") {
+      // Never mix synthetic procedural hills into a REAL DEM mesh on NoData/out-of-bounds.
+      const realMeters = sampleTerrainGridMeters(lat, lon, activeGrid);
+      if (realMeters === null) {
+        nodataVertexCount++;
+        posAttr.setY(i, fallbackVoidY);
+      } else {
+        posAttr.setY(i, elevationMetersToWorldY(realMeters, verticalExaggeration));
+      }
+    } else {
+      const elev = sampleGridElevation(lat, lon, activeGrid, verticalExaggeration);
+      posAttr.setY(i, elev);
+    }
   }
   geometry.computeVertexNormals();
 
@@ -116,6 +153,12 @@ export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResul
   terrainMesh.castShadow = true;
   terrainMesh.receiveShadow = true;
   terrainMesh.name = "Terrain_Surface_Mesh";
+  terrainMesh.userData = {
+    type: "terrain",
+    sourceType: activeGrid.sourceType,
+    datasetName: activeGrid.datasetName,
+    nodataVertexCount,
+  };
 
   terrainGroup.add(terrainMesh);
   ctx.interactiveObjects.push(terrainMesh);
@@ -136,5 +179,7 @@ export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResul
     contourGroup,
     terrainMesh,
     terrainGrid: activeGrid,
+    sourceType: activeGrid.sourceType,
+    nodataVertexCount,
   };
 }

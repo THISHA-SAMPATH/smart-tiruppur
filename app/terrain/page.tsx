@@ -10,6 +10,7 @@ import type {
   UserRoleOverlay,
 } from "@/components/Terrain3DViewer";
 import { geoTo3D } from "@/lib/geo/projection";
+import type { TerrainSourceSummary } from "@/lib/digital-twin/dem-grid";
 
 const Terrain3DViewer = dynamic(
   () => import("@/components/Terrain3DViewer"),
@@ -115,6 +116,7 @@ export default function Terrain3DPage() {
   const [steriBaseline, setSteriBaseline] = useState<SteriCityOverview | null>(null);
   const [steriUnavailable, setSteriUnavailable] = useState(false);
   const [compareWithBaseline, setCompareWithBaseline] = useState(false);
+  const [terrainProvenance, setTerrainProvenance] = useState<TerrainSourceSummary | null>(null);
 
   // Focus Position for Camera Lerp
   const [focusPosition, setFocusPosition] = useState<{ x: number; y: number; z: number } | null>(null);
@@ -623,6 +625,7 @@ export default function Terrain3DPage() {
             focusPosition={focusPosition}
             steriOverview={steriOverview}
             steriBaseline={compareWithBaseline ? steriBaseline : null}
+            onTerrainSourceChange={setTerrainProvenance}
             onSelectNode={setSelectedNode}
             onExitTrace={() => {
               handleSelectTask("EXPLORE");
@@ -693,6 +696,7 @@ export default function Terrain3DPage() {
                 compareWithBaseline={compareWithBaseline}
                 onChangeCompareWithBaseline={setCompareWithBaseline}
                 steriDataUnavailable={steriUnavailable}
+                terrainProvenance={terrainProvenance}
                 onClose={() => setActiveRailTab(null)}
               />
 
@@ -714,7 +718,10 @@ export default function Terrain3DPage() {
                   )}
 
                   {activeRailTab === "provenance" && (
-                    <DataModelProvenancePanel steriOverview={steriOverview} />
+                    <DataModelProvenancePanel
+                      steriOverview={steriOverview}
+                      terrainProvenance={terrainProvenance}
+                    />
                   )}
                 </div>
               </div>

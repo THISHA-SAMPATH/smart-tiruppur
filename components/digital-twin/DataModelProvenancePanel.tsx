@@ -2,6 +2,7 @@
 
 import React from "react";
 import type { SteriCityOverview } from "@/lib/steri/types";
+import type { TerrainSourceSummary } from "@/lib/digital-twin/dem-grid";
 import SourceBadge, { SourceType } from "@/components/provenance/SourceBadge";
 
 type ProvenanceType = SourceType;
@@ -15,12 +16,23 @@ interface ProvenanceRow {
 
 interface DataModelProvenancePanelProps {
   steriOverview: SteriCityOverview | null;
+  terrainProvenance?: TerrainSourceSummary | null;
 }
 
-export default function DataModelProvenancePanel({ steriOverview }: DataModelProvenancePanelProps) {
+export default function DataModelProvenancePanel({ steriOverview, terrainProvenance }: DataModelProvenancePanelProps) {
   const complaintProvenance = steriOverview?.units[0]?.componentProvenance.complaintIntensity;
+  const isRealDem = terrainProvenance?.sourceType === "REAL";
   const rows: ProvenanceRow[] = [
-    { component: "Terrain", type: "MODELLED", source: "Existing procedural elevation model / loaded terrain grid where available.", limitation: "Procedural fallback is not a surveyed DEM." },
+    {
+      component: "Terrain",
+      type: isRealDem ? "MEASURED" : "MODELLED",
+      source: isRealDem
+        ? `${terrainProvenance.datasetName} (${terrainProvenance.surfaceModelLabel}, ${terrainProvenance.verticalDatumLabel}).`
+        : "Synthetic procedural elevation fallback model.",
+      limitation: isRealDem
+        ? terrainProvenance.limitation
+        : "Procedural fallback is synthetic modelled elevation, not real DEM data.",
+    },
     { component: "Noyyal River", type: "HISTORICAL", source: "Existing OpenStreetMap Noyyal River GeoJSON.", limitation: "Geometry only; not water-quality monitoring." },
     { component: "Roads", type: "HISTORICAL", source: "Existing TNGIS road GeoJSON.", limitation: "GIS geometry only." },
     { component: "Buildings", type: "HISTORICAL", source: "Existing OpenStreetMap building footprints.", limitation: "No occupancy or population is inferred." },

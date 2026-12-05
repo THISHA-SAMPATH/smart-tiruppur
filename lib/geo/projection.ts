@@ -219,6 +219,70 @@ export function sampleTerrainGridMeters(
   return interpolated;
 }
 
+export interface TerrainElevationInspection {
+  available: boolean;
+  elevationMeters: number | null;
+  exactElevationMeters: number | null;
+  worldY: number | null;
+  sourceType: "REAL" | "PROCEDURAL_FALLBACK" | "UNAVAILABLE";
+  datasetName?: string;
+  nodata: boolean;
+}
+
+/**
+ * Samples terrain elevation in metres ASL and Three.js world Y without silently
+ * substituting synthetic procedural values into a REAL TerrainGrid on NoData or out-of-bounds.
+ */
+export function inspectTerrainElevation(
+  lat: number,
+  lon: number,
+  grid?: TerrainGrid | null,
+  verticalExaggeration: number = activeVerticalExaggeration,
+): TerrainElevationInspection {
+  assertValidLatitude(lat);
+  assertValidLongitude(lon);
+  assertValidVerticalExaggeration(verticalExaggeration);
+
+  const targetGrid = grid !== undefined ? grid : activeTerrainGrid;
+  if (targetGrid && targetGrid.sourceType === "REAL") {
+    const gridMeters = sampleTerrainGridMeters(lat, lon, targetGrid);
+    if (gridMeters === null) {
+      return {
+        available: false,
+        elevationMeters: null,
+        exactElevationMeters: null,
+        worldY: null,
+        sourceType: "UNAVAILABLE",
+        datasetName: targetGrid.datasetName,
+        nodata: true,
+      };
+    }
+
+    const worldY = elevationMetersToWorldY(gridMeters, verticalExaggeration);
+    return {
+      available: true,
+      elevationMeters: Math.round(worldYToElevationMeters(worldY, verticalExaggeration)),
+      exactElevationMeters: gridMeters,
+      worldY,
+      sourceType: "REAL",
+      datasetName: targetGrid.datasetName,
+      nodata: false,
+    };
+  }
+
+  const procMeters = sampleProceduralElevationMeters(lat, lon);
+  const worldY = elevationMetersToWorldY(procMeters, verticalExaggeration);
+  return {
+    available: true,
+    elevationMeters: Math.round(worldYToElevationMeters(worldY, verticalExaggeration)),
+    exactElevationMeters: procMeters,
+    worldY,
+    sourceType: "PROCEDURAL_FALLBACK",
+    datasetName: targetGrid?.datasetName ?? "Tiruppur Synthetic Topographic Model (Fallback, m ASL)",
+    nodata: false,
+  };
+}
+
 /**
  * Returns authoritative (if active REAL TerrainGrid covers coordinate) or procedural elevation in meters ASL.
  */

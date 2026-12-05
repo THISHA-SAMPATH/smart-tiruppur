@@ -1,5 +1,9 @@
-import type { GeographicBounds, TerrainGrid } from "./types";
-import { MAX_VALID_ELEVATION_METERS, MIN_VALID_ELEVATION_METERS } from "../geo/projection";
+import type { GeographicBounds, TerrainGrid, TerrainSourceType } from "./types";
+import {
+  MAX_VALID_ELEVATION_METERS,
+  MIN_VALID_ELEVATION_METERS,
+  vector3DToGeo,
+} from "../geo/projection";
 
 export interface ParseTerrainGridOptions {
   /**
@@ -225,4 +229,135 @@ export function summarizeTerrainGrid(grid: TerrainGrid): TerrainGridValidationSu
     bounds: grid.bounds,
     sourceType: grid.sourceType,
   };
+}
+
+export interface TerrainSourceSummary {
+  sourceType: TerrainSourceType;
+  badgeType: "MEASURED" | "MODELLED";
+  shortLabel: string;
+  datasetName: string;
+  resolutionLabel: string;
+  surfaceModelLabel: string;
+  verticalDatumLabel: string;
+  limitation: string;
+  nodataCount: number;
+}
+
+export function describeTerrainSource(grid?: TerrainGrid | null): TerrainSourceSummary {
+  if (grid && grid.sourceType === "REAL") {
+    const arcSec = grid.metadata?.gridResolutionArcSec;
+    const spacingLat = grid.metadata?.approxGroundSpacingMeters?.northSouth;
+    const resLabel =
+      typeof arcSec === "number" && typeof spacingLat === "number"
+        ? `${arcSec}-arc-sec (~${Math.round(spacingLat)} m)`
+        : "3-arc-sec (~92 m)";
+    return {
+      sourceType: "REAL",
+      badgeType: "MEASURED",
+      shortLabel: `Copernicus GLO-30 DSM (${resLabel})`,
+      datasetName:
+        grid.datasetName || "Copernicus DEM GLO-30 (Tiruppur Basin 3-arc-sec Grid, m ASL)",
+      resolutionLabel: resLabel,
+      surfaceModelLabel: "Digital Surface Model (DSM)",
+      verticalDatumLabel: String(grid.metadata?.verticalDatum || "EPSG:3855 (EGM2008 m ASL)"),
+      limitation:
+        "Copernicus GLO-30 is a radar Digital Surface Model (includes buildings and tree canopy, not a bare-earth DTM).",
+      nodataCount: Number(grid.metadata?.validatedNodataCount ?? grid.metadata?.nodataCount ?? 0),
+    };
+  }
+
+  return {
+    sourceType: "PROCEDURAL_FALLBACK",
+    badgeType: "MODELLED",
+    shortLabel: "Synthetic Procedural Fallback",
+    datasetName:
+      grid?.datasetName || "Tiruppur Synthetic Topographic Model (Fallback, m ASL)",
+    resolutionLabel: "Mathematical fallback surface",
+    surfaceModelLabel: "Synthetic Procedural Fallback (Not a real DEM)",
+    verticalDatumLabel: "Nominal 288 m local fallback datum",
+    limitation: "Procedural fallback is synthetic modelled elevation, not Copernicus DEM observations.",
+    nodataCount: 0,
+  };
+}
+
+let cachedRealTerrainGrid: TerrainGrid | null = null;
+let cachedRealTerrainGridPromise: Promise<TerrainGrid | null> | null = null;
+
+export function clearCachedRealTerrainGrid(): void {
+  cachedRealTerrainGrid = null;
+  cachedRealTerrainGridPromise = null;
+}
+
+export function getCachedRealTerrainGrid(): TerrainGrid | null {
+  return cachedRealTerrainGrid;
+}
+
+export interface LoadRealTerrainGridOptions {
+  endpoint?: string;
+  fetcher?: typeof fetch;
+  forceReload?: boolean;
+  allowNoData?: boolean;
+  requiredBounds?: GeographicBounds;
+}
+
+function getDefaultTiruppurCanvasBounds(): GeographicBounds {
+  const sw = vector3DToGeo(-70, 70);
+  const ne = vector3DToGeo(70, -70);
+  return { minLat: sw.lat, maxLat: ne.lat, minLon: sw.lon, maxLon: ne.lon };
+}
+
+/**
+ * Loads, validates, and caches the validated Copernicus GLO-30 TerrainGrid once per session
+ * so repeated renders and mode switches avoid re-fetching or re-parsing the DEM payload.
+ * Returns null cleanly when unavailable so callers can enter an explicit fallback policy.
+ */
+export async function loadRealTiruppurTerrainGrid(
+  options: LoadRealTerrainGridOptions = {},
+): Promise<TerrainGrid | null> {
+  const endpoint = options.endpoint ?? "/api/terrain/dem";
+  const fetcher = options.fetcher ?? globalThis.fetch;
+
+  if (!options.forceReload) {
+    if (cachedRealTerrainGrid) {
+      return cachedRealTerrainGrid;
+    }
+    if (cachedRealTerrainGridPromise) {
+      return cachedRealTerrainGridPromise;
+    }
+  }
+
+  if (typeof fetcher !== "function") {
+    return null;
+  }
+
+  const requiredBounds = options.requiredBounds ?? getDefaultTiruppurCanvasBounds();
+
+  let currentPromise: Promise<TerrainGrid | null> | null = null;
+  const runLoad = async (): Promise<TerrainGrid | null> => {
+    try {
+      const response = await fetcher(endpoint, { credentials: "same-origin" });
+      if (!response.ok) {
+        return null;
+      }
+      const payload = await response.json();
+      const validated = parseValidatedTerrainGrid(payload, {
+        allowNoData: options.allowNoData ?? false,
+      });
+      if (!terrainGridCoversBounds(validated, requiredBounds)) {
+        return null;
+      }
+      cachedRealTerrainGrid = validated;
+      return validated;
+    } catch {
+      return null;
+    } finally {
+      if (cachedRealTerrainGridPromise === currentPromise) {
+        cachedRealTerrainGridPromise = null;
+      }
+    }
+  };
+
+  currentPromise = runLoad();
+  cachedRealTerrainGridPromise = currentPromise;
+  return currentPromise;
 }
