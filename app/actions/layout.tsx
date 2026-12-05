@@ -7,4 +7,3 @@ export default async function ActionsLayout({ children }: { children: ReactNode 
   await requireServerPageAuth({ callbackUrl: "/actions" });
   return <>{children}</>;
 }
-

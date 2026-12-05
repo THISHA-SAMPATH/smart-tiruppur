@@ -7,4 +7,3 @@ export default async function SteriLayout({ children }: { children: ReactNode })
   await requireServerPageAuth({ callbackUrl: "/steri" });
   return <>{children}</>;
 }
-

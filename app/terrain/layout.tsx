@@ -7,4 +7,3 @@ export default async function TerrainLayout({ children }: { children: ReactNode 
   await requireServerPageAuth({ callbackUrl: "/terrain" });
   return <>{children}</>;
 }
-

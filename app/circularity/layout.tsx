@@ -7,4 +7,3 @@ export default async function CircularityLayout({ children }: { children: ReactN
   await requireServerPageAuth({ callbackUrl: "/circularity" });
   return <>{children}</>;
 }
-
