@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   if (originError) return originError;
 
   const clientIp = getClientIp(request);
-  const ipLimit = applyRateLimit(loginIpLimiter, `login_ip:${clientIp}`);
+  const ipLimit = await applyRateLimit(loginIpLimiter, `login_ip:${clientIp}`);
   if (ipLimit) return ipLimit;
 
   const parsedBody = await parseJsonBody(request, 8 * 1024);
@@ -53,22 +53,30 @@ export async function POST(request: Request) {
 
     const accountKey = `login_acct:${clientIp}:${normalizedEmail}`;
     const globalEmailKey = `login_email:${normalizedEmail}`;
-    const accountCheck = loginAccountFailureLimiter.check(accountKey);
+    const [accountCheck, globalEmailCheck] = await Promise.all([
+      loginAccountFailureLimiter.check(accountKey),
+      loginGlobalEmailFailureLimiter.check(globalEmailKey),
+    ]);
     if (!accountCheck.allowed) {
       return rateLimitExceededResponse(accountCheck.retryAfterSeconds);
     }
-    const globalEmailCheck = loginGlobalEmailFailureLimiter.check(globalEmailKey);
     if (!globalEmailCheck.allowed) {
       return rateLimitExceededResponse(globalEmailCheck.retryAfterSeconds);
     }
+
+    const recordFailedAttempt = async () => {
+      await Promise.all([
+        loginAccountFailureLimiter.consume(accountKey),
+        loginGlobalEmailFailureLimiter.consume(globalEmailKey),
+      ]);
+    };
 
     const user = await db.user.findUnique({
       where: { email: normalizedEmail },
     });
 
     if (!user) {
-      loginAccountFailureLimiter.consume(accountKey);
-      loginGlobalEmailFailureLimiter.consume(globalEmailKey);
+      await recordFailedAttempt();
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 },
@@ -76,8 +84,7 @@ export async function POST(request: Request) {
     }
 
     if (!user.active) {
-      loginAccountFailureLimiter.consume(accountKey);
-      loginGlobalEmailFailureLimiter.consume(globalEmailKey);
+      await recordFailedAttempt();
       return NextResponse.json(
         { error: "This user account has been deactivated." },
         { status: 403 },
@@ -86,16 +93,17 @@ export async function POST(request: Request) {
 
     const isMatch = await comparePassword(rawPassword, user.passwordHash);
     if (!isMatch) {
-      loginAccountFailureLimiter.consume(accountKey);
-      loginGlobalEmailFailureLimiter.consume(globalEmailKey);
+      await recordFailedAttempt();
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 },
       );
     }
 
-    loginAccountFailureLimiter.resetKey(accountKey);
-    loginGlobalEmailFailureLimiter.resetKey(globalEmailKey);
+    await Promise.all([
+      loginAccountFailureLimiter.resetKey(accountKey),
+      loginGlobalEmailFailureLimiter.resetKey(globalEmailKey),
+    ]);
 
     const userPayload = {
       id: user.id,

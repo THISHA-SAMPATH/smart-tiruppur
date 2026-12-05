@@ -226,12 +226,10 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
     const applied = new Set(migrations.map((m) => m.migration_name));
     assert.equal(applied.has("20260910234500_init_postgresql"), true);
     assert.equal(applied.has("20261007195000_alert_ledger"), true);
+    assert.equal(applied.has("20261204224000_phase2a_schema_hardening"), true);
+    assert.equal(applied.has("20261205080000_phase2b2_shared_rate_limiting"), true);
 
-    securityMod.loginIpLimiter.clear();
-    securityMod.loginAccountFailureLimiter.clear();
-    securityMod.loginGlobalEmailFailureLimiter.clear();
-    securityMod.citizenReportWriteLimiter.clear();
-    securityMod.apiGeneralLimiter.clear();
+    await securityMod.clearAllRateLimitersForTest();
 
     // Seed an isolated Admin and Regulator for this test run only
     const sharedHash = await passwordMod.hashPassword("IntegrationPass2026!");
@@ -281,6 +279,9 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
     let cleanupError: unknown = null;
     try {
       if (prismaMod?.prisma) {
+        if (securityMod) {
+          await securityMod.clearAllRateLimitersForTest();
+        }
         if (createdReportIds.length > 0) {
           await prismaMod.prisma.citizenReport.deleteMany({
             where: { id: { in: createdReportIds } },
@@ -1176,6 +1177,143 @@ describe("Phase 2A Initial Admin Bootstrap against smart-tiruppur-test", () => {
           where: { id: { in: createdIds } },
         });
       }
+    }
+  });
+});
+
+describe("Phase 2B.2 PostgreSQL Shared Rate Limiting against smart-tiruppur-test", () => {
+  const testScopeBurst = `phase2b2_pg_test_burst_${RUN_TAG}`;
+  const testScopeExpiry = `phase2b2_pg_test_expiry_${RUN_TAG}`;
+  const testScopePrune = `phase2b2_pg_test_prune_${RUN_TAG}`;
+
+  after(async () => {
+    try {
+      if (prismaMod?.prisma) {
+        await prismaMod.prisma.rateLimitBucket.deleteMany({
+          where: { scope: { in: [testScopeBurst, testScopeExpiry, testScopePrune] } },
+        });
+        if (securityMod) {
+          await securityMod.clearAllRateLimitersForTest();
+        }
+      }
+    } finally {
+      if (prismaMod?.prisma) {
+        await prismaMod.prisma.$disconnect();
+      }
+    }
+  });
+
+  it("13. Verifies RateLimitBucket schema and expiration indexes exist", async () => {
+    const indexes = await prismaMod.prisma.$queryRaw<Array<{ indexname: string }>>`
+      SELECT indexname
+      FROM pg_indexes
+      WHERE schemaname = 'public' AND tablename = 'RateLimitBucket'
+    `;
+    const names = new Set(indexes.map((row) => row.indexname));
+    assert.equal(names.has("RateLimitBucket_pkey"), true);
+    assert.equal(names.has("RateLimitBucket_resetAt_idx"), true);
+    assert.equal(names.has("RateLimitBucket_scope_resetAt_idx"), true);
+  });
+
+  it("14. Shares atomic rate-limit state across independent instances without storing raw keys", async () => {
+    const rateLimitMod = await import("../lib/rate-limit");
+    const instanceA = rateLimitMod.createSharedRateLimiter({
+      scope: testScopeBurst,
+      windowMs: 60_000,
+      maxRequests: 5,
+    });
+    const instanceB = rateLimitMod.createSharedRateLimiter({
+      scope: testScopeBurst,
+      windowMs: 60_000,
+      maxRequests: 5,
+    });
+
+    const targetKey = `login_ip:198.51.100.250:${RUN_TAG}`;
+    const otherKey = `login_ip:198.51.100.251:${RUN_TAG}`;
+
+    // Simulate simultaneous requests arriving across two stateless instances (kept within Supabase 15-conn session pool limit)
+    const now = Date.now();
+    const wave1 = await Promise.all([
+      ...Array.from({ length: 3 }, () => instanceA.consume(targetKey, now)),
+      ...Array.from({ length: 3 }, () => instanceB.consume(targetKey, now)),
+    ]);
+    const wave2 = await Promise.all([
+      ...Array.from({ length: 3 }, () => instanceA.consume(targetKey, now + 10)),
+      ...Array.from({ length: 3 }, () => instanceB.consume(targetKey, now + 10)),
+    ]);
+    const results = [...wave1, ...wave2];
+
+    assert.equal(results.filter((r) => r.allowed).length, 5);
+    assert.equal(results.filter((r) => !r.allowed).length, 7);
+    for (const blocked of results.filter((r) => !r.allowed)) {
+      assert.ok(blocked.retryAfterSeconds >= 1);
+    }
+
+    // Stored bucket must use HMAC keyHash and never retain raw IP/identifier plaintext
+    const storedRows = await prismaMod.prisma.rateLimitBucket.findMany({
+      where: { scope: testScopeBurst },
+    });
+    assert.equal(storedRows.length, 1);
+    assert.equal(storedRows[0].count, 6);
+    assert.equal(storedRows[0].keyHash.includes("198.51.100.250"), false);
+
+    // Distinct key must remain unaffected across both instances
+    const unaffectedCheck = await instanceB.check(otherKey, now);
+    assert.equal(unaffectedCheck.allowed, true);
+    assert.equal(unaffectedCheck.remaining, 5);
+  });
+
+  it("15. Resets expired windows, prunes stale buckets, and fails closed when DB config is missing in production", async () => {
+    const rateLimitMod = await import("../lib/rate-limit");
+    const expiryLimiter = rateLimitMod.createSharedRateLimiter({
+      scope: testScopeExpiry,
+      windowMs: 5_000,
+      maxRequests: 2,
+    });
+    const pruneLimiter = rateLimitMod.createSharedRateLimiter({
+      scope: testScopePrune,
+      windowMs: 5_000,
+      maxRequests: 2,
+    });
+
+    const t0 = Date.now();
+    assert.equal((await expiryLimiter.consume("window-key", t0)).allowed, true);
+    assert.equal((await expiryLimiter.consume("window-key", t0 + 100)).allowed, true);
+    const blocked = await expiryLimiter.consume("window-key", t0 + 200);
+    assert.equal(blocked.allowed, false);
+    assert.ok(blocked.retryAfterSeconds >= 1);
+
+    // Once window expires, counter resets atomically to 1
+    const afterExpiry = await expiryLimiter.consume("window-key", t0 + 6_000);
+    assert.equal(afterExpiry.allowed, true);
+    assert.equal(afterExpiry.remaining, 1);
+
+    // Active vs expired bucket pruning
+    await pruneLimiter.consume("stale-key", t0 - 20_000);
+    await pruneLimiter.consume("active-key", t0 + 60_000);
+    await rateLimitMod.pruneExpiredRateLimitBuckets(t0);
+
+    const remainingPruneBuckets = await prismaMod.prisma.rateLimitBucket.findMany({
+      where: { scope: testScopePrune },
+    });
+    assert.equal(remainingPruneBuckets.length, 1);
+    assert.equal(
+      remainingPruneBuckets[0].keyHash,
+      rateLimitMod.hashRateLimitKey(testScopePrune, "active-key"),
+    );
+
+    // Production fail-closed enforcement (returns 503 when DB backing store is unavailable)
+    const prevEnv = mutableEnv.NODE_ENV;
+    const prevDb = mutableEnv.DATABASE_URL;
+    try {
+      mutableEnv.NODE_ENV = "production";
+      mutableEnv.DATABASE_URL = "";
+      const failClosedMe = await meRoute.GET(makeNextRequest("/api/auth/me"));
+      assert.equal(failClosedMe.status, 503);
+    } finally {
+      if (prevEnv === undefined) delete mutableEnv.NODE_ENV;
+      else mutableEnv.NODE_ENV = prevEnv;
+      mutableEnv.DATABASE_URL = prevDb;
     }
   });
 });

@@ -29,7 +29,7 @@ export async function PATCH(
   const auth = await requireApiAuth(request, ["REGULATOR", "ADMIN"]);
   if (!auth.ok) return auth.response;
 
-  const limit = applyRateLimit(apiGeneralLimiter, `citizen_report_patch:${auth.user.id}`);
+  const limit = await applyRateLimit(apiGeneralLimiter, `citizen_report_patch:${auth.user.id}`);
   if (limit) return limit;
 
   const resolvedParams = await params;

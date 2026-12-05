@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
   const auth = await requireApiAuth(request, ["ADMIN", "REGULATOR", "GROUNDWATER_OFFICER"]);
   if (!auth.ok) return auth.response;
 
-  const limit = applyRateLimit(apiGeneralLimiter, `actions_get:${auth.user.id}`);
+  const limit = await applyRateLimit(apiGeneralLimiter, `actions_get:${auth.user.id}`);
   if (limit) return limit;
 
   try {
@@ -52,7 +52,7 @@ export async function PATCH(request: NextRequest) {
   const auth = await requireApiAuth(request, ["ADMIN", "REGULATOR"]);
   if (!auth.ok) return auth.response;
 
-  const limit = applyRateLimit(apiGeneralLimiter, `actions_patch:${auth.user.id}`);
+  const limit = await applyRateLimit(apiGeneralLimiter, `actions_patch:${auth.user.id}`);
   if (limit) return limit;
 
   const parsedBody = await parseJsonBody(request, 16 * 1024);

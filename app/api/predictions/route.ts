@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
   const auth = await requireApiAuth(request, ["ADMIN", "REGULATOR", "GROUNDWATER_OFFICER"]);
   if (!auth.ok) return auth.response;
 
-  const limit = applyRateLimit(apiGeneralLimiter, `predictions_get:${auth.user.id}`);
+  const limit = await applyRateLimit(apiGeneralLimiter, `predictions_get:${auth.user.id}`);
   if (limit) return limit;
 
   try {

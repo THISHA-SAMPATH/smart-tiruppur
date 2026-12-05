@@ -26,7 +26,7 @@ export async function PATCH(
   const auth = await requireApiAuth(request, ["ADMIN"]);
   if (!auth.ok) return auth.response;
 
-  const limit = applyRateLimit(apiGeneralLimiter, `admin_user_patch:${auth.user.id}`);
+  const limit = await applyRateLimit(apiGeneralLimiter, `admin_user_patch:${auth.user.id}`);
   if (limit) return limit;
 
   const resolvedParams = await params;
@@ -159,7 +159,7 @@ export async function DELETE(
   const auth = await requireApiAuth(request, ["ADMIN"]);
   if (!auth.ok) return auth.response;
 
-  const limit = applyRateLimit(apiGeneralLimiter, `admin_user_delete:${auth.user.id}`);
+  const limit = await applyRateLimit(apiGeneralLimiter, `admin_user_delete:${auth.user.id}`);
   if (limit) return limit;
 
   try {

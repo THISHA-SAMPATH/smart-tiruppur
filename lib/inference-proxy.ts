@@ -53,7 +53,7 @@ export async function handleInferenceProxy(
   const auth = await requireApiAuth(request, ALLOWED_INFERENCE_ROLES);
   if (!auth.ok) return auth.response;
 
-  const limit = applyRateLimit(apiGeneralLimiter, `inference_proxy:${auth.user.id}`);
+  const limit = await applyRateLimit(apiGeneralLimiter, `inference_proxy:${auth.user.id}`);
   if (limit) return limit;
 
   const segments = Array.isArray(pathSegments) ? pathSegments : [];

@@ -6,7 +6,7 @@ import {
   verifySessionToken,
 } from "./auth";
 import { DatabaseUnavailableError, db, type Role, type User } from "./db";
-import { createRateLimiter, type RateLimiter } from "./rate-limit";
+import { createSharedRateLimiter, type SharedRateLimiter } from "./rate-limit";
 
 export interface AuthenticatedServerUser {
   id: string;
@@ -25,31 +25,60 @@ export const ALL_VALID_ROLES: readonly Role[] = [
   "CITIZEN",
 ];
 
-// Shared rate limiters for API endpoints (resettable in automated tests)
-export const loginIpLimiter = createRateLimiter({
+// Shared PostgreSQL-backed rate limiters for API endpoints (resettable in non-prod tests)
+export const loginIpLimiter = createSharedRateLimiter({
+  scope: "login_ip",
   windowMs: 15 * 60 * 1000,
   maxRequests: 25,
 });
 
-export const loginAccountFailureLimiter = createRateLimiter({
+export const loginAccountFailureLimiter = createSharedRateLimiter({
+  scope: "login_acct",
   windowMs: 15 * 60 * 1000,
   maxRequests: 5,
 });
 
-export const loginGlobalEmailFailureLimiter = createRateLimiter({
+export const loginGlobalEmailFailureLimiter = createSharedRateLimiter({
+  scope: "login_email",
   windowMs: 15 * 60 * 1000,
   maxRequests: 10,
 });
 
-export const citizenReportWriteLimiter = createRateLimiter({
+export const authMeLimiter = createSharedRateLimiter({
+  scope: "auth_me",
+  windowMs: 60 * 1000,
+  maxRequests: 60,
+});
+
+export const authLogoutLimiter = createSharedRateLimiter({
+  scope: "auth_logout",
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 30,
+});
+
+export const citizenReportWriteLimiter = createSharedRateLimiter({
+  scope: "citizen_report_write",
   windowMs: 15 * 60 * 1000,
   maxRequests: 20,
 });
 
-export const apiGeneralLimiter = createRateLimiter({
+export const apiGeneralLimiter = createSharedRateLimiter({
+  scope: "api_general",
   windowMs: 60 * 1000,
   maxRequests: 120,
 });
+
+export async function clearAllRateLimitersForTest(): Promise<void> {
+  await Promise.all([
+    loginIpLimiter.clear(),
+    loginAccountFailureLimiter.clear(),
+    loginGlobalEmailFailureLimiter.clear(),
+    authMeLimiter.clear(),
+    authLogoutLimiter.clear(),
+    citizenReportWriteLimiter.clear(),
+    apiGeneralLimiter.clear(),
+  ]);
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -79,22 +108,37 @@ export function parseCookieToken(cookieHeader: string | null, cookieName: string
   return null;
 }
 
+function extractCleanIp(rawHeader: string | null): string | null {
+  if (!rawHeader) return null;
+  const candidate = rawHeader.split(",")[0]?.trim().slice(0, 100) || "";
+  if (!candidate || /\s/.test(candidate)) return null;
+  return candidate;
+}
+
+/**
+ * Extract client IP using strict deployment proxy rules:
+ * - On Vercel (`VERCEL === "1"`): trust ONLY `x-vercel-forwarded-for`.
+ * - Non-Vercel production: trust proxy headers ONLY when `TRUST_PROXY_HEADERS === "1"`.
+ * - Non-production dev/tests: allow synthetic proxy headers for test harnesses.
+ */
 export function getClientIp(request: Request): string {
-  const vercelForwarded = request.headers.get("x-vercel-forwarded-for");
-  if (vercelForwarded) {
-    const first = vercelForwarded.split(",")[0]?.trim();
-    if (first) return first.slice(0, 100);
+  if (process.env.VERCEL === "1") {
+    return extractCleanIp(request.headers.get("x-vercel-forwarded-for")) ?? "unknown";
   }
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp.slice(0, 100);
-  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
-  if (cfIp) return cfIp.slice(0, 100);
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first.slice(0, 100);
+
+  const canTrustProxyHeaders =
+    process.env.TRUST_PROXY_HEADERS === "1" || process.env.NODE_ENV !== "production";
+  if (!canTrustProxyHeaders) {
+    return "unknown";
   }
-  return "unknown";
+
+  return (
+    extractCleanIp(request.headers.get("x-vercel-forwarded-for")) ??
+    extractCleanIp(request.headers.get("cf-connecting-ip")) ??
+    extractCleanIp(request.headers.get("x-real-ip")) ??
+    extractCleanIp(request.headers.get("x-forwarded-for")) ??
+    "unknown"
+  );
 }
 
 export function rateLimitExceededResponse(retryAfterSeconds: number): NextResponse {
@@ -107,12 +151,24 @@ export function rateLimitExceededResponse(retryAfterSeconds: number): NextRespon
   );
 }
 
-export function applyRateLimit(limiter: RateLimiter, key: string): NextResponse | null {
-  const result = limiter.consume(key);
-  if (!result.allowed) {
-    return rateLimitExceededResponse(result.retryAfterSeconds);
+export async function applyRateLimit(
+  limiter: SharedRateLimiter,
+  key: string,
+): Promise<NextResponse | null> {
+  try {
+    const result = await limiter.consume(key);
+    if (!result.allowed) {
+      return rateLimitExceededResponse(result.retryAfterSeconds);
+    }
+    return null;
+  } catch (error) {
+    if (error instanceof DatabaseUnavailableError) {
+      logServerError(`Rate limit check (${limiter.scope})`, error);
+      return databaseUnavailableResponse();
+    }
+    logServerError(`Rate limit check (${limiter.scope})`, error);
+    return databaseUnavailableResponse();
   }
-  return null;
 }
 
 /**

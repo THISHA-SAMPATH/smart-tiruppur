@@ -1,3 +1,12 @@
+import crypto from "node:crypto";
+import {
+  DatabaseUnavailableError,
+  isDatabaseConfigured,
+  isProductionRuntime,
+  withTimeout,
+} from "./db";
+import { prisma } from "./prisma";
+
 export interface RateLimitResult {
   allowed: boolean;
   remaining: number;
@@ -11,14 +20,82 @@ export interface RateLimiter {
   clear: () => void;
 }
 
+export interface SharedRateLimiter {
+  readonly scope: string;
+  check: (key: string, now?: number) => Promise<RateLimitResult>;
+  consume: (key: string, now?: number) => Promise<RateLimitResult>;
+  resetKey: (key: string) => Promise<void>;
+  clear: () => Promise<void>;
+}
+
 interface BucketEntry {
   count: number;
   resetAt: number;
 }
 
+const EPHEMERAL_DEV_HMAC_KEY = crypto.randomBytes(32);
+const PRUNE_INTERVAL_MS = 5 * 60 * 1000;
+let lastPruneMs = 0;
+
+function getRateLimitHmacKey(): string | Buffer {
+  const configured =
+    process.env.RATE_LIMIT_SECRET?.trim() || process.env.JWT_SECRET?.trim();
+  if (configured && configured.length > 0) {
+    return configured;
+  }
+  if (isProductionRuntime()) {
+    throw new DatabaseUnavailableError(
+      "Rate limit service configuration is unavailable.",
+    );
+  }
+  return EPHEMERAL_DEV_HMAC_KEY;
+}
+
+export function hashRateLimitKey(scope: string, key: string): string {
+  const digest = crypto
+    .createHmac("sha256", getRateLimitHmacKey())
+    .update(scope)
+    .update("\0")
+    .update(key)
+    .digest("hex");
+  return `${scope}:${digest}`;
+}
+
+function maybePruneExpiredBuckets(nowMs: number): void {
+  if (nowMs - lastPruneMs < PRUNE_INTERVAL_MS) return;
+  lastPruneMs = nowMs;
+  void prisma.rateLimitBucket
+    .deleteMany({ where: { resetAt: { lte: new Date(nowMs) } } })
+    .catch(() => {
+      // Best-effort opportunistic cleanup only; primary enforcement uses resetAt comparisons.
+    });
+}
+
 /**
- * Create a bounded in-memory fixed-window rate limiter to protect login and
- * resource-intensive API endpoints from brute-force or automated abuse.
+ * Remove expired fixed-window rate limit buckets from PostgreSQL.
+ */
+export async function pruneExpiredRateLimitBuckets(
+  nowMs = Date.now(),
+): Promise<number> {
+  if (!isDatabaseConfigured()) {
+    return 0;
+  }
+  try {
+    const result = await withTimeout(
+      prisma.rateLimitBucket.deleteMany({
+        where: { resetAt: { lte: new Date(nowMs) } },
+      }),
+    );
+    return result.count;
+  } catch (err) {
+    if (err instanceof DatabaseUnavailableError) throw err;
+    throw new DatabaseUnavailableError("Failed to prune expired rate limit buckets.");
+  }
+}
+
+/**
+ * Create a bounded in-memory fixed-window rate limiter used for offline unit tests
+ * and non-production local runs when PostgreSQL is not configured.
  */
 export function createRateLimiter(options: {
   windowMs: number;
@@ -106,3 +183,169 @@ export function createRateLimiter(options: {
   };
 }
 
+/**
+ * Create a PostgreSQL-backed atomic fixed-window rate limiter shared across instances.
+ * Fails closed with DatabaseUnavailableError if PostgreSQL is unreachable in production
+ * (or whenever DATABASE_URL is configured). Falls back to in-memory ONLY in non-production
+ * when PostgreSQL is unconfigured.
+ */
+export function createSharedRateLimiter(options: {
+  scope: string;
+  windowMs: number;
+  maxRequests: number;
+  maxBuckets?: number;
+}): SharedRateLimiter {
+  const { scope, windowMs, maxRequests, maxBuckets = 10_000 } = options;
+  if (!scope || !/^[a-z0-9_:-]+$/i.test(scope)) {
+    throw new Error(`Invalid rate limiter scope: "${scope}"`);
+  }
+  if (!Number.isFinite(windowMs) || windowMs <= 0) {
+    throw new Error(`Invalid rate limiter windowMs: ${windowMs}`);
+  }
+  if (!Number.isInteger(maxRequests) || maxRequests < 1) {
+    throw new Error(`Invalid rate limiter maxRequests: ${maxRequests}`);
+  }
+
+  const fallback = createRateLimiter({ windowMs, maxRequests, maxBuckets });
+
+  function assertAllowedToUseMemoryFallback(): void {
+    if (isProductionRuntime()) {
+      throw new DatabaseUnavailableError(
+        "Rate limit service requires PostgreSQL in production.",
+      );
+    }
+  }
+
+  return {
+    scope,
+
+    async check(key, now = Date.now()) {
+      if (!isDatabaseConfigured()) {
+        assertAllowedToUseMemoryFallback();
+        return fallback.check(key, now);
+      }
+
+      const keyHash = hashRateLimitKey(scope, key);
+      try {
+        const row = await withTimeout(
+          prisma.rateLimitBucket.findUnique({
+            where: { keyHash },
+            select: { count: true, resetAt: true },
+          }),
+        );
+        if (!row || row.resetAt.getTime() <= now) {
+          return { allowed: true, remaining: maxRequests, retryAfterSeconds: 0 };
+        }
+        if (row.count >= maxRequests) {
+          return {
+            allowed: false,
+            remaining: 0,
+            retryAfterSeconds: Math.max(
+              1,
+              Math.ceil((row.resetAt.getTime() - now) / 1000),
+            ),
+          };
+        }
+        return {
+          allowed: true,
+          remaining: Math.max(0, maxRequests - row.count),
+          retryAfterSeconds: 0,
+        };
+      } catch (err) {
+        if (err instanceof DatabaseUnavailableError) throw err;
+        throw new DatabaseUnavailableError("Rate limit backing store check failed.");
+      }
+    },
+
+    async consume(key, now = Date.now()) {
+      if (!isDatabaseConfigured()) {
+        assertAllowedToUseMemoryFallback();
+        return fallback.consume(key, now);
+      }
+
+      const keyHash = hashRateLimitKey(scope, key);
+      const nowDate = new Date(now);
+      const nextResetAt = new Date(now + windowMs);
+
+      try {
+        const rows = await withTimeout(
+          prisma.$queryRaw<Array<{ count: number; resetAt: Date }>>`
+            INSERT INTO "RateLimitBucket" ("keyHash", "scope", "count", "resetAt", "updatedAt")
+            VALUES (${keyHash}, ${scope}, 1, ${nextResetAt}, CURRENT_TIMESTAMP)
+            ON CONFLICT ("keyHash") DO UPDATE SET
+              "count" = CASE
+                WHEN "RateLimitBucket"."resetAt" <= ${nowDate} THEN 1
+                ELSE LEAST("RateLimitBucket"."count" + 1, ${maxRequests + 1})
+              END,
+              "resetAt" = CASE
+                WHEN "RateLimitBucket"."resetAt" <= ${nowDate} THEN ${nextResetAt}
+                ELSE "RateLimitBucket"."resetAt"
+              END,
+              "updatedAt" = CURRENT_TIMESTAMP
+            RETURNING "count", "resetAt"
+          `,
+        );
+
+        maybePruneExpiredBuckets(now);
+
+        const row = rows[0];
+        if (!row) {
+          throw new DatabaseUnavailableError(
+            "Rate limit backing store returned no bucket row.",
+          );
+        }
+
+        const allowed = row.count <= maxRequests;
+        const resetAtMs = new Date(row.resetAt).getTime();
+        return {
+          allowed,
+          remaining: allowed ? Math.max(0, maxRequests - row.count) : 0,
+          retryAfterSeconds: allowed
+            ? 0
+            : Math.max(1, Math.ceil((resetAtMs - now) / 1000)),
+        };
+      } catch (err) {
+        if (err instanceof DatabaseUnavailableError) throw err;
+        throw new DatabaseUnavailableError("Rate limit backing store update failed.");
+      }
+    },
+
+    async resetKey(key) {
+      fallback.resetKey(key);
+      if (!isDatabaseConfigured()) {
+        assertAllowedToUseMemoryFallback();
+        return;
+      }
+
+      const keyHash = hashRateLimitKey(scope, key);
+      try {
+        await withTimeout(
+          prisma.rateLimitBucket.deleteMany({
+            where: { keyHash },
+          }),
+        );
+      } catch (err) {
+        if (err instanceof DatabaseUnavailableError) throw err;
+        throw new DatabaseUnavailableError("Rate limit key reset failed.");
+      }
+    },
+
+    async clear() {
+      fallback.clear();
+      if (!isDatabaseConfigured() || isProductionRuntime()) {
+        return;
+      }
+
+      try {
+        await withTimeout(
+          prisma.rateLimitBucket.deleteMany({
+            where: { scope },
+          }),
+        );
+      } catch (err) {
+        if (err instanceof DatabaseUnavailableError) throw err;
+        throw new DatabaseUnavailableError("Rate limit scope cleanup failed.");
+      }
+    },
+  };
+}

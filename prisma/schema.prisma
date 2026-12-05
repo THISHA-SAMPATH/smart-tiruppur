@@ -93,3 +93,14 @@ model AlertLedgerEntry {
   @@index([createdAt])
   @@index([prevHash])
 }
+
+model RateLimitBucket {
+  keyHash   String   @id
+  scope     String
+  count     Int      @default(0)
+  resetAt   DateTime
+  updatedAt DateTime @updatedAt
+
+  @@index([resetAt])
+  @@index([scope, resetAt])
+}
