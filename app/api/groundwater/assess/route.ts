@@ -4,6 +4,7 @@ import {
   GROUNDWATER_ALLOWED_ROLES,
   MAX_BATCH_ZONE_IDS,
   getKnownGroundwaterZoneIds,
+  isKnownGroundwaterZoneId,
   parseExtractionMultiplier,
   proxyGroundwaterBatchAssessments,
   proxyGroundwaterGetAssessment,
@@ -20,12 +21,6 @@ export async function GET(request: NextRequest) {
   const auth = await requireApiAuth(request, GROUNDWATER_ALLOWED_ROLES);
   if (!auth.ok) return auth.response;
 
-  const limit = await applyRateLimit(
-    apiGeneralLimiter,
-    `groundwater_assess:${auth.user.id}`,
-  );
-  if (limit) return limit;
-
   const { searchParams } = new URL(request.url);
   const multResult = parseExtractionMultiplier(
     searchParams.get("extraction_multiplier"),
@@ -39,28 +34,48 @@ export async function GET(request: NextRequest) {
 
   if (searchParams.get("batch") === "1") {
     const rawZoneIds = searchParams.get("zoneIds");
-    const zoneIds =
-      rawZoneIds && rawZoneIds.trim().length > 0
-        ? Array.from(
-            new Set(
-              rawZoneIds
-                .split(",")
-                .map((z) => z.trim())
-                .filter(Boolean),
-            ),
-          )
-        : getKnownGroundwaterZoneIds();
+    let zoneIds: string[];
 
-    if (
-      zoneIds.length === 0 ||
-      zoneIds.length > MAX_BATCH_ZONE_IDS ||
-      zoneIds.some((z) => !isValidUpstreamSafeId(z))
-    ) {
-      return NextResponse.json(
-        { error: "Invalid zoneIds parameter for batch groundwater assessment." },
-        { status: 400, headers: PRIVATE_NO_STORE_HEADERS },
-      );
+    if (rawZoneIds !== null && rawZoneIds.trim().length > 0) {
+      if (rawZoneIds.length > 2048) {
+        return NextResponse.json(
+          { error: "zoneIds parameter exceeds maximum allowed length." },
+          { status: 400, headers: PRIVATE_NO_STORE_HEADERS },
+        );
+      }
+      const rawEntries = rawZoneIds
+        .split(",")
+        .map((z) => z.trim())
+        .filter(Boolean);
+
+      if (rawEntries.length === 0 || rawEntries.length > MAX_BATCH_ZONE_IDS) {
+        return NextResponse.json(
+          {
+            error: `Batch groundwater requests must specify between 1 and ${MAX_BATCH_ZONE_IDS} zone IDs.`,
+          },
+          { status: 400, headers: PRIVATE_NO_STORE_HEADERS },
+        );
+      }
+
+      if (rawEntries.some((z) => !isValidUpstreamSafeId(z) || !isKnownGroundwaterZoneId(z))) {
+        return NextResponse.json(
+          { error: "Unknown or invalid Tiruppur FIRKA zone identifier." },
+          { status: 400, headers: PRIVATE_NO_STORE_HEADERS },
+        );
+      }
+
+      zoneIds = Array.from(new Set(rawEntries));
+    } else {
+      zoneIds = getKnownGroundwaterZoneIds();
     }
+
+    // Charge shared rate limiter proportionally to upstream fan-out cost
+    const limit = await applyRateLimit(
+      apiGeneralLimiter,
+      `groundwater_assess:${auth.user.id}`,
+      zoneIds.length,
+    );
+    if (limit) return limit;
 
     const batchResult = await proxyGroundwaterBatchAssessments(
       zoneIds,
@@ -87,14 +102,24 @@ export async function GET(request: NextRequest) {
   }
 
   const zoneId = (searchParams.get("zoneId") || "").trim();
-  if (!isValidUpstreamSafeId(zoneId)) {
+  if (!isValidUpstreamSafeId(zoneId) || !isKnownGroundwaterZoneId(zoneId)) {
     return NextResponse.json(
-      { error: "Invalid zoneId parameter." },
+      { error: "Unknown or invalid Tiruppur FIRKA zoneId parameter." },
       { status: 400, headers: PRIVATE_NO_STORE_HEADERS },
     );
   }
 
-  const result = await proxyGroundwaterGetAssessment(zoneId, multResult.value);
+  const limit = await applyRateLimit(
+    apiGeneralLimiter,
+    `groundwater_assess:${auth.user.id}`,
+    1,
+  );
+  if (limit) return limit;
+
+  const result = await proxyGroundwaterGetAssessment(
+    zoneId,
+    multResult.value,
+  );
   if (!result.ok) {
     return NextResponse.json(
       { error: result.error },

@@ -2,6 +2,50 @@ import fs from "node:fs";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 
+let sharedE2EPrisma = null;
+
+export function withBoundedDatabasePool(
+  rawUrl,
+  connectionLimit = 3,
+  poolTimeoutSec = 20,
+) {
+  if (!rawUrl || typeof rawUrl !== "string" || !rawUrl.trim()) return rawUrl;
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith("postgres://") && !trimmed.startsWith("postgresql://")) {
+    return rawUrl;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.searchParams.has("connection_limit")) {
+      parsed.searchParams.set("connection_limit", String(connectionLimit));
+    }
+    if (!parsed.searchParams.has("pool_timeout")) {
+      parsed.searchParams.set("pool_timeout", String(poolTimeoutSec));
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+export function getSharedE2EPrisma() {
+  if (!sharedE2EPrisma) {
+    loadDotEnvIfNeeded(process.cwd());
+    const boundedUrl = withBoundedDatabasePool(process.env.DATABASE_URL, 3, 20);
+    sharedE2EPrisma = boundedUrl
+      ? new PrismaClient({ datasources: { db: { url: boundedUrl } } })
+      : new PrismaClient();
+  }
+  return sharedE2EPrisma;
+}
+
+export async function disconnectSharedE2EPrisma() {
+  if (!sharedE2EPrisma) return;
+  const client = sharedE2EPrisma;
+  sharedE2EPrisma = null;
+  await client.$disconnect();
+}
+
 export function assertE2EOptIn() {
   if (process.env.RUN_BROWSER_E2E_TESTS !== "1") {
     throw new Error(
@@ -77,31 +121,27 @@ export function verifyDedicatedTestDatabaseUrl() {
 }
 
 export async function verifyDedicatedTestDatabaseConnection() {
-  const client = new PrismaClient();
-  try {
-    const dbCheck = await client.$queryRaw`SELECT current_database() AS db_name`;
-    if (!Array.isArray(dbCheck) || !dbCheck[0]?.db_name) {
-      throw new Error("Unable to verify PostgreSQL database identity.");
-    }
+  const client = getSharedE2EPrisma();
+  const dbCheck = await client.$queryRaw`SELECT current_database() AS db_name`;
+  if (!Array.isArray(dbCheck) || !dbCheck[0]?.db_name) {
+    throw new Error("Unable to verify PostgreSQL database identity.");
+  }
 
-    const migrations = await client.$queryRaw`
-      SELECT migration_name
-      FROM "_prisma_migrations"
-      WHERE finished_at IS NOT NULL
-    `;
-    const applied = new Set(migrations.map((m) => m.migration_name));
-    if (
-      !applied.has("20260910234500_init_postgresql") ||
-      !applied.has("20261007195000_alert_ledger") ||
-      !applied.has("20261204224000_phase2a_schema_hardening") ||
-      !applied.has("20261205080000_phase2b2_shared_rate_limiting")
-    ) {
-      throw new Error(
-        "Target test database is missing expected applied Prisma migrations.",
-      );
-    }
-  } finally {
-    await client.$disconnect();
+  const migrations = await client.$queryRaw`
+    SELECT migration_name
+    FROM "_prisma_migrations"
+    WHERE finished_at IS NOT NULL
+  `;
+  const applied = new Set(migrations.map((m) => m.migration_name));
+  if (
+    !applied.has("20260910234500_init_postgresql") ||
+    !applied.has("20261007195000_alert_ledger") ||
+    !applied.has("20261204224000_phase2a_schema_hardening") ||
+    !applied.has("20261205080000_phase2b2_shared_rate_limiting")
+  ) {
+    throw new Error(
+      "Target test database is missing expected applied Prisma migrations.",
+    );
   }
 }
 

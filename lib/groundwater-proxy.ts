@@ -28,7 +28,16 @@ export const GROUNDWATER_ALLOWED_ROLES = [
 
 export const MIN_EXTRACTION_MULTIPLIER = 0.1;
 export const MAX_EXTRACTION_MULTIPLIER = 5.0;
-export const MAX_BATCH_ZONE_IDS = 40;
+export const MAX_BATCH_ZONE_IDS = CGWB_TIRUPPUR_FIRKAS.length;
+export const MAX_BATCH_CONCURRENCY = 5;
+
+const KNOWN_GROUNDWATER_ZONE_IDS = new Set<string>(
+  CGWB_TIRUPPUR_FIRKAS.map((firka) => firka.zone_id),
+);
+
+export function isKnownGroundwaterZoneId(zoneId: string): boolean {
+  return KNOWN_GROUNDWATER_ZONE_IDS.has(zoneId);
+}
 
 const VALID_GROUNDWATER_RISKS = new Set<GroundwaterRisk>([
   "Safe",
@@ -70,6 +79,7 @@ export function resolveUpstreamGroundwaterBaseUrl(): string | null {
     envKeys: ["GROUNDWATER_INTERNAL_URL"],
     prodDefaultUrl: null,
     devDefaultUrl: "http://localhost:8002",
+    allowedHostsEnvKey: "GROUNDWATER_ALLOWED_HOSTS",
   });
 }
 
@@ -235,9 +245,15 @@ function validateGroundwaterSimulation(raw: unknown): GroundwaterSimulation | nu
   };
 }
 
-export function validateGroundwaterAssessment(raw: unknown): GroundwaterAssessment | null {
+export function validateGroundwaterAssessment(
+  raw: unknown,
+  expectedZoneId?: string,
+): GroundwaterAssessment | null {
   const baseZone = validateGroundwaterZone(raw);
   if (!baseZone || !isPlainRecord(raw)) return null;
+  if (expectedZoneId && baseZone.zone_id !== expectedZoneId) {
+    return null;
+  }
 
   const cgwb_baseline = validateCgwbBaseline(raw.cgwb_baseline);
   const simulation = validateGroundwaterSimulation(raw.simulation);
@@ -284,7 +300,7 @@ export async function proxyGroundwaterGetAssessment(
     passthroughErrorStatuses: [404],
     timeoutMs: DEFAULT_UPSTREAM_TIMEOUT_MS,
     maxBytes: DEFAULT_MAX_UPSTREAM_RESPONSE_BYTES,
-    validate: validateGroundwaterAssessment,
+    validate: (raw) => validateGroundwaterAssessment(raw, zoneId),
     fetchFn,
   });
 }
@@ -316,10 +332,9 @@ export async function proxyGroundwaterBatchAssessments(
   let lastErrorStatus = 502;
   let lastErrorMsg = "Upstream groundwater service is unavailable.";
 
-  // Bound server-side fan-out concurrency to 5 zones at a time
-  const CONCURRENCY = 5;
-  for (let i = 0; i < zoneIds.length; i += CONCURRENCY) {
-    const chunk = zoneIds.slice(i, i + CONCURRENCY);
+  // Bound server-side fan-out concurrency to MAX_BATCH_CONCURRENCY zones at a time
+  for (let i = 0; i < zoneIds.length; i += MAX_BATCH_CONCURRENCY) {
+    const chunk = zoneIds.slice(i, i + MAX_BATCH_CONCURRENCY);
     const results = await Promise.all(
       chunk.map(async (zoneId) => ({
         zoneId,

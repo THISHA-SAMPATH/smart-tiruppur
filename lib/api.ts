@@ -31,6 +31,11 @@ export interface FetchResult<T> {
   stale: boolean;
   error: string | null;
   fetchedAt: string | null;
+  httpStatus?: number | null;
+}
+
+function isAuthDeniedStatus(status?: number | null): boolean {
+  return status === 401 || status === 403;
 }
 
 const CACHE_PREFIX = "noyyalsense_cache_";
@@ -142,6 +147,7 @@ async function fetchWithFallback<T>(
   }, REQUEST_TIMEOUT_MS);
 
   let skipStaleCache = false;
+  let lastHttpStatus: number | null = null;
   let errorMessage = "Service is temporarily unavailable.";
 
   try {
@@ -152,6 +158,7 @@ async function fetchWithFallback<T>(
       cache: "no-store",
       signal: controller.signal,
     });
+    lastHttpStatus = res.status;
 
     if (!res.ok) {
       if (res.status === 400 || res.status === 401 || res.status === 403) {
@@ -177,6 +184,7 @@ async function fetchWithFallback<T>(
       stale: false,
       error: null,
       fetchedAt: new Date().toISOString(),
+      httpStatus: lastHttpStatus,
     };
   } catch {
     const cached =
@@ -187,6 +195,7 @@ async function fetchWithFallback<T>(
         stale: true,
         error: errorMessage,
         fetchedAt: cached.fetchedAt,
+        httpStatus: lastHttpStatus,
       };
     }
     return {
@@ -194,6 +203,7 @@ async function fetchWithFallback<T>(
       stale: false,
       error: errorMessage,
       fetchedAt: null,
+      httpStatus: lastHttpStatus,
     };
   } finally {
     clearTimeout(timeoutId);
@@ -212,12 +222,22 @@ export async function getUnits() {
     "units",
     `${LEDGER_PROXY_BASE}/units`,
   );
+  if (isAuthDeniedStatus(res.httpStatus)) {
+    return {
+      data: null,
+      stale: false,
+      error: res.error,
+      fetchedAt: null,
+      httpStatus: res.httpStatus,
+    };
+  }
   if (!res.data || res.data.length === 0) {
     return {
       data: FALLBACK_UNITS,
       stale: true,
       error: res.error,
       fetchedAt: new Date().toISOString(),
+      httpStatus: res.httpStatus,
     };
   }
   return res;
@@ -228,6 +248,15 @@ export async function getUnit(unitId: string) {
     null,
     `${LEDGER_PROXY_BASE}/units/${encodeURIComponent(unitId)}`,
   );
+  if (isAuthDeniedStatus(res.httpStatus)) {
+    return {
+      data: null,
+      stale: false,
+      error: res.error,
+      fetchedAt: null,
+      httpStatus: res.httpStatus,
+    };
+  }
   if (!res.data) {
     const fallback =
       FALLBACK_UNITS.find((u) => u.unit_id.toLowerCase() === unitId.toLowerCase()) ||
@@ -237,6 +266,7 @@ export async function getUnit(unitId: string) {
       stale: true,
       error: res.error,
       fetchedAt: new Date().toISOString(),
+      httpStatus: res.httpStatus,
     };
   }
   return res;
@@ -247,12 +277,22 @@ export async function getUnitDpp(unitId: string): Promise<FetchResult<DppRespons
     null,
     `${LEDGER_PROXY_BASE}/units/${encodeURIComponent(unitId)}/dpp`,
   );
+  if (isAuthDeniedStatus(res.httpStatus)) {
+    return {
+      data: null,
+      stale: false,
+      error: res.error,
+      fetchedAt: null,
+      httpStatus: res.httpStatus,
+    };
+  }
   if (!res.data) {
     return {
       data: getFallbackUnitDpp(unitId),
       stale: true,
       error: res.error,
       fetchedAt: new Date().toISOString(),
+      httpStatus: res.httpStatus,
     };
   }
   return res;
@@ -593,12 +633,22 @@ export async function getGroundwaterZones() {
     "groundwater_zones",
     `${GROUNDWATER_PROXY_BASE}/zones`,
   );
+  if (isAuthDeniedStatus(res.httpStatus)) {
+    return {
+      data: null,
+      stale: false,
+      error: res.error,
+      fetchedAt: null,
+      httpStatus: res.httpStatus,
+    };
+  }
   if (!res.data || res.data.length === 0) {
     return {
       data: getFallbackGroundwaterZones(),
       stale: true,
       error: res.error,
       fetchedAt: new Date().toISOString(),
+      httpStatus: res.httpStatus,
     };
   }
   return res;
@@ -616,12 +666,22 @@ export async function getGroundwaterAssessment(
     `groundwater_assessment_${zoneId}_${extractionMultiplier}`,
     `${GROUNDWATER_PROXY_BASE}/assess?${params.toString()}`,
   );
+  if (isAuthDeniedStatus(res.httpStatus)) {
+    return {
+      data: null,
+      stale: false,
+      error: res.error,
+      fetchedAt: null,
+      httpStatus: res.httpStatus,
+    };
+  }
   if (!res.data) {
     return {
       data: getFallbackGroundwaterAssessment(zoneId, extractionMultiplier),
       stale: true,
       error: res.error,
       fetchedAt: new Date().toISOString(),
+      httpStatus: res.httpStatus,
     };
   }
   return res;
@@ -635,6 +695,7 @@ export async function getGroundwaterAssessmentsBatch(
   stale: boolean;
   error: string | null;
   provenance: GroundwaterProvenance;
+  httpStatus?: number | null;
 }> {
   const params = new URLSearchParams({
     batch: "1",
@@ -652,6 +713,21 @@ export async function getGroundwaterAssessmentsBatch(
     `${GROUNDWATER_PROXY_BASE}/assess?${params.toString()}`,
   );
 
+  if (isAuthDeniedStatus(res.httpStatus)) {
+    return {
+      assessments: {},
+      stale: false,
+      error: res.error,
+      httpStatus: res.httpStatus,
+      provenance: {
+        source: "local_cgwb_baseline",
+        has_live_observation_timestamps: false,
+        has_station_provenance: false,
+        limitation: res.error || "Access denied by groundwater service.",
+      },
+    };
+  }
+
   if (!res.data || Object.keys(res.data.assessments || {}).length === 0) {
     const targetIds =
       zoneIds && zoneIds.length > 0
@@ -665,6 +741,7 @@ export async function getGroundwaterAssessmentsBatch(
       assessments: fallbackMap,
       stale: true,
       error: res.error,
+      httpStatus: res.httpStatus,
       provenance: {
         source: "local_cgwb_baseline",
         has_live_observation_timestamps: false,
@@ -679,6 +756,7 @@ export async function getGroundwaterAssessmentsBatch(
     assessments: res.data.assessments,
     stale: res.stale || (res.data.partialErrors ?? 0) > 0,
     error: res.error,
+    httpStatus: res.httpStatus,
     provenance: res.data.provenance,
   };
 }

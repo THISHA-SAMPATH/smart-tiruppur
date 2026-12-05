@@ -7,6 +7,7 @@ import {
   loadDotEnvIfNeeded,
   verifyDedicatedTestDatabaseConnection,
   verifyDedicatedTestDatabaseUrl,
+  withBoundedDatabasePool,
 } from "./helpers/safety.mjs";
 
 const rootDir = process.cwd();
@@ -32,6 +33,9 @@ const server = spawn(process.execPath, [nextBin, "start", "-p", "3100", "-H", "l
   env: {
     ...process.env,
     NODE_ENV: "production",
+    DATABASE_URL:
+      withBoundedDatabasePool(process.env.DATABASE_URL, 8, 20) ??
+      process.env.DATABASE_URL,
     JWT_SECRET: ephemeralJwtSecret,
     RATE_LIMIT_KEY_SECRET: ephemeralRateLimitKeySecret,
   },

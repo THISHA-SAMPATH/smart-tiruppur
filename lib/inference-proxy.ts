@@ -10,6 +10,7 @@ import {
   isJsonContentType,
   readBoundedResponseText,
   resolveSafeUpstreamBaseUrl,
+  verifyResolvedUpstreamHost,
 } from "./upstream-proxy";
 
 const ALLOWED_INFERENCE_ROLES = ["ADMIN", "REGULATOR", "GROUNDWATER_OFFICER"] as const;
@@ -21,6 +22,7 @@ export function resolveUpstreamInferenceBaseUrl(): string | null {
     envKeys: ["INFERENCE_INTERNAL_URL", "NEXT_PUBLIC_INFERENCE_BASE_URL"],
     prodDefaultUrl: "https://noyyalsense.onrender.com",
     devDefaultUrl: "http://localhost:8001",
+    allowedHostsEnvKey: "INFERENCE_ALLOWED_HOSTS",
   });
 }
 
@@ -133,6 +135,16 @@ export async function handleInferenceProxy(
       { error: "Inference service is misconfigured." },
       { status: 500 },
     );
+  }
+
+  if (process.env.NODE_ENV === "production" && fetchFn === fetch) {
+    const dnsOk = await verifyResolvedUpstreamHost(baseUrl);
+    if (!dnsOk) {
+      return NextResponse.json(
+        { error: "Inference service is misconfigured." },
+        { status: 500 },
+      );
+    }
   }
 
   const controller = new AbortController();

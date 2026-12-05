@@ -133,7 +133,7 @@ export default function UnitDetailPage() {
         <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
           {dpp?.verification_id && (
             <Link
-              href={`/verify?verification_id=${dpp.verification_id}`}
+              href={`/verify?verification_id=${encodeURIComponent(dpp.verification_id)}`}
               className="btn btn-primary"
               style={{ background: "var(--teal)", borderColor: "var(--teal)", color: "#ffffff" }}
             >
@@ -154,6 +154,22 @@ export default function UnitDetailPage() {
         />
       )}
 
+      {!unit && unitMeta.error && (
+        <section
+          className="card"
+          role="alert"
+          style={{
+            marginBottom: "28px",
+            padding: "20px 24px",
+            border: "1px solid rgba(220, 38, 38, 0.3)",
+            background: "rgba(220, 38, 38, 0.06)",
+          }}
+        >
+          <strong style={{ color: "#b91c1c" }}>Facility ledger access unavailable:</strong>{" "}
+          <span className="muted">{unitMeta.error}</span>
+        </section>
+      )}
+
       {/* 2. FACILITY OPERATIONAL METRICS */}
       {unit && (
         <section className="card" style={{ marginBottom: "28px", padding: "24px" }}>
@@ -161,7 +177,9 @@ export default function UnitDetailPage() {
             <h3 style={{ fontSize: "16px", fontWeight: 700, margin: 0 }}>
               Operational Telemetry & Environmental Circularity
             </h3>
-            <span className="small muted">Live Sensor Telemetry</span>
+            <span className="small muted">
+              {unitMeta.stale ? "Offline Catalog Preview" : "Live Sensor Telemetry"}
+            </span>
           </div>
 
           <div

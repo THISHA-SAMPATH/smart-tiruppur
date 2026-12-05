@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { PrismaClient } from "@prisma/client";
 import {
   assertE2EOptIn,
+  disconnectSharedE2EPrisma,
+  getSharedE2EPrisma,
   loadDotEnvIfNeeded,
   verifyDedicatedTestDatabaseConnection,
   verifyDedicatedTestDatabaseUrl,
@@ -24,7 +25,7 @@ if (!fs.existsSync(buildIdPath)) {
 await verifyDedicatedTestDatabaseConnection();
 console.log("Verified dedicated test database identity (smart-tiruppur-test).");
 
-const cleanupClient = new PrismaClient();
+const cleanupClient = getSharedE2EPrisma();
 const e2eStartedAt = new Date();
 await cleanupClient.rateLimitBucket.deleteMany({
   where: { resetAt: { lte: e2eStartedAt } },
@@ -47,8 +48,38 @@ try {
     await cleanupClient.rateLimitBucket.deleteMany({
       where: { updatedAt: { gte: e2eStartedAt } },
     });
+    const orphanedCount = await cleanupClient.user.count({
+      where: {
+        id: { startsWith: "usr_e2e_" },
+        email: { endsWith: "@e2e.smarttiruppur.local" },
+        active: true,
+      },
+    });
+    if (orphanedCount > 0) {
+      console.warn(
+        `[e2e] Sweeping ${orphanedCount} orphaned active E2E user account(s) created after run failures...`,
+      );
+      await cleanupClient.user
+        .deleteMany({
+          where: {
+            id: { startsWith: "usr_e2e_" },
+            email: { endsWith: "@e2e.smarttiruppur.local" },
+          },
+        })
+        .catch(async () => {
+          // Accounts referenced by immutable ActionAuditEntry records cannot be hard-deleted.
+          await cleanupClient.user.updateMany({
+            where: {
+              id: { startsWith: "usr_e2e_" },
+              email: { endsWith: "@e2e.smarttiruppur.local" },
+              active: true,
+            },
+            data: { active: false, tokenVersion: { increment: 1 } },
+          });
+        });
+    }
   } finally {
-    await cleanupClient.$disconnect();
+    await disconnectSharedE2EPrisma();
   }
 }
 
