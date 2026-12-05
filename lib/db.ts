@@ -741,7 +741,47 @@ export const db = {
       if (isProductionRuntime()) {
         throw new DatabaseUnavailableError();
       }
-      return inMemoryReports.get(options.where.id) || null;
+      return Array.from(inMemoryReports.values()).filter((r) => r.id === options.where.id)[0] || null;
+    },
+
+    findGeocodedCoordinates: async (): Promise<
+      Array<{ latitude: number; longitude: number }>
+    > => {
+      if (isDatabaseConfigured()) {
+        try {
+          const rows = await withTimeout(
+            prisma.citizenReport.findMany({
+              where: {
+                status: { not: "REJECTED" },
+                latitude: { not: null },
+                longitude: { not: null },
+              },
+              select: {
+                latitude: true,
+                longitude: true,
+              },
+            }),
+          );
+          return rows.filter(
+            (r): r is { latitude: number; longitude: number } =>
+              typeof r.latitude === "number" && typeof r.longitude === "number",
+          );
+        } catch {
+          throw new DatabaseUnavailableError();
+        }
+      }
+      if (isProductionRuntime()) {
+        throw new DatabaseUnavailableError();
+      }
+
+      return Array.from(inMemoryReports.values())
+        .filter(
+          (r): r is CitizenReport & { latitude: number; longitude: number } =>
+            r.status !== "REJECTED" &&
+            typeof r.latitude === "number" &&
+            typeof r.longitude === "number",
+        )
+        .map(({ latitude, longitude }) => ({ latitude, longitude }));
     },
 
     create: async (options: {

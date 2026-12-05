@@ -1,4 +1,4 @@
-import { GROUNDWATER_BASE_URL, LEDGER_BASE_URL, INFERENCE_BASE_URL } from "./config";
+import { GROUNDWATER_BASE_URL, LEDGER_BASE_URL } from "./config";
 import { adaptHariEvent, mapLedgerEntryToContractEvent } from "./adapter";
 import type {
   ContractEvent,
@@ -77,14 +77,19 @@ async function fetchWithFallback<T>(
     controller.abort(new Error("Request timed out after 6000ms"));
   }, REQUEST_TIMEOUT_MS);
 
+  let skipStaleCache = false;
   try {
     const res = await fetch(url, {
       ...init,
+      credentials: url.startsWith("/") ? "same-origin" : "omit",
       headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
       cache: "no-store",
       signal: controller.signal,
     });
     if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        skipStaleCache = true;
+      }
       throw new Error(`${res.status} ${res.statusText}`);
     }
     const data = (await res.json()) as T;
@@ -96,7 +101,7 @@ async function fetchWithFallback<T>(
       fetchedAt: new Date().toISOString(),
     };
   } catch (err) {
-    const cached = isReadRequest ? readCache<T>(key) : null;
+    const cached = isReadRequest && !skipStaleCache ? readCache<T>(key) : null;
     if (cached) {
       return {
         data: cached.data,
@@ -436,7 +441,7 @@ export function postEventToLedger(event: ContractEvent) {
 export function postRegulatorAction(eventId: string, regulatorAction: string) {
   return fetchWithFallback<RegulatorActionResponse>(
     `regulator_action_${eventId}`,
-    `${LEDGER_BASE_URL}/ledger/events/${eventId}/action`,
+    `${LEDGER_BASE_URL}/ledger/events/${encodeURIComponent(eventId.trim())}/action`,
     {
       method: "POST",
       body: JSON.stringify({ regulator_action: regulatorAction }),
@@ -445,8 +450,7 @@ export function postRegulatorAction(eventId: string, regulatorAction: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Haripriya's inference service — raw responses always go through the
-// adapter before anything else in the app sees them.
+// Inference service (routed exclusively through authenticated /api/inference)
 // ---------------------------------------------------------------------------
 
 export async function simulateInferenceEvent(): Promise<
@@ -454,7 +458,7 @@ export async function simulateInferenceEvent(): Promise<
 > {
   const raw = await fetchWithFallback<HariSimulateEventResponse>(
     "last_simulated_raw",
-    `${INFERENCE_BASE_URL}/simulate_event`,
+    "/api/inference/simulate_event",
     { method: "POST", body: JSON.stringify({}) },
   );
   if (!raw.data) {
@@ -479,7 +483,7 @@ export async function inferForUnit(
 ): Promise<FetchResult<ContractEvent>> {
   const raw = await fetchWithFallback<HariSimulateEventResponse>(
     `last_infer_${hariUnitId}`,
-    `${INFERENCE_BASE_URL}/infer`,
+    "/api/inference/infer",
     { method: "POST", body: JSON.stringify({ source_unit: hariUnitId }) },
   );
   if (!raw.data) {
@@ -500,14 +504,14 @@ export async function inferForUnit(
 }
 
 /**
- * Gets the sensor series produced by the latest inference/simulation run.
- * Haripriya's service requires that run to exist before this endpoint is used.
+ * Gets the sensor series produced by the latest inference/simulation run
+ * via the authenticated Next.js server proxy.
  */
 export function getSensorReadings(sensor = "S_A", interval = 1) {
   const params = new URLSearchParams({ sensor, interval: String(interval) });
   return fetchWithFallback<HariReadingsResponse>(
     `readings_${sensor}_${interval}`,
-    `${INFERENCE_BASE_URL}/readings?${params.toString()}`,
+    `/api/inference/readings?${params.toString()}`,
   );
 }
 

@@ -445,7 +445,7 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
         (err as { code?: unknown }).code === "P2002",
     );
 
-    // Route pre-check rejection returns clean 400
+    // Route pre-check rejection returns clean 409 Conflict
     const dupRouteRes = await adminUsersRoute.POST(
       makeNextRequest("/api/admin/users", {
         method: "POST",
@@ -458,9 +458,9 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
         },
       }),
     );
-    assert.equal(dupRouteRes.status, 400);
+    assert.equal(dupRouteRes.status, 409);
 
-    // Concurrent race hitting Prisma P2002 directly must return controlled 409/400 (never 500)
+    // Concurrent race hitting Prisma P2002 directly must also return controlled 409 (never 500)
     const raceEmail = `race.${RUN_TAG}@integration.smarttiruppur.local`;
     const [r1, r2] = await Promise.all([
       adminUsersRoute.POST(
@@ -495,7 +495,7 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
     }
     const statuses = [r1.status, r2.status].sort((a, b) => a - b);
     assert.equal(statuses[0], 201);
-    assert.ok(statuses[1] === 400 || statuses[1] === 409, `Expected 400 or 409, got ${statuses[1]}`);
+    assert.equal(statuses[1], 409, `Expected 409, got ${statuses[1]}`);
   });
 
   it("3. User deactivation and persistence across DB-backed session validation", async () => {
@@ -1192,6 +1192,11 @@ describe("Phase 2B.2 PostgreSQL Shared Rate Limiting against smart-tiruppur-test
   const testScopeExpiry = `phase2b2_pg_test_expiry_${RUN_TAG}`;
   const testScopePrune = `phase2b2_pg_test_prune_${RUN_TAG}`;
 
+  before(() => {
+    mutableEnv.JWT_SECRET = TEST_JWT_SECRET;
+    mutableEnv.RATE_LIMIT_KEY_SECRET = TEST_RATE_LIMIT_KEY_SECRET;
+  });
+
   after(async () => {
     try {
       if (prismaMod?.prisma) {
@@ -1206,6 +1211,10 @@ describe("Phase 2B.2 PostgreSQL Shared Rate Limiting against smart-tiruppur-test
       if (prismaMod?.prisma) {
         await prismaMod.prisma.$disconnect();
       }
+      if (origJwtSecret === undefined) delete mutableEnv.JWT_SECRET;
+      else mutableEnv.JWT_SECRET = origJwtSecret;
+      if (origRateLimitKeySecret === undefined) delete mutableEnv.RATE_LIMIT_KEY_SECRET;
+      else mutableEnv.RATE_LIMIT_KEY_SECRET = origRateLimitKeySecret;
     }
   });
 
@@ -1331,5 +1340,129 @@ describe("Phase 2B.2 PostgreSQL Shared Rate Limiting against smart-tiruppur-test
       if (prevRateSecret === undefined) delete mutableEnv.RATE_LIMIT_KEY_SECRET;
       else mutableEnv.RATE_LIMIT_KEY_SECRET = prevRateSecret;
     }
+  });
+
+  it("16. Excludes REJECTED reports from STERI geocoded queries and enforces STERI/admin conflict checks in PostgreSQL", async () => {
+    const steriRoute = await import("../app/api/steri/route");
+
+    const citUser = await dbMod.db.user.create({
+      data: {
+        name: `Steri Cit ${RUN_TAG}`,
+        email: `steri.cit.${RUN_TAG}@integration.smarttiruppur.local`,
+        passwordHash: await passwordMod.hashPassword("SteriPass2026!"),
+        role: "CITIZEN",
+        active: true,
+      },
+    });
+    trackUserId(citUser.id);
+
+    const citToken = await authMod.createSessionToken({
+      id: citUser.id,
+      name: citUser.name,
+      email: citUser.email,
+      role: citUser.role,
+      industryUnitId: null,
+      organization: null,
+      tokenVersion: 0,
+    });
+
+    const eligible = await dbMod.db.citizenReport.create({
+      data: {
+        title: `Steri Eligible ${RUN_TAG}`,
+        description: "Included coordinate for STERI verification.",
+        pollutionType: "Water Pollution",
+        locationDescription: "Kasipalayam",
+        latitude: 11.119,
+        longitude: 77.395,
+        reporterId: citUser.id,
+        reporterName: citUser.name,
+        reporterEmail: citUser.email,
+      },
+    });
+    trackReportId(eligible.id);
+
+    const rejected = await dbMod.db.citizenReport.create({
+      data: {
+        title: `Steri Rejected ${RUN_TAG}`,
+        description: "Excluded after REJECTED status transition.",
+        pollutionType: "Other",
+        locationDescription: "Rejected Zone",
+        latitude: 11.4567,
+        longitude: 77.6543,
+        reporterId: citUser.id,
+        reporterName: citUser.name,
+        reporterEmail: citUser.email,
+      },
+    });
+    trackReportId(rejected.id);
+
+    await dbMod.db.citizenReport.updateStatus({
+      id: rejected.id,
+      status: "REJECTED",
+      updatedBy: "PG Integration Admin",
+      notes: "Excluded from STERI",
+    });
+
+    const coords = await dbMod.db.citizenReport.findGeocodedCoordinates();
+    assert.equal(
+      coords.some((p) => p.latitude === eligible.latitude && p.longitude === eligible.longitude),
+      true,
+    );
+    assert.equal(
+      coords.some((p) => p.latitude === rejected.latitude && p.longitude === rejected.longitude),
+      false,
+    );
+
+    const regUser = await dbMod.db.user.create({
+      data: {
+        name: `Steri Reg ${RUN_TAG}`,
+        email: `steri.reg.${RUN_TAG}@integration.smarttiruppur.local`,
+        passwordHash: await passwordMod.hashPassword("SteriPass2026!"),
+        role: "REGULATOR",
+        active: true,
+      },
+    });
+    trackUserId(regUser.id);
+    const regToken = await authMod.createSessionToken({
+      id: regUser.id,
+      name: regUser.name,
+      email: regUser.email,
+      role: regUser.role,
+      industryUnitId: null,
+      organization: null,
+      tokenVersion: 0,
+    });
+
+    assert.equal((await steriRoute.GET(makeNextRequest("/api/steri", { token: citToken }))).status, 403);
+    assert.equal((await steriRoute.GET(makeNextRequest("/api/steri", { token: regToken }))).status, 200);
+    assert.equal(
+      (
+        await steriRoute.POST(
+          makeNextRequest("/api/steri", {
+            method: "POST",
+            token: regToken,
+            body: {
+              weights: {
+                pollution: 0,
+                waterQuality: 0,
+                flood: 0,
+                groundwater: 0,
+                industrialPressure: 0,
+                complaintIntensity: 0,
+              },
+            },
+          }),
+        )
+      ).status,
+      400,
+    );
+
+    // Cleanup test-created citizen/regulator via deleteMany reports -> users before general suite teardown
+    await prismaMod.prisma.citizenReport.deleteMany({
+      where: { id: { in: [eligible.id, rejected.id] } },
+    });
+    await prismaMod.prisma.user.deleteMany({
+      where: { id: { in: [citUser.id, regUser.id] } },
+    });
   });
 });

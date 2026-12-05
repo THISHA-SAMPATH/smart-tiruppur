@@ -54,6 +54,12 @@ export class E2EUserRegistry {
     await verifyDedicatedTestDatabaseConnection();
   }
 
+  async resetTestAuthMeRateLimit(): Promise<void> {
+    await this.prisma.rateLimitBucket.deleteMany({
+      where: { scope: "auth_me" },
+    });
+  }
+
   trackUserId(id: string | undefined | null): void {
     if (id && !this.createdUserIds.includes(id)) {
       this.createdUserIds.push(id);

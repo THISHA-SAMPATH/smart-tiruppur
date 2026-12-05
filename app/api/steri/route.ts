@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { calculateSteri, evaluateSteriModels, DEFAULT_STERI_WEIGHTS } from "@/lib/steri/calculator";
 import { SteriScenarioInput, SteriWeights } from "@/lib/steri/types";
-import { DatabaseUnavailableError, db, type CitizenReport } from "@/lib/db";
+import { DatabaseUnavailableError, db } from "@/lib/db";
 import {
   apiGeneralLimiter,
   applyRateLimit,
@@ -14,6 +14,8 @@ import {
 
 export const dynamic = "force-dynamic";
 
+const ALLOWED_STERI_ROLES = ["ADMIN", "REGULATOR", "GROUNDWATER_OFFICER"] as const;
+
 const VALID_FLOOD_PRESETS = new Set([
   "BASELINE",
   "MODERATE_RAIN",
@@ -22,14 +24,7 @@ const VALID_FLOOD_PRESETS = new Set([
 ]);
 
 async function loadGeocodedReports() {
-  const reports: CitizenReport[] = await db.citizenReport.findMany();
-  const points: Array<{ latitude: number; longitude: number }> = [];
-  reports.forEach((report: CitizenReport) => {
-    if (typeof report.latitude === "number" && typeof report.longitude === "number") {
-      points.push({ latitude: report.latitude, longitude: report.longitude });
-    }
-  });
-  return points;
+  return db.citizenReport.findGeocodedCoordinates();
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -56,12 +51,30 @@ function parseOptionalQueryNumber(
   return { ok: true, value: parsed };
 }
 
+function validateWeightSum(weights: Partial<SteriWeights>): { ok: true } | { ok: false; error: string } {
+  const merged = { ...DEFAULT_STERI_WEIGHTS, ...weights };
+  const total = Object.values(merged).reduce((sum, val) => sum + val, 0);
+  if (!Number.isFinite(total) || total <= 0) {
+    return {
+      ok: false,
+      error: "Custom STERI weights must sum to greater than 0.",
+    };
+  }
+  return { ok: true };
+}
+
 function parseBodyWeights(
   input: unknown,
 ): { ok: true; value: Partial<SteriWeights> } | { ok: false; error: string } {
   if (input === undefined) return { ok: true, value: {} };
   if (!isPlainRecord(input)) {
     return { ok: false, error: "weights must be a plain object." };
+  }
+  const allowedKeys = new Set<string>(Object.keys(DEFAULT_STERI_WEIGHTS));
+  for (const suppliedKey of Object.keys(input)) {
+    if (!allowedKeys.has(suppliedKey)) {
+      return { ok: false, error: `Unknown weight key: ${suppliedKey}.` };
+    }
   }
   const weights: Partial<SteriWeights> = {};
   for (const key of Object.keys(DEFAULT_STERI_WEIGHTS) as Array<keyof SteriWeights>) {
@@ -71,6 +84,10 @@ function parseBodyWeights(
       return { ok: false, error: `Weight ${key} must be a number between 0 and 1.` };
     }
     weights[key] = rawVal;
+  }
+  const sumCheck = validateWeightSum(weights);
+  if (!sumCheck.ok) {
+    return sumCheck;
   }
   return { ok: true, value: weights };
 }
@@ -143,7 +160,7 @@ function parseQueryScenario(
 }
 
 export async function GET(request: NextRequest) {
-  const auth = await requireApiAuth(request);
+  const auth = await requireApiAuth(request, ALLOWED_STERI_ROLES);
   if (!auth.ok) return auth.response;
 
   const limit = await applyRateLimit(apiGeneralLimiter, `steri_get:${auth.user.id}`);
@@ -171,6 +188,11 @@ export async function GET(request: NextRequest) {
       if (parsed.value !== undefined) {
         customWeights[key] = parsed.value;
       }
+    }
+
+    const sumCheck = validateWeightSum(customWeights);
+    if (!sumCheck.ok) {
+      return NextResponse.json({ error: sumCheck.error }, { status: 400 });
     }
 
     const parsedScenario = parseQueryScenario(searchParams);
@@ -210,7 +232,7 @@ export async function POST(request: NextRequest) {
   const originError = verifySameOrigin(request);
   if (originError) return originError;
 
-  const auth = await requireApiAuth(request);
+  const auth = await requireApiAuth(request, ALLOWED_STERI_ROLES);
   if (!auth.ok) return auth.response;
 
   const limit = await applyRateLimit(apiGeneralLimiter, `steri_post:${auth.user.id}`);
@@ -259,8 +281,8 @@ export async function POST(request: NextRequest) {
     }
     logServerError("POST /api/steri", error);
     return NextResponse.json(
-      { error: "Invalid STERI payload or weight configuration" },
-      { status: 400 },
+      { error: "Failed to calculate Smart Tiruppur Environmental Risk Index (STERI)" },
+      { status: 500 },
     );
   }
 }

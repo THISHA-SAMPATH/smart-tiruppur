@@ -1350,4 +1350,196 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
       assert.equal("passwordHash" in u, false);
     }
   });
+
+  it("11. Enforces STERI role allowlists, excludes rejected reports, validates weights/sizes, and checks admin password/conflict rules", async () => {
+    // CITIZEN & INDUSTRY denied with 403 on GET and POST /api/steri
+    for (const deniedKey of ["citizenA", "industry"]) {
+      const token = seededUsers[deniedKey].token;
+      assert.equal(
+        (await steriRoute.GET(makeNextRequest("/api/steri", { token }))).status,
+        403,
+      );
+      assert.equal(
+        (
+          await steriRoute.POST(
+            makeNextRequest("/api/steri", { method: "POST", token, body: { compare: false } }),
+          )
+        ).status,
+        403,
+      );
+    }
+
+    // ADMIN, REGULATOR, GROUNDWATER_OFFICER permitted on GET and POST /api/steri
+    for (const allowedKey of ["admin", "regulator", "groundwater"]) {
+      const token = seededUsers[allowedKey].token;
+      const getRes = await steriRoute.GET(makeNextRequest("/api/steri", { token }));
+      assert.equal(getRes.status, 200);
+      const postRes = await steriRoute.POST(
+        makeNextRequest("/api/steri", {
+          method: "POST",
+          token,
+          body: { weights: { pollution: 0.4 }, scenario: { floodPreset: "MODERATE_RAIN" } },
+        }),
+      );
+      assert.equal(postRes.status, 200);
+    }
+
+    // Rejected reports are excluded and only { latitude, longitude } coordinates are returned
+    const eligibleReport = await db.citizenReport.create({
+      data: {
+        title: "Eligible geocoded report",
+        description: "Near Tiruppur south sector for STERI aggregation check.",
+        pollutionType: "Water Pollution",
+        locationDescription: "Tiruppur South",
+        latitude: 11.082,
+        longitude: 77.355,
+        reporterId: seededUsers.citizenA.id,
+        reporterName: seededUsers.citizenA.name,
+        reporterEmail: seededUsers.citizenA.email,
+      },
+    });
+    const rejectedReport = await db.citizenReport.create({
+      data: {
+        title: "Rejected report coordinate check",
+        description: "Marked rejected so STERI must exclude these coordinates.",
+        pollutionType: "Other",
+        locationDescription: "Mangalam",
+        latitude: 11.1065,
+        longitude: 77.26,
+        reporterId: seededUsers.citizenB.id,
+        reporterName: seededUsers.citizenB.name,
+        reporterEmail: seededUsers.citizenB.email,
+      },
+    });
+    await db.citizenReport.updateStatus({
+      id: rejectedReport.id,
+      status: "REJECTED",
+      updatedBy: "Regulator",
+      updatedByUserId: seededUsers.regulator.id,
+      notes: "Duplicate entry",
+    });
+
+    const coords = await db.citizenReport.findGeocodedCoordinates();
+    assert.equal(
+      coords.some((c) => c.latitude === eligibleReport.latitude && c.longitude === eligibleReport.longitude),
+      true,
+    );
+    assert.equal(
+      coords.some((c) => c.latitude === rejectedReport.latitude && c.longitude === rejectedReport.longitude),
+      false,
+    );
+    for (const point of coords as Array<Record<string, unknown>>) {
+      assert.deepEqual(Object.keys(point).sort(), ["latitude", "longitude"]);
+    }
+
+    // All-zero custom weights, unknown weight keys, invalid bounds & oversized POST payload rejected
+    const regToken = seededUsers.regulator.token;
+    const zeroPost = await steriRoute.POST(
+      makeNextRequest("/api/steri", {
+        method: "POST",
+        token: regToken,
+        body: {
+          weights: {
+            pollution: 0,
+            waterQuality: 0,
+            flood: 0,
+            groundwater: 0,
+            industrialPressure: 0,
+            complaintIntensity: 0,
+          },
+        },
+      }),
+    );
+    assert.equal(zeroPost.status, 400);
+
+    const zeroGet = await steriRoute.GET(
+      makeNextRequest(
+        "/api/steri?pollution=0&waterQuality=0&flood=0&groundwater=0&industrialPressure=0&complaintIntensity=0",
+        { token: regToken },
+      ),
+    );
+    assert.equal(zeroGet.status, 400);
+
+    const unknownWeight = await steriRoute.POST(
+      makeNextRequest("/api/steri", {
+        method: "POST",
+        token: regToken,
+        body: { weights: { bogusMetric: 0.5 } },
+      }),
+    );
+    assert.equal(unknownWeight.status, 400);
+
+    const hugeSteri = await steriRoute.POST(
+      makeNextRequest("/api/steri", {
+        method: "POST",
+        token: regToken,
+        body: { compare: true, junk: "x".repeat(17_000) },
+      }),
+    );
+    assert.equal(hugeSteri.status, 413);
+
+    // Admin POST rejects whitespace-only passwords and returns 409 consistently on duplicate email
+    const adminToken = seededUsers.admin.token;
+    const whitespacePassRes = await adminUsersRoute.POST(
+      makeNextRequest("/api/admin/users", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: "Whitespace Pass User",
+          email: "whitespace.pass@example.local",
+          password: "        ",
+          role: "CITIZEN",
+        },
+      }),
+    );
+    assert.equal(whitespacePassRes.status, 400);
+
+    const dupEmailRes = await adminUsersRoute.POST(
+      makeNextRequest("/api/admin/users", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: "Duplicate Email User",
+          email: seededUsers.citizenA.email.toUpperCase(),
+          password: "ValidPassword2026!",
+          role: "CITIZEN",
+        },
+      }),
+    );
+    assert.equal(dupEmailRes.status, 409);
+  });
+
+  it("12. Aligns middleware protected-page RBAC for /actions, /predictions, and /steri", async () => {
+    const middlewareMod = await import("../middleware");
+    const gatedPaths = ["/actions", "/predictions", "/steri"];
+
+    for (const targetPath of gatedPaths) {
+      const unauth = await middlewareMod.middleware(makeNextRequest(targetPath));
+      assert.equal(unauth.status, 307);
+      assert.match(
+        unauth.headers.get("location") || "",
+        new RegExp(`/login\\?callbackUrl=${encodeURIComponent(targetPath)}`),
+      );
+
+      const citDenied = await middlewareMod.middleware(
+        makeNextRequest(targetPath, { token: seededUsers.citizenA.token }),
+      );
+      assert.equal(citDenied.status, 307);
+      assert.match(citDenied.headers.get("location") || "", /\/citizen$/);
+
+      const indDenied = await middlewareMod.middleware(
+        makeNextRequest(targetPath, { token: seededUsers.industry.token }),
+      );
+      assert.equal(indDenied.status, 307);
+      assert.match(indDenied.headers.get("location") || "", /\/industry$/);
+
+      for (const okRole of ["admin", "regulator", "groundwater"]) {
+        const okRes = await middlewareMod.middleware(
+          makeNextRequest(targetPath, { token: seededUsers[okRole].token }),
+        );
+        assert.equal(okRes.status, 200);
+        assert.equal(okRes.headers.get("location"), null);
+      }
+    }
+  });
 });
