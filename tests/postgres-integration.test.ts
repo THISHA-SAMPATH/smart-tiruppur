@@ -20,8 +20,13 @@ type AdminUsersRoute = typeof import("../app/api/admin/users/route");
 type AdminUserIdRoute = typeof import("../app/api/admin/users/[id]/route");
 type CitizenReportsRoute = typeof import("../app/api/citizen-reports/route");
 type CitizenReportIdRoute = typeof import("../app/api/citizen-reports/[id]/route");
+type ActionsRoute = typeof import("../app/api/actions/route");
+type ActionAuditRoute = typeof import("../app/api/actions/[id]/audit/route");
+type ActionVerifyRoute = typeof import("../app/api/actions/ledger/verify/route");
 type AuditHashModule = typeof import("../lib/actions/audit-hash");
 type AuditVerifyModule = typeof import("../lib/actions/audit-verify");
+type ActionServiceModule = typeof import("../lib/actions/service");
+type ActionValidationModule = typeof import("../lib/actions/validation");
 
 let authMod: AuthModule;
 let dbMod: DbModule;
@@ -35,8 +40,13 @@ let adminUsersRoute: AdminUsersRoute;
 let adminUserIdRoute: AdminUserIdRoute;
 let citizenReportsRoute: CitizenReportsRoute;
 let citizenReportIdRoute: CitizenReportIdRoute;
+let actionsRoute: ActionsRoute;
+let actionAuditRoute: ActionAuditRoute;
+let actionVerifyRoute: ActionVerifyRoute;
 let auditHashMod: AuditHashModule;
 let auditVerifyMod: AuditVerifyModule;
+let actionServiceMod: ActionServiceModule;
+let actionValidationMod: ActionValidationModule;
 
 const TEST_JWT_SECRET = "postgres-integration-test-jwt-secret-32chars!!";
 const TEST_RATE_LIMIT_KEY_SECRET = "postgres-integration-rate-limit-secret-32c!!";
@@ -218,8 +228,13 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
     adminUserIdRoute = await import("../app/api/admin/users/[id]/route");
     citizenReportsRoute = await import("../app/api/citizen-reports/route");
     citizenReportIdRoute = await import("../app/api/citizen-reports/[id]/route");
+    actionsRoute = await import("../app/api/actions/route");
+    actionAuditRoute = await import("../app/api/actions/[id]/audit/route");
+    actionVerifyRoute = await import("../app/api/actions/ledger/verify/route");
     auditHashMod = await import("../lib/actions/audit-hash");
     auditVerifyMod = await import("../lib/actions/audit-verify");
+    actionServiceMod = await import("../lib/actions/service");
+    actionValidationMod = await import("../lib/actions/validation");
 
     // Read-only verification that target PostgreSQL has the expected schema migrations applied
     const dbCheck = await prismaMod.prisma.$queryRaw<Array<{ db_name: string }>>`
@@ -1474,6 +1489,16 @@ describe("Phase 2B.2 PostgreSQL Shared Rate Limiting against smart-tiruppur-test
 });
 
 describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against smart-tiruppur-test", () => {
+  before(() => {
+    mutableEnv.JWT_SECRET = TEST_JWT_SECRET;
+    mutableEnv.RATE_LIMIT_KEY_SECRET = TEST_RATE_LIMIT_KEY_SECRET;
+  });
+
+  after(() => {
+    mutableEnv.JWT_SECRET = origJwtSecret;
+    mutableEnv.RATE_LIMIT_KEY_SECRET = origRateLimitKeySecret;
+  });
+
   it("17. Enforces Phase 2C.1 persistent actions schema, genesis uniqueness, idempotency key constraint, sequence gaps, and append-only trigger", async () => {
     const applied2c1 = await prismaMod.prisma.$queryRaw<Array<{ migration_name: string }>>`
       SELECT migration_name
@@ -1512,12 +1537,16 @@ describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against sm
       true,
     );
 
-    // Production/fresh ledger starts empty with zero automatic demo action seeding
+    // Zero automatic DEMO_SEED actions exist in PostgreSQL; persisted audit chain is valid
+    const demoSeedCount = await prismaMod.prisma.actionRecommendation.count({
+      where: { provenance: "DEMO_SEED" },
+    });
+    assert.equal(demoSeedCount, 0);
     const initialActionCount = await prismaMod.prisma.actionRecommendation.count();
-    assert.equal(initialActionCount, 0);
-    const emptyVerify = await auditVerifyMod.verifyPersistedActionAuditChain();
-    assert.equal(emptyVerify.valid, true);
-    assert.equal(emptyVerify.checkedCount, 0);
+    const initialAuditCount = await prismaMod.prisma.actionAuditEntry.count();
+    const initialVerify = await auditVerifyMod.verifyPersistedActionAuditChain();
+    assert.equal(initialVerify.valid, true);
+    assert.equal(initialVerify.checkedCount, initialAuditCount);
 
     class RollbackSentinel extends Error {}
 
@@ -1536,6 +1565,14 @@ describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against sm
 
     try {
       await prismaMod.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${actionServiceMod.ACTION_AUDIT_CHAIN_LOCK_ID})`;
+        const existingTip = await tx.actionAuditEntry.findFirst({
+          orderBy: { seq: "desc" },
+          select: { seq: true, hash: true },
+        });
+        const basePrevHash = existingTip?.hash ?? null;
+        const preTxGapCount = initialVerify.sequenceGapCount;
+
         const action = await tx.actionRecommendation.create({
           data: {
             sourceIncidentId: null,
@@ -1586,7 +1623,7 @@ describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against sm
           idempotencyKey: idemKey1,
           requestFingerprint: fp1,
           createdAt: ts1,
-          prevHash: null,
+          prevHash: basePrevHash,
         });
 
         await tx.actionAuditEntry.create({
@@ -1604,7 +1641,7 @@ describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against sm
             idempotencyKey: idemKey1,
             requestFingerprint: fp1,
             createdAt: ts1,
-            prevHash: null,
+            prevHash: basePrevHash,
             hash: hash1,
           },
         });
@@ -1692,10 +1729,10 @@ describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against sm
         });
         const chainCheck = auditHashMod.verifyActionAuditChain(storedRows);
         assert.equal(chainCheck.valid, true);
-        assert.equal(chainCheck.checkedCount, 2);
+        assert.equal(chainCheck.checkedCount, initialAuditCount + 2);
         assert.equal(chainCheck.headSeq, seq2);
         assert.equal(chainCheck.headHash, hash2);
-        assert.equal(chainCheck.sequenceGapCount, 1);
+        assert.ok(chainCheck.sequenceGapCount >= preTxGapCount + 1);
 
         // Enforce single-genesis partial unique index (prevHash IS NULL)
         await tx.$executeRawUnsafe("SAVEPOINT sp_dup_genesis");
@@ -1782,12 +1819,487 @@ describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against sm
       }
     }
 
-    // Confirm zero leftover action/audit rows committed
-    assert.equal(await prismaMod.prisma.actionRecommendation.count(), 0);
-    assert.equal(await prismaMod.prisma.actionAuditEntry.count(), 0);
+    // Confirm rolled-back Test 17 transaction committed zero net action/audit rows
+    assert.equal(await prismaMod.prisma.actionRecommendation.count(), initialActionCount);
+    assert.equal(await prismaMod.prisma.actionAuditEntry.count(), initialAuditCount);
 
     await prismaMod.prisma.user.deleteMany({
       where: { id: actor.id },
+    });
+  });
+
+  it("18. Persists create/read/update, rolls back failed audit writes, handles expectedVersion & cross-action concurrency, verifies >500 paged audit entries, and protects audit rows on user deletion", async () => {
+    const sharedHash = await passwordMod.hashPassword("Phase2C2PgPass!");
+    const pgAdmin = await dbMod.db.user.create({
+      data: {
+        name: `P2C2 Admin ${RUN_TAG}`,
+        email: `p2c2.admin.${RUN_TAG}@integration.smarttiruppur.local`,
+        passwordHash: sharedHash,
+        role: "ADMIN",
+        active: true,
+      },
+    });
+    const pgRegulator = await dbMod.db.user.create({
+      data: {
+        name: `P2C2 Regulator ${RUN_TAG}`,
+        email: `p2c2.reg.${RUN_TAG}@integration.smarttiruppur.local`,
+        passwordHash: sharedHash,
+        role: "REGULATOR",
+        active: true,
+      },
+    });
+    const pgGroundwater = await dbMod.db.user.create({
+      data: {
+        name: `P2C2 Groundwater ${RUN_TAG}`,
+        email: `p2c2.gw.${RUN_TAG}@integration.smarttiruppur.local`,
+        passwordHash: sharedHash,
+        role: "GROUNDWATER_OFFICER",
+        active: true,
+      },
+    });
+    trackUserId(pgGroundwater.id);
+
+    const adminTok = await authMod.createSessionToken({ ...pgAdmin, tokenVersion: 0 });
+    const regTok = await authMod.createSessionToken({ ...pgRegulator, tokenVersion: 0 });
+    const gwTok = await authMod.createSessionToken({ ...pgGroundwater, tokenVersion: 0 });
+
+    // Unauthorized/read-only role & DELETE checks
+    assert.equal(
+      (
+        await actionsRoute.POST(
+          makeNextRequest("/api/actions", {
+            method: "POST",
+            token: gwTok,
+            body: { title: "Denied GW Write" },
+          }),
+        )
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await actionVerifyRoute.GET(
+          makeNextRequest("/api/actions/ledger/verify", { token: gwTok }),
+        )
+      ).status,
+      403,
+    );
+    assert.equal((await actionsRoute.DELETE()).status, 405);
+
+    // 1. Create two persistent actions via API
+    const createResA = await actionsRoute.POST(
+      makeNextRequest("/api/actions", {
+        method: "POST",
+        token: adminTok,
+        headers: { "Idempotency-Key": `pg-create-a-${RUN_TAG}` },
+        body: {
+          title: `PG Action A ${RUN_TAG}`,
+          recommendedAction: "Inspect outfall sensor station 1",
+          responsibleDepartment: "Tamil Nadu Pollution Control Board (TNPCB)",
+          urgency: "Within 24 hours",
+          riskScore: 0.91,
+          reason: "Sustained EC deviation in downstream reach",
+          assignedToUserId: pgRegulator.id,
+          status: "ASSIGNED",
+        },
+      }),
+    );
+    assert.equal(createResA.status, 201);
+    const actionA = await createResA.json();
+    assert.equal(actionA.version, 1);
+
+    const createResB = await actionsRoute.POST(
+      makeNextRequest("/api/actions", {
+        method: "POST",
+        token: regTok,
+        headers: { "Idempotency-Key": `pg-create-b-${RUN_TAG}` },
+        body: {
+          title: `PG Action B ${RUN_TAG}`,
+          recommendedAction: "Verify ZLD flow meter log at Cluster B",
+          responsibleDepartment: "Central Ground Water Board (CGWB)",
+          urgency: "Within 48 hours",
+          riskScore: 0.77,
+          reason: "Piezometer drawdown anomaly",
+        },
+      }),
+    );
+    assert.equal(createResB.status, 201);
+    const actionB = await createResB.json();
+    assert.equal(actionB.version, 1);
+
+    // Verify GET /api/actions returns persisted records
+    const listRes = await actionsRoute.GET(
+      makeNextRequest("/api/actions", { token: gwTok }),
+    );
+    assert.equal(listRes.status, 200);
+    const listed = (await listRes.json()) as Array<{ id: string }>;
+    assert.equal(listed.some((item) => item.id === actionA.id), true);
+    assert.equal(listed.some((item) => item.id === actionB.id), true);
+
+    // 2. Failed audit insertion rolls back action mutation atomically
+    await assert.rejects(
+      () =>
+        prismaMod.prisma.$transaction(async (tx) => {
+          await tx.actionRecommendation.update({
+            where: { id: actionA.id },
+            data: { status: "IN_PROGRESS", actionNotes: "Should roll back", version: { increment: 1 } },
+          });
+          await tx.actionAuditEntry.create({
+            data: {
+              id: `aud_fail_${RUN_TAG}`,
+              actionId: actionA.id,
+              eventType: "STATUS_CHANGED",
+              changedFields: ["status"],
+              actorUserId: pgAdmin.id,
+              actorNameSnapshot: pgAdmin.name,
+              actorRoleSnapshot: pgAdmin.role,
+              afterState: { status: "IN_PROGRESS" },
+              prevHash: null, // Violates single-genesis partial unique index!
+              hash: `bad_hash_${RUN_TAG}`,
+            },
+          });
+        }),
+      /23505|already exists|unique/i,
+    );
+    const intactA = await prismaMod.prisma.actionRecommendation.findUniqueOrThrow({
+      where: { id: actionA.id },
+    });
+    assert.equal(intactA.status, "ASSIGNED");
+    assert.equal(intactA.version, 1);
+    assert.equal(intactA.actionNotes, null);
+
+    // 3. Two simultaneous PATCH requests with same expectedVersion (1): exactly one succeeds
+    const [race1, race2] = await Promise.allSettled([
+      actionServiceMod.actionService.updateAction({
+        rawBody: {
+          id: actionA.id,
+          expectedVersion: 1,
+          status: "IN_PROGRESS",
+          notes: "Race winner 1",
+        },
+        actor: pgAdmin,
+        idempotencyKey: `pg-race-1-${RUN_TAG}`,
+      }),
+      actionServiceMod.actionService.updateAction({
+        rawBody: {
+          id: actionA.id,
+          expectedVersion: 1,
+          status: "IN_PROGRESS",
+          notes: "Race winner 2",
+        },
+        actor: pgRegulator,
+        idempotencyKey: `pg-race-2-${RUN_TAG}`,
+      }),
+    ]);
+    const fulfilledCount = [race1, race2].filter((r) => r.status === "fulfilled").length;
+    const rejectedItems = [race1, race2].filter(
+      (r): r is PromiseRejectedResult => r.status === "rejected",
+    );
+    assert.equal(fulfilledCount, 1);
+    assert.equal(rejectedItems.length, 1);
+    assert.ok(rejectedItems[0].reason instanceof actionValidationMod.ActionConflictError);
+
+    // 4. Idempotency replay vs mismatched-payload 409 conflict
+    const idemPatchKey = `pg-idem-patch-${RUN_TAG}`;
+    const patchPass = await actionsRoute.PATCH(
+      makeNextRequest("/api/actions", {
+        method: "PATCH",
+        token: regTok,
+        headers: { "Idempotency-Key": idemPatchKey },
+        body: {
+          id: actionB.id,
+          expectedVersion: 1,
+          status: "IN_PROGRESS",
+          notes: "Started cluster inspection",
+        },
+      }),
+    );
+    assert.equal(patchPass.status, 200);
+    const updatedB = await patchPass.json();
+    assert.equal(updatedB.version, 2);
+
+    const auditCountBeforeReplay = await prismaMod.prisma.actionAuditEntry.count({
+      where: { actionId: actionB.id },
+    });
+    const replayPatch = await actionsRoute.PATCH(
+      makeNextRequest("/api/actions", {
+        method: "PATCH",
+        token: regTok,
+        headers: { "Idempotency-Key": idemPatchKey },
+        body: {
+          id: actionB.id,
+          expectedVersion: 1,
+          status: "IN_PROGRESS",
+          notes: "Started cluster inspection",
+        },
+      }),
+    );
+    assert.equal(replayPatch.status, 200);
+    assert.equal(replayPatch.headers.get("X-Idempotent-Replay"), "true");
+    assert.equal(
+      await prismaMod.prisma.actionAuditEntry.count({ where: { actionId: actionB.id } }),
+      auditCountBeforeReplay,
+    );
+
+    const mismatchPatch = await actionsRoute.PATCH(
+      makeNextRequest("/api/actions", {
+        method: "PATCH",
+        token: regTok,
+        headers: { "Idempotency-Key": idemPatchKey },
+        body: {
+          id: actionB.id,
+          expectedVersion: 1,
+          status: "RESOLVED",
+          notes: "Altered payload with same key",
+        },
+      }),
+    );
+    assert.equal(mismatchPatch.status, 409);
+
+    // 5. Concurrent updates to different actions (A at v2, B at v2) preserve continuous valid chain
+    await Promise.all([
+      actionServiceMod.actionService.updateAction({
+        rawBody: {
+          id: actionA.id,
+          expectedVersion: 2,
+          status: "VERIFIED",
+          assignedToUserId: null,
+          notes: null,
+        },
+        actor: pgAdmin,
+        idempotencyKey: `pg-conc-a-${RUN_TAG}`,
+      }),
+      actionServiceMod.actionService.updateAction({
+        rawBody: {
+          id: actionB.id,
+          expectedVersion: 2,
+          status: "VERIFIED",
+          notes: "Concurrent verify B",
+        },
+        actor: pgRegulator,
+        idempotencyKey: `pg-conc-b-${RUN_TAG}`,
+      }),
+    ]);
+
+    const afterConcurrentVerify = await auditVerifyMod.verifyPersistedActionAuditChain({
+      batchSize: 50,
+    });
+    assert.equal(afterConcurrentVerify.valid, true);
+
+    // 6. User deletion attempt on an audit author must return 409 and NOT mutate audit rows
+    const beforeAuditSnapshot = await prismaMod.prisma.actionAuditEntry.findMany({
+      where: { actorUserId: pgRegulator.id },
+      orderBy: { seq: "asc" },
+      select: { id: true, seq: true, actorUserId: true, hash: true },
+    });
+    assert.ok(beforeAuditSnapshot.length >= 1);
+
+    const deleteRegUserRes = await adminUserIdRoute.DELETE(
+      makeNextRequest(`/api/admin/users/${pgRegulator.id}`, {
+        method: "DELETE",
+        token: adminTok,
+      }),
+      { params: Promise.resolve({ id: pgRegulator.id }) },
+    );
+    assert.equal(deleteRegUserRes.status, 409);
+
+    const afterAuditSnapshot = await prismaMod.prisma.actionAuditEntry.findMany({
+      where: { actorUserId: pgRegulator.id },
+      orderBy: { seq: "asc" },
+      select: { id: true, seq: true, actorUserId: true, hash: true },
+    });
+    assert.deepEqual(afterAuditSnapshot, beforeAuditSnapshot);
+
+    // 7. Ensure >500 committed audit entries exist and verify across multiple keyset pages
+    const currentAuditTotal = await prismaMod.prisma.actionAuditEntry.count();
+    const targetAuditCount = 520;
+    if (currentAuditTotal < targetAuditCount) {
+      const needed = targetAuditCount - currentAuditTotal;
+      const chunkSize = 130;
+      for (let offset = 0; offset < needed; offset += chunkSize) {
+        const countInChunk = Math.min(chunkSize, needed - offset);
+        await prismaMod.prisma.$transaction(
+          async (tx) => {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(${actionServiceMod.ACTION_AUDIT_CHAIN_LOCK_ID})`;
+            const tip = await tx.actionAuditEntry.findFirst({
+              orderBy: { seq: "desc" },
+              select: { hash: true },
+            });
+            let prevHash = tip?.hash ?? null;
+
+            const seqRows = await tx.$queryRaw<Array<{ seq: bigint | number }>>`
+              SELECT nextval(pg_get_serial_sequence('"ActionAuditEntry"', 'seq')) AS seq
+              FROM generate_series(1, ${countInChunk})
+            `;
+
+            const records = seqRows.map((row, idx) => {
+              const seq = Number(row.seq);
+              const id = `aud_bulk_${RUN_TAG}_${offset + idx}`;
+              const createdAt = new Date();
+              const afterState = { status: "VERIFIED", batchIndex: offset + idx };
+              const hash = auditHashMod.computeActionAuditHash({
+                id,
+                seq,
+                actionId: actionB.id,
+                eventType: "NOTES_UPDATED",
+                changedFields: ["actionNotes"],
+                actorUserId: pgAdmin.id,
+                actorNameSnapshot: pgAdmin.name,
+                actorRoleSnapshot: pgAdmin.role,
+                beforeState: { status: "VERIFIED" },
+                afterState,
+                createdAt,
+                prevHash,
+              });
+              const record = {
+                id,
+                seq,
+                actionId: actionB.id,
+                eventType: "NOTES_UPDATED" as const,
+                changedFields: ["actionNotes"],
+                actorUserId: pgAdmin.id,
+                actorNameSnapshot: pgAdmin.name,
+                actorRoleSnapshot: pgAdmin.role,
+                beforeState: { status: "VERIFIED" },
+                afterState,
+                createdAt,
+                prevHash,
+                hash,
+              };
+              prevHash = hash;
+              return record;
+            });
+
+            await tx.actionAuditEntry.createMany({ data: records });
+          },
+          { maxWait: 10000, timeout: 30000 },
+        );
+      }
+    }
+
+    const totalNow = await prismaMod.prisma.actionAuditEntry.count();
+    assert.ok(totalNow > 500, `Expected >500 committed audit entries, got ${totalNow}`);
+
+    const pagedVerifyRes = await actionVerifyRoute.GET(
+      makeNextRequest("/api/actions/ledger/verify?batchSize=100", { token: adminTok }),
+    );
+    assert.equal(pagedVerifyRes.status, 200);
+    const pagedVerifyJson = await pagedVerifyRes.json();
+    assert.equal(pagedVerifyJson.valid, true);
+    assert.equal(pagedVerifyJson.checkedCount, totalNow);
+
+    // Invalid batchSize rejected with 400
+    assert.equal(
+      (
+        await actionVerifyRoute.GET(
+          makeNextRequest("/api/actions/ledger/verify?batchSize=NaN", { token: adminTok }),
+        )
+      ).status,
+      400,
+    );
+
+    // 8. Revalidate actor active status and live DB role inside mutation transactions
+    const tempActor = await dbMod.db.user.create({
+      data: {
+        name: `P2C2 Revalidate Actor ${RUN_TAG}`,
+        email: `p2c2.reval.${RUN_TAG}@integration.smarttiruppur.local`,
+        passwordHash: sharedHash,
+        role: "ADMIN",
+        active: true,
+      },
+    });
+    trackUserId(tempActor.id);
+
+    // Move actionA to RESOLVED via authoritative admin, then test demoted & inactive revalidation
+    const currentA = await prismaMod.prisma.actionRecommendation.findUniqueOrThrow({
+      where: { id: actionA.id },
+    });
+    const resolvedA = await actionServiceMod.actionService.updateAction({
+      rawBody: {
+        id: actionA.id,
+        expectedVersion: currentA.version,
+        status: "RESOLVED",
+        notes: "Resolved prior to actor demotion test",
+      },
+      actor: pgAdmin,
+      idempotencyKey: `pg-resolve-a-${RUN_TAG}`,
+    });
+
+    // Demote tempActor to REGULATOR in DB, but pass stale actor.role = "ADMIN"
+    await prismaMod.prisma.user.update({
+      where: { id: tempActor.id },
+      data: { role: "REGULATOR" },
+    });
+    await assert.rejects(
+      () =>
+        actionServiceMod.actionService.updateAction({
+          rawBody: {
+            id: actionA.id,
+            expectedVersion: resolvedA.action.version,
+            status: "OPEN",
+            notes: "Attempt reopen using stale ADMIN role",
+          },
+          actor: { ...tempActor, role: "ADMIN" },
+          idempotencyKey: `pg-stale-role-reopen-${RUN_TAG}`,
+        }),
+      (err: unknown) =>
+        err instanceof actionValidationMod.ActionForbiddenError &&
+        /terminal for regulators/i.test(err.message),
+    );
+
+    // Demote tempActor to GROUNDWATER_OFFICER in DB while passing stale role = "ADMIN"
+    await prismaMod.prisma.user.update({
+      where: { id: tempActor.id },
+      data: { role: "GROUNDWATER_OFFICER" },
+    });
+    await assert.rejects(
+      () =>
+        actionServiceMod.actionService.createAction({
+          rawBody: {
+            title: "Stale Role Should Fail",
+            recommendedAction: "Must be rejected inside tx",
+            responsibleDepartment: "Municipal Engineering",
+            urgency: "Immediate",
+            riskScore: 0.5,
+            reason: "Testing live DB role check",
+          },
+          actor: { ...tempActor, role: "ADMIN" },
+          idempotencyKey: `pg-stale-role-create-${RUN_TAG}`,
+        }),
+      (err: unknown) => err instanceof actionValidationMod.ActionForbiddenError,
+    );
+
+    // Deactivate tempActor while passing stale active/ADMIN snapshot
+    await prismaMod.prisma.user.update({
+      where: { id: tempActor.id },
+      data: { role: "ADMIN", active: false },
+    });
+    await assert.rejects(
+      () =>
+        actionServiceMod.actionService.updateAction({
+          rawBody: {
+            id: actionB.id,
+            expectedVersion: 3,
+            status: "RESOLVED",
+            notes: "Inactive actor attempt",
+          },
+          actor: { ...tempActor, role: "ADMIN" },
+          idempotencyKey: `pg-inactive-actor-${RUN_TAG}`,
+        }),
+      (err: unknown) => err instanceof actionValidationMod.ActionForbiddenError,
+    );
+
+    // Confirm audit ledger remains completely valid after all rejections
+    const postRevalVerify = await auditVerifyMod.verifyPersistedActionAuditChain({ batchSize: 100 });
+    assert.equal(postRevalVerify.valid, true);
+
+    // Deactivate audited test actor accounts rather than hard-deleting them (immutable audit preservation)
+    await prismaMod.prisma.user.updateMany({
+      where: { id: { in: [pgAdmin.id, pgRegulator.id] } },
+      data: { active: false, tokenVersion: { increment: 1 } },
+    });
+    await prismaMod.prisma.user.deleteMany({
+      where: { id: { in: [pgGroundwater.id, tempActor.id] } },
     });
   });
 });

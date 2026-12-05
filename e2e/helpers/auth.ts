@@ -35,6 +35,7 @@ export class E2EUserRegistry {
   public readonly runTag: string;
   private readonly prisma: PrismaClient;
   private readonly createdUserIds: string[] = [];
+  private readonly auditedUserIds: string[] = [];
   private readonly createdReportIds: string[] = [];
   private seq = 0;
 
@@ -60,9 +61,30 @@ export class E2EUserRegistry {
     });
   }
 
+  async resetTestLoginIpRateLimit(): Promise<void> {
+    await this.prisma.rateLimitBucket.deleteMany({
+      where: { scope: "login_ip" },
+    });
+  }
+
   trackUserId(id: string | undefined | null): void {
-    if (id && !this.createdUserIds.includes(id)) {
+    if (id && !this.createdUserIds.includes(id) && !this.auditedUserIds.includes(id)) {
       this.createdUserIds.push(id);
+    }
+  }
+
+  /**
+   * Marks a test user who authored immutable ActionAuditEntry records so cleanup
+   * deactivates the account rather than hard-deleting it against the append-only trigger.
+   */
+  markUserAsAuditAuthor(id: string | undefined | null): void {
+    if (!id) return;
+    const idx = this.createdUserIds.indexOf(id);
+    if (idx !== -1) {
+      this.createdUserIds.splice(idx, 1);
+    }
+    if (!this.auditedUserIds.includes(id)) {
+      this.auditedUserIds.push(id);
     }
   }
 
@@ -140,6 +162,13 @@ export class E2EUserRegistry {
         );
       }
 
+      if (this.auditedUserIds.length > 0) {
+        await this.prisma.user.updateMany({
+          where: { id: { in: this.auditedUserIds } },
+          data: { active: false, tokenVersion: { increment: 1 } },
+        });
+      }
+
       if (this.createdUserIds.length > 0) {
         await this.prisma.user.deleteMany({
           where: { id: { in: this.createdUserIds } },
@@ -193,10 +222,16 @@ export async function loginViaUI(
   credentials: { email: string; password: string },
   expectedPath?: string | RegExp,
 ): Promise<void> {
-  await page.goto("/login", { waitUntil: "domcontentloaded" });
-  await expect(page.locator("#login-email")).toBeVisible();
-  await page.locator("#login-email").fill(credentials.email);
-  await page.locator("#login-password").fill(credentials.password);
+  await page.goto("/login", { waitUntil: "load" });
+  const emailInput = page.locator("#login-email");
+  const passwordInput = page.locator("#login-password");
+  await expect(emailInput).toBeVisible();
+  await emailInput.fill(credentials.email);
+  await passwordInput.fill(credentials.password);
+  if ((await emailInput.inputValue()) !== credentials.email) {
+    await emailInput.fill(credentials.email);
+  }
+  await expect(emailInput).toHaveValue(credentials.email);
 
   const loginResponsePromise = page.waitForResponse(
     (res) => res.url().includes("/api/auth/login") && res.request().method() === "POST",

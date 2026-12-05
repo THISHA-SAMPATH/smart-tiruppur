@@ -1,10 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
+import { handleActionRouteError } from "@/lib/actions/http";
 import { actionService } from "@/lib/actions/service";
-import { ActionStatus } from "@/lib/actions/types";
+import type { ActionStatus } from "@/lib/actions/types";
+import {
+  ACTION_READ_ROLES,
+  ACTION_WRITE_ROLES,
+  ActionValidationError,
+  parseActionStatus,
+  parseDepartmentRole,
+  validateIdempotencyKeyHeader,
+} from "@/lib/actions/validation";
 import {
   apiGeneralLimiter,
   applyRateLimit,
-  logServerError,
   parseJsonBody,
   requireApiAuth,
   verifySameOrigin,
@@ -12,17 +20,8 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const VALID_ACTION_STATUSES = new Set<ActionStatus>([
-  "OPEN",
-  "ASSIGNED",
-  "IN_PROGRESS",
-  "VERIFIED",
-  "RESOLVED",
-  "REJECTED",
-]);
-
 export async function GET(request: NextRequest) {
-  const auth = await requireApiAuth(request, ["ADMIN", "REGULATOR", "GROUNDWATER_OFFICER"]);
+  const auth = await requireApiAuth(request, ACTION_READ_ROLES);
   if (!auth.ok) return auth.response;
 
   const limit = await applyRateLimit(apiGeneralLimiter, `actions_get:${auth.user.id}`);
@@ -31,17 +30,92 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const rawStatus = searchParams.get("status");
+    const rawDepartment = searchParams.get("responsibleDepartment");
+    const rawAssignedUser = searchParams.get("assignedToUserId");
+    const rawSourceIncident = searchParams.get("sourceIncidentId");
 
-    if (rawStatus !== null && rawStatus !== "" && !VALID_ACTION_STATUSES.has(rawStatus as ActionStatus)) {
-      return NextResponse.json({ error: "Invalid status filter." }, { status: 400 });
+    const statusFilter: ActionStatus | undefined =
+      rawStatus !== null && rawStatus.trim() !== ""
+        ? parseActionStatus(rawStatus.trim())
+        : undefined;
+
+    const departmentFilter =
+      rawDepartment !== null && rawDepartment.trim() !== ""
+        ? parseDepartmentRole(rawDepartment.trim())
+        : undefined;
+
+    let assignedToUserId: string | undefined;
+    if (rawAssignedUser !== null && rawAssignedUser.trim() !== "") {
+      if (rawAssignedUser.trim().length > 128) {
+        throw new ActionValidationError("Invalid assignedToUserId filter.");
+      }
+      assignedToUserId = rawAssignedUser.trim();
     }
 
-    const statusFilter = rawStatus ? (rawStatus as ActionStatus) : undefined;
-    const list = actionService.getRecommendations(statusFilter);
+    let sourceIncidentId: string | undefined;
+    if (rawSourceIncident !== null && rawSourceIncident.trim() !== "") {
+      if (rawSourceIncident.trim().length > 128) {
+        throw new ActionValidationError("Invalid sourceIncidentId filter.");
+      }
+      sourceIncidentId = rawSourceIncident.trim();
+    }
+
+    const list = await actionService.listActions({
+      status: statusFilter,
+      responsibleDepartment: departmentFilter,
+      assignedToUserId,
+      sourceIncidentId,
+    });
     return NextResponse.json(list);
   } catch (error) {
-    logServerError("GET /api/actions", error);
-    return NextResponse.json({ error: "Failed to fetch action recommendations" }, { status: 500 });
+    return handleActionRouteError(
+      "GET /api/actions",
+      error,
+      "Failed to fetch action recommendations",
+    );
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const originError = verifySameOrigin(request);
+  if (originError) return originError;
+
+  const auth = await requireApiAuth(request, ACTION_WRITE_ROLES);
+  if (!auth.ok) return auth.response;
+
+  const limit = await applyRateLimit(apiGeneralLimiter, `actions_post:${auth.user.id}`);
+  if (limit) return limit;
+
+  let idempotencyKey: string | null;
+  try {
+    idempotencyKey = validateIdempotencyKeyHeader(request.headers.get("idempotency-key"));
+  } catch (error) {
+    return handleActionRouteError(
+      "POST /api/actions",
+      error,
+      "Invalid Idempotency-Key header.",
+    );
+  }
+
+  const parsedBody = await parseJsonBody(request, 32 * 1024);
+  if (!parsedBody.ok) return parsedBody.response;
+
+  try {
+    const result = await actionService.createAction({
+      rawBody: parsedBody.data,
+      actor: auth.user,
+      idempotencyKey,
+    });
+    return NextResponse.json(result.action, {
+      status: result.replayed ? 200 : 201,
+      headers: result.replayed ? { "X-Idempotent-Replay": "true" } : undefined,
+    });
+  } catch (error) {
+    return handleActionRouteError(
+      "POST /api/actions",
+      error,
+      "Failed to create action recommendation",
+    );
   }
 }
 
@@ -49,50 +123,48 @@ export async function PATCH(request: NextRequest) {
   const originError = verifySameOrigin(request);
   if (originError) return originError;
 
-  const auth = await requireApiAuth(request, ["ADMIN", "REGULATOR"]);
+  const auth = await requireApiAuth(request, ACTION_WRITE_ROLES);
   if (!auth.ok) return auth.response;
 
   const limit = await applyRateLimit(apiGeneralLimiter, `actions_patch:${auth.user.id}`);
   if (limit) return limit;
 
+  let idempotencyKey: string | null;
+  try {
+    idempotencyKey = validateIdempotencyKeyHeader(request.headers.get("idempotency-key"));
+  } catch (error) {
+    return handleActionRouteError(
+      "PATCH /api/actions",
+      error,
+      "Invalid Idempotency-Key header.",
+    );
+  }
+
   const parsedBody = await parseJsonBody(request, 16 * 1024);
   if (!parsedBody.ok) return parsedBody.response;
 
   try {
-    const { id, status, notes, assignedTo } = parsedBody.data;
-
-    if (typeof id !== "string" || id.trim().length === 0 || id.trim().length > 128) {
-      return NextResponse.json({ error: "Valid action recommendation id is required." }, { status: 400 });
-    }
-
-    if (typeof status !== "string" || !VALID_ACTION_STATUSES.has(status as ActionStatus)) {
-      return NextResponse.json(
-        { error: "Invalid status. Must be a valid ActionStatus." },
-        { status: 400 },
-      );
-    }
-
-    if (notes !== undefined && (typeof notes !== "string" || notes.length > 2000)) {
-      return NextResponse.json({ error: "notes must be a string (max 2000 chars)." }, { status: 400 });
-    }
-
-    if (assignedTo !== undefined && (typeof assignedTo !== "string" || assignedTo.trim().length > 120)) {
-      return NextResponse.json({ error: "assignedTo must be a string (max 120 chars)." }, { status: 400 });
-    }
-
-    const updated = actionService.updateStatus(
-      id.trim(),
-      status as ActionStatus,
-      typeof notes === "string" ? notes.trim() : undefined,
-      typeof assignedTo === "string" ? assignedTo.trim() : undefined,
-    );
-    if (!updated) {
-      return NextResponse.json({ error: "Recommendation not found" }, { status: 404 });
-    }
-
-    return NextResponse.json(updated);
+    const result = await actionService.updateAction({
+      rawBody: parsedBody.data,
+      actor: auth.user,
+      idempotencyKey,
+    });
+    return NextResponse.json(result.action, {
+      status: 200,
+      headers: result.replayed ? { "X-Idempotent-Replay": "true" } : undefined,
+    });
   } catch (error) {
-    logServerError("PATCH /api/actions", error);
-    return NextResponse.json({ error: "Failed to update recommendation status" }, { status: 500 });
+    return handleActionRouteError(
+      "PATCH /api/actions",
+      error,
+      "Failed to update recommendation status",
+    );
   }
+}
+
+export async function DELETE() {
+  return NextResponse.json(
+    { error: "Method Not Allowed: Actions cannot be deleted." },
+    { status: 405, headers: { Allow: "GET, POST, PATCH" } },
+  );
 }

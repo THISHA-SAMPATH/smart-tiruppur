@@ -167,7 +167,11 @@ function isPrismaNotFoundError(err: unknown): boolean {
 function isPrismaConstraintError(err: unknown): boolean {
   if (typeof err !== "object" || err === null) return false;
   const code = (err as { code?: unknown }).code;
-  return code === "P2002" || code === "P2003";
+  if (code === "P2002" || code === "P2003" || code === "P2004") {
+    return true;
+  }
+  const msg = String((err as { message?: unknown }).message || "");
+  return msg.includes("23514") || msg.includes("ActionAuditEntry is append-only");
 }
 
 // Check if a real PostgreSQL database URL is configured
