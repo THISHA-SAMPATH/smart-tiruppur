@@ -47,7 +47,7 @@ export async function GET(request: Request) {
   const auth = await requireApiAuth(request);
   if (!auth.ok) return auth.response;
 
-  const limit = applyRateLimit(apiGeneralLimiter, `citizen_reports_get:${auth.user.id}`);
+  const limit = await applyRateLimit(apiGeneralLimiter, `citizen_reports_get:${auth.user.id}`);
   if (limit) return limit;
 
   try {
@@ -88,7 +88,7 @@ export async function POST(request: Request) {
   const auth = await requireApiAuth(request, ["CITIZEN", "ADMIN"]);
   if (!auth.ok) return auth.response;
 
-  const limit = applyRateLimit(citizenReportWriteLimiter, `citizen_reports_post:${auth.user.id}`);
+  const limit = await applyRateLimit(citizenReportWriteLimiter, `citizen_reports_post:${auth.user.id}`);
   if (limit) return limit;
 
   const parsedBody = await parseJsonBody(request, 32 * 1024);

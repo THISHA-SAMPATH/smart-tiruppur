@@ -92,7 +92,9 @@ export async function verifyDedicatedTestDatabaseConnection() {
     const applied = new Set(migrations.map((m) => m.migration_name));
     if (
       !applied.has("20260910234500_init_postgresql") ||
-      !applied.has("20261007195000_alert_ledger")
+      !applied.has("20261007195000_alert_ledger") ||
+      !applied.has("20261204224000_phase2a_schema_hardening") ||
+      !applied.has("20261205080000_phase2b2_shared_rate_limiting")
     ) {
       throw new Error(
         "Target test database is missing expected applied Prisma migrations.",

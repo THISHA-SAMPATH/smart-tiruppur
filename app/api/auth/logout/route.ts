@@ -2,7 +2,10 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth";
 import {
+  applyRateLimit,
+  authLogoutLimiter,
   databaseUnavailableResponse,
+  getClientIp,
   logServerError,
   parseCookieToken,
   verifySameOrigin,
@@ -29,6 +32,10 @@ function clearSessionCookie(response: NextResponse) {
 export async function POST(request: Request) {
   const originError = verifySameOrigin(request);
   if (originError) return originError;
+
+  const clientIp = getClientIp(request);
+  const limit = await applyRateLimit(authLogoutLimiter, `auth_logout:${clientIp}`);
+  if (limit) return limit;
 
   const cookieHeader = request.headers.get("cookie");
   let token = parseCookieToken(cookieHeader, SESSION_COOKIE_NAME);

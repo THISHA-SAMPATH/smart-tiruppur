@@ -123,11 +123,8 @@ describe("Phase 0B.4 Inference Gateway, Session Lifecycle & Deployment Security"
     }
   });
 
-  beforeEach(() => {
-    security.loginIpLimiter.clear();
-    security.loginAccountFailureLimiter.clear();
-    security.loginGlobalEmailFailureLimiter.clear();
-    security.apiGeneralLimiter.clear();
+  beforeEach(async () => {
+    await security.clearAllRateLimitersForTest();
   });
 
   after(() => {
@@ -521,5 +518,153 @@ describe("Phase 0B.4 Inference Gateway, Session Lifecycle & Deployment Security"
       assert.equal(mwRes.status, 307);
       assert.match(mwRes.headers.get("location") || "", /\/login\?callbackUrl=%2Fadmin/);
     }
+  });
+
+  it("8. Enforces trusted proxy IP rules, pre-DB /me & /logout limits, and shared limiter key hashing", async () => {
+    const rateLimitMod = await import("../lib/rate-limit");
+    const meRoute = await import("../app/api/auth/me/route");
+    const logoutRoute = await import("../app/api/auth/logout/route");
+
+    const mutableEnv = process.env as Record<string, string | undefined>;
+    const prevNodeEnv = mutableEnv.NODE_ENV;
+    const prevVercel = mutableEnv.VERCEL;
+    const prevTrustProxy = mutableEnv.TRUST_PROXY_HEADERS;
+
+    try {
+      // On Vercel production, trust ONLY x-vercel-forwarded-for (ignore client-spoofable headers)
+      mutableEnv.NODE_ENV = "production";
+      mutableEnv.VERCEL = "1";
+      delete mutableEnv.TRUST_PROXY_HEADERS;
+
+      assert.equal(
+        security.getClientIp(
+          makeRequest("/api/auth/me", {
+            headers: {
+              "x-forwarded-for": "1.2.3.4",
+              "x-real-ip": "5.6.7.8",
+              "cf-connecting-ip": "9.10.11.12",
+              "x-vercel-forwarded-for": "203.0.113.50, 10.0.0.1",
+            },
+          }),
+        ),
+        "203.0.113.50",
+      );
+      assert.equal(
+        security.getClientIp(
+          makeRequest("/api/auth/me", {
+            headers: {
+              "x-forwarded-for": "1.2.3.4",
+              "x-real-ip": "5.6.7.8",
+            },
+          }),
+        ),
+        "unknown",
+      );
+
+      // Non-Vercel production without TRUST_PROXY_HEADERS ignores untrusted proxy headers
+      delete mutableEnv.VERCEL;
+      delete mutableEnv.TRUST_PROXY_HEADERS;
+      assert.equal(
+        security.getClientIp(
+          makeRequest("/api/auth/me", {
+            headers: {
+              "x-forwarded-for": "198.51.100.44",
+              "cf-connecting-ip": "198.51.100.45",
+            },
+          }),
+        ),
+        "unknown",
+      );
+
+      // Explicit TRUST_PROXY_HEADERS=1 enables trusted proxy extraction
+      mutableEnv.TRUST_PROXY_HEADERS = "1";
+      assert.equal(
+        security.getClientIp(
+          makeRequest("/api/auth/me", {
+            headers: { "x-real-ip": "198.51.100.46" },
+          }),
+        ),
+        "198.51.100.46",
+      );
+    } finally {
+      if (prevNodeEnv === undefined) delete mutableEnv.NODE_ENV;
+      else mutableEnv.NODE_ENV = prevNodeEnv;
+      if (prevVercel === undefined) delete mutableEnv.VERCEL;
+      else mutableEnv.VERCEL = prevVercel;
+      if (prevTrustProxy === undefined) delete mutableEnv.TRUST_PROXY_HEADERS;
+      else mutableEnv.TRUST_PROXY_HEADERS = prevTrustProxy;
+    }
+
+    // HMAC bucket key hashing must keep raw IP/email identifiers out of storage keys
+    const keyHash = rateLimitMod.hashRateLimitKey("login_ip", "login_ip:203.0.113.77");
+    assert.ok(keyHash.startsWith("login_ip:"));
+    assert.equal(keyHash.includes("203.0.113.77"), false);
+
+    // Offline shared limiter fallback enforces exact concurrent cap and window expiry
+    const shared = rateLimitMod.createSharedRateLimiter({
+      scope: "gw_shared_unit",
+      windowMs: 1000,
+      maxRequests: 3,
+    });
+    await shared.clear();
+    const t0 = Date.now();
+    const burst = await Promise.all(
+      Array.from({ length: 6 }, () => shared.consume("k1", t0)),
+    );
+    assert.equal(burst.filter((r) => r.allowed).length, 3);
+    assert.equal(burst.filter((r) => !r.allowed).length, 3);
+    assert.equal((await shared.consume("k1", t0 + 1005)).allowed, true);
+    await shared.clear();
+
+    // GET /api/auth/me IP throttling (60/min -> 61st gets 429)
+    for (let i = 0; i < 60; i++) {
+      const res = await meRoute.GET(
+        makeRequest("/api/auth/me", {
+          headers: { "x-forwarded-for": "198.51.100.77" },
+        }),
+      );
+      assert.equal(res.status, 401);
+    }
+    const meBlocked = await meRoute.GET(
+      makeRequest("/api/auth/me", {
+        headers: { "x-forwarded-for": "198.51.100.77" },
+      }),
+    );
+    assert.equal(meBlocked.status, 429);
+    assert.ok(meBlocked.headers.get("retry-after"));
+
+    const meOtherIp = await meRoute.GET(
+      makeRequest("/api/auth/me", {
+        headers: { "x-forwarded-for": "198.51.100.78" },
+      }),
+    );
+    assert.equal(meOtherIp.status, 401);
+
+    // POST /api/auth/logout IP throttling (30/15min -> 31st gets 429)
+    for (let i = 0; i < 30; i++) {
+      const res = await logoutRoute.POST(
+        makeRequest("/api/auth/logout", {
+          method: "POST",
+          headers: { "x-forwarded-for": "198.51.100.79" },
+        }),
+      );
+      assert.equal(res.status, 200);
+    }
+    const logoutBlocked = await logoutRoute.POST(
+      makeRequest("/api/auth/logout", {
+        method: "POST",
+        headers: { "x-forwarded-for": "198.51.100.79" },
+      }),
+    );
+    assert.equal(logoutBlocked.status, 429);
+    assert.ok(logoutBlocked.headers.get("retry-after"));
+
+    const logoutOtherIp = await logoutRoute.POST(
+      makeRequest("/api/auth/logout", {
+        method: "POST",
+        headers: { "x-forwarded-for": "198.51.100.80" },
+      }),
+    );
+    assert.equal(logoutOtherIp.status, 200);
   });
 });

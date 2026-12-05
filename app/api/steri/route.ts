@@ -146,7 +146,7 @@ export async function GET(request: NextRequest) {
   const auth = await requireApiAuth(request);
   if (!auth.ok) return auth.response;
 
-  const limit = applyRateLimit(apiGeneralLimiter, `steri_get:${auth.user.id}`);
+  const limit = await applyRateLimit(apiGeneralLimiter, `steri_get:${auth.user.id}`);
   if (limit) return limit;
 
   try {
@@ -213,7 +213,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireApiAuth(request);
   if (!auth.ok) return auth.response;
 
-  const limit = applyRateLimit(apiGeneralLimiter, `steri_post:${auth.user.id}`);
+  const limit = await applyRateLimit(apiGeneralLimiter, `steri_post:${auth.user.id}`);
   if (limit) return limit;
 
   const parsedBody = await parseJsonBody(request, 16 * 1024);

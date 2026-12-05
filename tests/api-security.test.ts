@@ -219,11 +219,8 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
     }
   });
 
-  beforeEach(() => {
-    security.loginIpLimiter.clear();
-    security.loginAccountFailureLimiter.clear();
-    security.citizenReportWriteLimiter.clear();
-    security.apiGeneralLimiter.clear();
+  beforeEach(async () => {
+    await security.clearAllRateLimitersForTest();
   });
 
   after(() => {

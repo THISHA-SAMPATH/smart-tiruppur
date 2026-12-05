@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import {
+  applyRateLimit,
   authenticateRequest,
+  authMeLimiter,
   databaseUnavailableResponse,
+  getClientIp,
   logServerError,
 } from "@/lib/api-security";
 import { DatabaseUnavailableError } from "@/lib/db";
@@ -9,6 +12,10 @@ import { DatabaseUnavailableError } from "@/lib/db";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  const clientIp = getClientIp(request);
+  const limit = await applyRateLimit(authMeLimiter, `auth_me:${clientIp}`);
+  if (limit) return limit;
+
   try {
     const user = await authenticateRequest(request);
     if (!user) {

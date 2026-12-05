@@ -190,6 +190,23 @@ describe("Phase 0D Production Security & Deployment Readiness", () => {
       const meRes = await meRoute.GET(makeRequest("/api/auth/me", { token: adminToken }));
       assert.equal(meRes.status, 503);
 
+      const logoutRoute = await import("../app/api/auth/logout/route");
+      const logoutRes = await logoutRoute.POST(
+        makeRequest("/api/auth/logout", { method: "POST", token: adminToken }),
+      );
+      assert.equal(logoutRes.status, 503);
+
+      const rateLimitMod = await import("../lib/rate-limit");
+      const prodLimiter = rateLimitMod.createSharedRateLimiter({
+        scope: "prod_fail_closed_probe",
+        windowMs: 60_000,
+        maxRequests: 5,
+      });
+      await assert.rejects(
+        () => prodLimiter.consume("probe-key"),
+        (err: unknown) => err instanceof dbMod.DatabaseUnavailableError,
+      );
+
       const usersRes = await adminUsersRoute.GET(
         makeRequest("/api/admin/users", { token: adminToken }),
       );

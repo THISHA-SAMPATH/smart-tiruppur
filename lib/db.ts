@@ -152,7 +152,7 @@ export class DatabaseUnavailableError extends Error {
   }
 }
 
-function isProductionRuntime(): boolean {
+export function isProductionRuntime(): boolean {
   return process.env.NODE_ENV === "production";
 }
 
@@ -171,7 +171,7 @@ function isPrismaConstraintError(err: unknown): boolean {
 }
 
 // Check if a real PostgreSQL database URL is configured
-function isDatabaseConfigured(): boolean {
+export function isDatabaseConfigured(): boolean {
   const url = process.env.DATABASE_URL?.trim();
   if (!url) return false;
   // Ignore placeholder or example database URLs that cause connection timeouts
@@ -187,7 +187,7 @@ function isDatabaseConfigured(): boolean {
 }
 
 // Helper with timeout to prevent queries from hanging if database is unreachable
-async function withTimeout<T>(promise: Promise<T>, ms = 5000): Promise<T> {
+export async function withTimeout<T>(promise: Promise<T>, ms = 5000): Promise<T> {
   let timer: NodeJS.Timeout;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("Database query timed out")), ms);
