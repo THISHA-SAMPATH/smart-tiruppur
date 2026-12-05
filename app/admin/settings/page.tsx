@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireServerPageAuth } from "@/lib/server-auth";
-import { LEDGER_BASE_URL, INFERENCE_BASE_URL, GROUNDWATER_BASE_URL } from "@/lib/config";
+import { LEDGER_BASE_URL, GROUNDWATER_BASE_URL } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
@@ -62,7 +62,7 @@ export default async function AdminSettingsPage() {
                 </tr>
                 <tr>
                   <td className="muted small">Inference & Signal Service</td>
-                  <td className="mono">{INFERENCE_BASE_URL}</td>
+                  <td className="mono">Server Proxy (/api/inference/*)</td>
                 </tr>
                 <tr>
                   <td className="muted small">FIRKA Groundwater Service</td>

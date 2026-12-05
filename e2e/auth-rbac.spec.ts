@@ -64,6 +64,10 @@ test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E",
     });
   });
 
+  test.beforeEach(async () => {
+    await registry.resetTestAuthMeRateLimit();
+  });
+
   test.afterAll(async () => {
     await registry.cleanup();
   });
@@ -196,6 +200,8 @@ test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E",
         "/citizen",
         "/units/unit_001",
         "/actions",
+        "/predictions",
+        "/steri",
         "/monitoring",
         "/evidence",
       ];
@@ -226,6 +232,9 @@ test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E",
         "/regulator",
         "/industry",
         "/groundwater",
+        "/actions",
+        "/predictions",
+        "/steri",
         "/monitoring",
         "/evidence",
         "/units/unit_001",
@@ -319,6 +328,9 @@ test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E",
 
       for (const allowedPath of [
         "/groundwater",
+        "/actions",
+        "/predictions",
+        "/steri",
         "/monitoring",
         "/evidence",
         "/units/unit_001",
@@ -516,8 +528,9 @@ test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E",
           await expect(pageB).toHaveURL(/\/login\?callbackUrl=%2Fcitizen$/);
           await expect(pageB.locator("#login-submit-btn")).toBeVisible();
 
+          // Revoked CITIZEN is also blocked from role-restricted operational SSR pages (/actions -> /citizen -> /login)
           await pageB.goto("/actions", { waitUntil: "domcontentloaded" });
-          await expect(pageB).toHaveURL(/\/login\?callbackUrl=%2Factions$/);
+          await expect(pageB).toHaveURL(/\/login\?callbackUrl=%2Fcitizen$/);
 
           const sessionAfterRevoke = await getSessionStatus(pageB);
           expect(sessionAfterRevoke.status).toBe(401);
@@ -565,6 +578,15 @@ test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E",
 
           await regPage.goto("/monitoring", { waitUntil: "domcontentloaded" });
           await expect(regPage).toHaveURL(/\/login\?callbackUrl=%2Fmonitoring$/);
+
+          await regPage.goto("/actions", { waitUntil: "domcontentloaded" });
+          await expect(regPage).toHaveURL(/\/login\?callbackUrl=%2Factions$/);
+
+          await regPage.goto("/predictions", { waitUntil: "domcontentloaded" });
+          await expect(regPage).toHaveURL(/\/login\?callbackUrl=%2Fpredictions$/);
+
+          await regPage.goto("/steri", { waitUntil: "domcontentloaded" });
+          await expect(regPage).toHaveURL(/\/login\?callbackUrl=%2Fsteri$/);
 
           expect((await getSessionStatus(regPage)).status).toBe(401);
         },

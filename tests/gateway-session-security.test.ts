@@ -274,7 +274,7 @@ describe("Phase 0B.4 Inference Gateway, Session Lifecycle & Deployment Security"
       ["infer"],
       async (_url, init) => {
         seenHeaders = new Headers(init?.headers);
-        return new Response(JSON.stringify({ event_id: "evt_1", status: "ok" }), { status: 200 });
+        return Response.json({ event_id: "evt_1", status: "ok" }, { status: 200 });
       },
     );
 
@@ -679,5 +679,176 @@ describe("Phase 0B.4 Inference Gateway, Session Lifecycle & Deployment Security"
       }),
     );
     assert.equal(logoutOtherIp.status, 200);
+  });
+
+  it("9. Enforces inference proxy SSRF blocking, redirect rejection, streaming cap, content-type, timeout, and size limits", async () => {
+    const inferenceMod = await import("../lib/inference-proxy");
+    const mutableEnv = process.env as Record<string, string | undefined>;
+    const prevEnv = mutableEnv.NODE_ENV;
+    const prevInternalUrl = mutableEnv.INFERENCE_INTERNAL_URL;
+
+    try {
+      // Production rejects HTTP, credentials, queries, fragments, extra paths, loopback, private, link-local, multicast & v4-mapped v6
+      mutableEnv.NODE_ENV = "production";
+      const disallowedUrls = [
+        "http://noyyalsense.onrender.com",
+        "https://user:pass@noyyalsense.onrender.com",
+        "https://noyyalsense.onrender.com?token=leak",
+        "https://noyyalsense.onrender.com#frag",
+        "https://noyyalsense.onrender.com/v1/extra",
+        "https://localhost:8001",
+        "https://sub.localhost:8001",
+        "https://127.0.0.1:8001",
+        "https://127.0.0.2:8001",
+        "https://0177.0.0.1:8001",
+        "https://[::1]:8001",
+        "https://10.0.0.5:8001",
+        "https://172.16.5.4:8001",
+        "https://192.168.1.25:8001",
+        "https://169.254.169.254",
+        "https://metadata.google.internal",
+        "https://[fe80::1]:8001",
+        "https://[fc00::1]:8001",
+        "https://224.0.0.1:8001",
+        "https://[ff02::1]:8001",
+        "https://[::ffff:127.0.0.1]:8001",
+        "https://[::ffff:169.254.169.254]",
+        "https://[::ffff:10.0.0.1]",
+      ];
+      for (const badUrl of disallowedUrls) {
+        mutableEnv.INFERENCE_INTERNAL_URL = badUrl;
+        assert.equal(
+          inferenceMod.resolveUpstreamInferenceBaseUrl(),
+          null,
+          `Expected production SSRF guard to reject ${badUrl}`,
+        );
+      }
+
+      mutableEnv.INFERENCE_INTERNAL_URL = "https://noyyalsense.onrender.com/";
+      assert.equal(
+        inferenceMod.resolveUpstreamInferenceBaseUrl(),
+        "https://noyyalsense.onrender.com",
+      );
+    } finally {
+      if (prevEnv === undefined) delete mutableEnv.NODE_ENV;
+      else mutableEnv.NODE_ENV = prevEnv;
+      if (prevInternalUrl === undefined) delete mutableEnv.INFERENCE_INTERNAL_URL;
+      else mutableEnv.INFERENCE_INTERNAL_URL = prevInternalUrl;
+    }
+
+    const regToken = tokens.regulator;
+
+    // Redirect rejection: sets redirect: "error" AND explicitly rejects 3xx responses
+    let seenRedirectMode: RequestRedirect | undefined;
+    const redirectRes = await handleInferenceProxy(
+      makeRequest("/api/inference/readings?sensor=S_A", { token: regToken }),
+      ["readings"],
+      async (_url, init) => {
+        seenRedirectMode = init?.redirect;
+        return new Response(null, { status: 302, headers: { location: "http://169.254.169.254" } });
+      },
+    );
+    assert.equal(seenRedirectMode, "error");
+    assert.equal(redirectRes.status, 502);
+    assert.doesNotMatch(JSON.stringify(await redirectRes.json()), /169\.254/);
+
+    // Non-JSON Content-Type rejected when declared
+    const htmlTypeRes = await handleInferenceProxy(
+      makeRequest("/api/inference/readings?sensor=S_A", { token: regToken }),
+      ["readings"],
+      async () =>
+        new Response('{"ok":true}', {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+    );
+    assert.equal(htmlTypeRes.status, 502);
+
+    // Oversized upstream response cancelled mid-stream before draining subsequent chunks
+    let chunksPulled = 0;
+    let streamCancelled = false;
+    const largeStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled += 1;
+        controller.enqueue(new Uint8Array(600 * 1024));
+        if (chunksPulled >= 20) {
+          controller.close();
+        }
+      },
+      cancel() {
+        streamCancelled = true;
+      },
+    });
+    const streamRes = await handleInferenceProxy(
+      makeRequest("/api/inference/readings?sensor=S_A", { token: regToken }),
+      ["readings"],
+      async () =>
+        new Response(largeStream, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    assert.equal(streamRes.status, 502);
+    assert.equal(streamCancelled, true);
+    assert.equal(chunksPulled <= 3, true);
+
+    // Upstream timeout / AbortError returns safe 504
+    const timeoutRes = await handleInferenceProxy(
+      makeRequest("/api/inference/readings?sensor=S_A", { token: regToken }),
+      ["readings"],
+      async () => {
+        const err = new Error("Upstream inference request timed out.");
+        err.name = "AbortError";
+        throw err;
+      },
+    );
+    assert.equal(timeoutRes.status, 504);
+
+    // Encoded traversal / invalid path segments return 404 before fetchFn
+    let upstreamTouched = false;
+    for (const segs of [["%2e%2e"], ["%2fadmin"], ["readings", "extra"]]) {
+      const badSegRes = await handleInferenceProxy(
+        makeRequest("/api/inference/bad", { token: regToken }),
+        segs,
+        async () => {
+          upstreamTouched = true;
+          return Response.json({}, { status: 200 });
+        },
+      );
+      assert.equal(badSegRes.status, 404);
+    }
+
+    // Oversized POST body (> 8 KB) returns 413 cleanly
+    const oversizedPost = await handleInferenceProxy(
+      makeRequest("/api/inference/infer", {
+        method: "POST",
+        token: regToken,
+        body: { source_unit: "U001", padding: "x".repeat(9000) },
+      }),
+      ["infer"],
+      async () => {
+        upstreamTouched = true;
+        return Response.json({}, { status: 200 });
+      },
+    );
+    assert.equal(oversizedPost.status, 413);
+    assert.equal(upstreamTouched, false);
+
+    // Inference proxy enforces shared apiGeneralLimiter (120/min -> 121st gets 429)
+    await security.apiGeneralLimiter.clear();
+    for (let i = 0; i < 120; i++) {
+      const ok = await handleInferenceProxy(
+        makeRequest("/api/inference/readings?sensor=S_A", { token: regToken }),
+        ["readings"],
+        async () => Response.json({ sensor_id: "S_A", readings: [] }, { status: 200 }),
+      );
+      assert.equal(ok.status, 200);
+    }
+    const rateLimitedRes = await handleInferenceProxy(
+      makeRequest("/api/inference/readings?sensor=S_A", { token: regToken }),
+      ["readings"],
+      async () => Response.json({ sensor_id: "S_A", readings: [] }, { status: 200 }),
+    );
+    assert.equal(rateLimitedRes.status, 429);
   });
 });

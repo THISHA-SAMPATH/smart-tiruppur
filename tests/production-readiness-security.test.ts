@@ -314,17 +314,58 @@ describe("Phase 0D Production Security & Deployment Readiness", () => {
       else mutableEnv.INFERENCE_INTERNAL_URL = prevInference;
     }
 
-    // Ledger unit endpoints must URL-encode unitId so '../' cannot alter path segments
+    // Ledger unit/action endpoints must URL-encode dynamic IDs so '../' cannot alter path segments,
+    // and browser inference callers must route exclusively through /api/inference/*
     const prevFetch = globalThis.fetch;
     const requestedUrls: string[] = [];
     globalThis.fetch = (async (input: string | URL | Request) => {
-      requestedUrls.push(String(input));
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url === "/api/inference/simulate_event" || url === "/api/inference/infer") {
+        return Response.json(
+          {
+            event_id: "evt_proxy_1",
+            timestamp: "2026-12-05T00:00:00.000Z",
+            decision: {
+              decision: "INVESTIGATE",
+              unit: "U007",
+              confidence: 0.85,
+            },
+            posterior_top3: [{ unit: "U007", probability: 0.85 }],
+          },
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/inference/readings")) {
+        return Response.json({ sensor_id: "S_A", readings: [] }, { status: 200 });
+      }
       return new Response(JSON.stringify({}), { status: 404 });
     }) as typeof fetch;
     try {
       await apiMod.getUnitDpp("../admin");
-      assert.equal(requestedUrls.length, 1);
-      assert.equal(requestedUrls[0].includes("/units/..%2Fadmin/dpp"), true);
+      await apiMod.postRegulatorAction("../admin", "INSPECT");
+      const simRes = await apiMod.simulateInferenceEvent();
+      const inferRes = await apiMod.inferForUnit("unit_007");
+      const readRes = await apiMod.getSensorReadings("S_A", 5);
+
+      assert.equal(requestedUrls.some((u) => u.includes("/units/..%2Fadmin/dpp")), true);
+      assert.equal(
+        requestedUrls.some((u) => u.includes("/ledger/events/..%2Fadmin/action")),
+        true,
+      );
+      assert.equal(requestedUrls.includes("/api/inference/simulate_event"), true);
+      assert.equal(requestedUrls.includes("/api/inference/infer"), true);
+      assert.equal(requestedUrls.includes("/api/inference/readings?sensor=S_A&interval=5"), true);
+      for (const reqUrl of requestedUrls) {
+        if (reqUrl.includes("inference") || reqUrl.includes("readings") || reqUrl.includes("simulate_event")) {
+          assert.equal(reqUrl.startsWith("/api/inference/"), true);
+          assert.equal(reqUrl.includes("noyyalsense.onrender.com"), false);
+          assert.equal(reqUrl.includes(":8001"), false);
+        }
+      }
+      assert.equal(simRes.data?.event_id, "evt_proxy_1");
+      assert.equal(inferRes.data?.most_likely_source, "unit_007");
+      assert.deepEqual(readRes.data, { sensor_id: "S_A", readings: [] });
     } finally {
       globalThis.fetch = prevFetch;
     }

@@ -60,12 +60,13 @@ export async function POST(request: Request) {
       typeof email !== "string" ||
       email.trim().length === 0 ||
       typeof password !== "string" ||
+      password.trim().length === 0 ||
       password.length < 8 ||
       password.length > 128 ||
       typeof role !== "string"
     ) {
       return NextResponse.json(
-        { error: "Valid name, email, password (8-128 chars), and role are required." },
+        { error: "Valid name, email, non-empty password (8-128 chars), and role are required." },
         { status: 400 },
       );
     }
@@ -103,7 +104,7 @@ export async function POST(request: Request) {
     if (existingUser) {
       return NextResponse.json(
         { error: "A user with this email address already exists." },
-        { status: 400 },
+        { status: 409 },
       );
     }
 
