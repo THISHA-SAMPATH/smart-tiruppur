@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import type { UserSessionPayload } from "@/lib/auth";
+import { clearApiClientCache, setApiCacheScope } from "@/lib/api";
 
 interface AuthContextType {
   user: UserSessionPayload | null;
@@ -30,11 +31,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const data = await res.json();
         setUser(data.user);
+        setApiCacheScope(
+          data.user ? { id: data.user.id, role: data.user.role } : null,
+        );
       } else {
         setUser(null);
+        setApiCacheScope(null);
       }
     } catch {
       setUser(null);
+      setApiCacheScope(null);
     } finally {
       setLoading(false);
     }
@@ -48,6 +54,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {
+      clearApiClientCache();
+      setApiCacheScope(null);
       setUser(null);
       router.push("/login");
       router.refresh();

@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { getUnit, getUnitDpp, getUnitLedger } from "@/lib/api";
-import { resolveLedgerUrl } from "@/lib/config";
 import type { DppResponse, LedgerUnit, UnitLedgerResponse } from "@/lib/types";
 import StaleBanner from "@/components/StaleBanner";
 import { useAuth } from "@/components/AuthProvider";
@@ -373,8 +372,10 @@ export default function UnitDetailPage() {
             <h2 style={{ fontSize: "20px", margin: "2px 0 0" }}>
               Evidence Ledger Trail{" "}
               {chain && (
-                <span style={{ fontSize: "14px", fontWeight: 600, color: chain.chain_valid ? "#16a34a" : "#dc2626" }}>
-                  {chain.chain_valid ? "(✓ Cryptographic Chain Valid)" : "(⚠ Chain Broken)"}
+                <span style={{ fontSize: "13px", fontWeight: 600, color: chain.chain_valid ? "#475569" : "#dc2626" }}>
+                  {chain.chain_valid
+                    ? "(Upstream reports chain valid — not independently verified)"
+                    : "(⚠ Upstream reports chain broken — not independently verified)"}
                 </span>
               )}
             </h2>

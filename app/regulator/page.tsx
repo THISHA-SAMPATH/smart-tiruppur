@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireServerPageAuth } from "@/lib/server-auth";
-import { getGlobalEvents, getUnits, getGroundwaterZones } from "@/lib/api";
+import { fetchServerGlobalEvents, fetchServerLedgerUnits } from "@/lib/ledger-proxy";
+import { fetchServerGroundwaterZones } from "@/lib/groundwater-proxy";
 import RegulatorCitizenReportsSection from "@/components/RegulatorCitizenReportsSection";
 import CetpCapacitySimulator from "@/components/CetpCapacitySimulator";
 import TnpcbReportButton from "@/components/TnpcbReportButton";
@@ -14,16 +15,16 @@ export default async function RegulatorDashboardPage() {
   });
 
   const [eventsRes, unitsRes, zonesRes] = await Promise.all([
-    getGlobalEvents(),
-    getUnits(),
-    getGroundwaterZones(),
+    fetchServerGlobalEvents(),
+    fetchServerLedgerUnits(),
+    fetchServerGroundwaterZones(),
   ]);
 
   const events = eventsRes.data || [];
   const flaggedEvents = events.filter((e) => e.status === "flagged" || e.decision === "investigate");
   const pendingActions = events.filter((e) => !e.regulator_action);
-  const unitsCount = unitsRes.data?.length ?? 12;
-  const zonesCount = zonesRes.data?.length ?? 5;
+  const unitsCount = unitsRes.data?.length ?? 0;
+  const zonesCount = zonesRes.data?.length ?? 0;
 
   return (
     <div className="workspace-page">
@@ -67,13 +68,17 @@ export default async function RegulatorDashboardPage() {
         <div className="card">
           <p className="small muted" style={{ margin: 0 }}>Active Industrial Units</p>
           <strong style={{ fontSize: "28px", fontFamily: "Fraunces, serif" }}>{unitsCount}</strong>
-          <p className="small muted" style={{ margin: "4px 0 0" }}>Tiruppur CETP/ZLD facilities</p>
+          <p className="small muted" style={{ margin: "4px 0 0" }}>
+            {unitsRes.stale ? "Offline fallback catalog preview" : "Tiruppur CETP/ZLD facilities"}
+          </p>
         </div>
 
         <div className="card">
           <p className="small muted" style={{ margin: 0 }}>Monitored FIRKA Zones</p>
           <strong style={{ fontSize: "28px", fontFamily: "Fraunces, serif" }}>{zonesCount}</strong>
-          <p className="small muted" style={{ margin: "4px 0 0" }}>Groundwater assessment areas</p>
+          <p className="small muted" style={{ margin: "4px 0 0" }}>
+            {zonesRes.stale ? "Local CGWB 2024 baseline fallback" : "Groundwater assessment areas"}
+          </p>
         </div>
       </section>
 

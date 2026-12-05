@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { requireServerPageAuth } from "@/lib/server-auth";
-import { LEDGER_BASE_URL, GROUNDWATER_BASE_URL } from "@/lib/config";
+import { resolveUpstreamLedgerBaseUrl } from "@/lib/ledger-proxy";
+import { resolveUpstreamGroundwaterBaseUrl } from "@/lib/groundwater-proxy";
+import { resolveUpstreamInferenceBaseUrl } from "@/lib/inference-proxy";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +11,10 @@ export default async function AdminSettingsPage() {
     allowedRoles: ["ADMIN"],
     callbackUrl: "/admin/settings",
   });
+
+  const ledgerConfigured = Boolean(resolveUpstreamLedgerBaseUrl());
+  const inferenceConfigured = Boolean(resolveUpstreamInferenceBaseUrl());
+  const groundwaterConfigured = Boolean(resolveUpstreamGroundwaterBaseUrl());
 
   return (
     <div className="workspace-page">
@@ -58,15 +64,21 @@ export default async function AdminSettingsPage() {
               <tbody>
                 <tr>
                   <td className="muted small">Industrial Discharge Ledger Service</td>
-                  <td className="mono">{LEDGER_BASE_URL}</td>
+                  <td className="mono">
+                    Server Proxy (/api/ledger/*) · {ledgerConfigured ? "Upstream configured" : "Unconfigured / Fail-closed"}
+                  </td>
                 </tr>
                 <tr>
                   <td className="muted small">Inference & Signal Service</td>
-                  <td className="mono">Server Proxy (/api/inference/*)</td>
+                  <td className="mono">
+                    Server Proxy (/api/inference/*) · {inferenceConfigured ? "Upstream configured" : "Unconfigured / Fail-closed"}
+                  </td>
                 </tr>
                 <tr>
                   <td className="muted small">FIRKA Groundwater Service</td>
-                  <td className="mono">{GROUNDWATER_BASE_URL}</td>
+                  <td className="mono">
+                    Server Proxy (/api/groundwater/*) · {groundwaterConfigured ? "Upstream configured" : "Unconfigured / Fail-closed"}
+                  </td>
                 </tr>
                 <tr>
                   <td className="muted small">Database Provider</td>

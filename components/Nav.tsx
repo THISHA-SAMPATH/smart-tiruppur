@@ -283,21 +283,26 @@ export default function Nav() {
             Overview
           </Link>
 
-          {/* Digital Twin (Direct) */}
-          <Link
-            href="/terrain"
-            className={`nav-link-item ${isActive("/terrain") ? "active" : ""}`}
-          >
-            Digital Twin
-          </Link>
+          {/* Digital Twin & Environmental Analysis (Restricted to ADMIN, REGULATOR, GROUNDWATER_OFFICER) */}
+          {(user.role === "ADMIN" ||
+            user.role === "REGULATOR" ||
+            user.role === "GROUNDWATER_OFFICER") && (
+            <>
+              <Link
+                href="/terrain"
+                className={`nav-link-item ${isActive("/terrain") ? "active" : ""}`}
+              >
+                Digital Twin
+              </Link>
 
-          {/* Environmental Analysis (Direct) */}
-          <Link
-            href="/terrain-map-prototype"
-            className={`nav-link-item ${isActive("/terrain-map-prototype") ? "active" : ""}`}
-          >
-            Environmental Analysis
-          </Link>
+              <Link
+                href="/terrain-map-prototype"
+                className={`nav-link-item ${isActive("/terrain-map-prototype") ? "active" : ""}`}
+              >
+                Environmental Analysis
+              </Link>
+            </>
+          )}
 
           {/* Primary Desktop Dropdown Groups */}
           {desktopDropdowns.map((group) => {
@@ -446,12 +451,18 @@ export default function Nav() {
                 <Link href={getRoleHomePath(user.role)} className="nav-link-item">
                   Overview
                 </Link>
-                <Link href="/terrain" className="nav-link-item">
-                  Digital Twin
-                </Link>
-                <Link href="/terrain-map-prototype" className="nav-link-item">
-                  Environmental Analysis
-                </Link>
+                {(user.role === "ADMIN" ||
+                  user.role === "REGULATOR" ||
+                  user.role === "GROUNDWATER_OFFICER") && (
+                  <>
+                    <Link href="/terrain" className="nav-link-item">
+                      Digital Twin
+                    </Link>
+                    <Link href="/terrain-map-prototype" className="nav-link-item">
+                      Environmental Analysis
+                    </Link>
+                  </>
+                )}
                 <Link href="/map" className="nav-link-item">
                   GIS Map
                 </Link>

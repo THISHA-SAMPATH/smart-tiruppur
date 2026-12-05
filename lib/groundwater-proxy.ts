@@ -1,0 +1,380 @@
+import type {
+  CgwbBaseline,
+  GroundwaterAssessment,
+  GroundwaterProvenance,
+  GroundwaterRisk,
+  GroundwaterSimulation,
+  GroundwaterZone,
+} from "./types";
+import {
+  CGWB_TIRUPPUR_FIRKAS,
+  getFallbackGroundwaterZones,
+} from "./groundwater/firka-registry";
+import {
+  DEFAULT_MAX_UPSTREAM_RESPONSE_BYTES,
+  DEFAULT_UPSTREAM_TIMEOUT_MS,
+  fetchSafeUpstreamJson,
+  isValidUpstreamSafeId,
+  resolveSafeUpstreamBaseUrl,
+  type SafeUpstreamFetchResult,
+} from "./upstream-proxy";
+import type { ServerServiceResult } from "./ledger-proxy";
+
+export const GROUNDWATER_ALLOWED_ROLES = [
+  "ADMIN",
+  "REGULATOR",
+  "GROUNDWATER_OFFICER",
+] as const;
+
+export const MIN_EXTRACTION_MULTIPLIER = 0.1;
+export const MAX_EXTRACTION_MULTIPLIER = 5.0;
+export const MAX_BATCH_ZONE_IDS = 40;
+
+const VALID_GROUNDWATER_RISKS = new Set<GroundwaterRisk>([
+  "Safe",
+  "Semi Critical",
+  "Critical",
+  "Over Exploited",
+]);
+
+const EXTERNAL_GROUNDWATER_PROVENANCE: GroundwaterProvenance = {
+  source: "external_groundwater_service",
+  has_live_observation_timestamps: false,
+  has_station_provenance: false,
+  limitation:
+    "Upstream groundwater service supplies CGWB 2024 baseline and modelled extraction stress outputs without per-reading sensor timestamps or piezometer station identifiers.",
+};
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function asNonEmptyString(value: unknown, maxLen = 128): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > maxLen) return null;
+  return trimmed;
+}
+
+function asFiniteNumber(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return value;
+}
+
+export function resolveUpstreamGroundwaterBaseUrl(): string | null {
+  return resolveSafeUpstreamBaseUrl({
+    envKeys: ["GROUNDWATER_INTERNAL_URL"],
+    prodDefaultUrl: null,
+    devDefaultUrl: "http://localhost:8002",
+  });
+}
+
+function getOptionalGroundwaterBearerToken(): string | null {
+  const raw = process.env.GROUNDWATER_INTERNAL_TOKEN;
+  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
+}
+
+export function parseExtractionMultiplier(
+  raw: string | null,
+): { ok: true; value: number } | { ok: false; error: string } {
+  if (raw === null || raw.trim().length === 0) {
+    return { ok: true, value: 1.0 };
+  }
+  const trimmed = raw.trim();
+  if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+    return {
+      ok: false,
+      error: `extraction_multiplier must be a finite number between ${MIN_EXTRACTION_MULTIPLIER} and ${MAX_EXTRACTION_MULTIPLIER}.`,
+    };
+  }
+  const parsed = Number(trimmed);
+  if (
+    !Number.isFinite(parsed) ||
+    parsed < MIN_EXTRACTION_MULTIPLIER ||
+    parsed > MAX_EXTRACTION_MULTIPLIER
+  ) {
+    return {
+      ok: false,
+      error: `extraction_multiplier must be between ${MIN_EXTRACTION_MULTIPLIER} and ${MAX_EXTRACTION_MULTIPLIER}.`,
+    };
+  }
+  return { ok: true, value: parsed };
+}
+
+export function validateGroundwaterZone(raw: unknown): GroundwaterZone | null {
+  if (!isPlainRecord(raw)) return null;
+  const zone_id = asNonEmptyString(raw.zone_id, 64);
+  const name = asNonEmptyString(raw.name, 128);
+  const assessment_year = asFiniteNumber(raw.assessment_year);
+  const num_piezometers = asFiniteNumber(raw.num_piezometers);
+
+  if (
+    !zone_id ||
+    !isValidUpstreamSafeId(zone_id) ||
+    !name ||
+    assessment_year === null ||
+    !Number.isInteger(assessment_year) ||
+    assessment_year < 1990 ||
+    assessment_year > 2100 ||
+    num_piezometers === null ||
+    !Number.isInteger(num_piezometers) ||
+    num_piezometers < 0 ||
+    num_piezometers > 1000
+  ) {
+    return null;
+  }
+
+  return {
+    zone_id,
+    name,
+    assessment_year,
+    num_piezometers,
+  };
+}
+
+export function validateGroundwaterZoneArray(raw: unknown): GroundwaterZone[] | null {
+  if (!Array.isArray(raw) || raw.length > 200) return null;
+  const zones: GroundwaterZone[] = [];
+  for (const item of raw) {
+    const valid = validateGroundwaterZone(item);
+    if (!valid) return null;
+    zones.push(valid);
+  }
+  return zones;
+}
+
+function validateCgwbBaseline(raw: unknown): CgwbBaseline | null {
+  if (!isPlainRecord(raw)) return null;
+  const annual = asFiniteNumber(raw.annual_extractable_resource_ham);
+  const total = asFiniteNumber(raw.total_extraction_ham);
+  const stage = asFiniteNumber(raw.stage_percent);
+  const category = raw.category;
+
+  if (
+    annual === null ||
+    annual < 0 ||
+    total === null ||
+    total < 0 ||
+    stage === null ||
+    stage < 0 ||
+    typeof category !== "string" ||
+    !VALID_GROUNDWATER_RISKS.has(category as GroundwaterRisk)
+  ) {
+    return null;
+  }
+
+  return {
+    annual_extractable_resource_ham: annual,
+    total_extraction_ham: total,
+    stage_percent: stage,
+    category: category as GroundwaterRisk,
+  };
+}
+
+function validateGroundwaterSimulation(raw: unknown): GroundwaterSimulation | null {
+  if (!isPlainRecord(raw)) return null;
+  if (raw.status !== "assessed") return null;
+
+  const estimated_extraction_ham = asFiniteNumber(raw.estimated_extraction_ham);
+  const resource_ham = asFiniteNumber(raw.resource_ham);
+  const estimated_stage_percent = asFiniteNumber(raw.estimated_stage_percent);
+  const confidence = asFiniteNumber(raw.confidence);
+  const risk = raw.risk;
+  const valid_observations = asFiniteNumber(raw.valid_observations);
+  const total_observations = asFiniteNumber(raw.total_observations);
+
+  if (
+    estimated_extraction_ham === null ||
+    estimated_extraction_ham < 0 ||
+    resource_ham === null ||
+    resource_ham < 0 ||
+    estimated_stage_percent === null ||
+    estimated_stage_percent < 0 ||
+    confidence === null ||
+    confidence < 0 ||
+    confidence > 1 ||
+    typeof risk !== "string" ||
+    !VALID_GROUNDWATER_RISKS.has(risk as GroundwaterRisk) ||
+    valid_observations === null ||
+    !Number.isInteger(valid_observations) ||
+    valid_observations < 0 ||
+    total_observations === null ||
+    !Number.isInteger(total_observations) ||
+    total_observations < 0 ||
+    !Array.isArray(raw.observations) ||
+    raw.observations.length > 200
+  ) {
+    return null;
+  }
+
+  const observations: Array<number | null> = [];
+  for (const obs of raw.observations) {
+    if (obs === null) {
+      observations.push(null);
+    } else {
+      const n = asFiniteNumber(obs);
+      if (n === null) return null;
+      observations.push(n);
+    }
+  }
+
+  return {
+    status: "assessed",
+    estimated_extraction_ham,
+    resource_ham,
+    estimated_stage_percent,
+    confidence,
+    risk: risk as GroundwaterRisk,
+    observations,
+    valid_observations,
+    total_observations,
+  };
+}
+
+export function validateGroundwaterAssessment(raw: unknown): GroundwaterAssessment | null {
+  const baseZone = validateGroundwaterZone(raw);
+  if (!baseZone || !isPlainRecord(raw)) return null;
+
+  const cgwb_baseline = validateCgwbBaseline(raw.cgwb_baseline);
+  const simulation = validateGroundwaterSimulation(raw.simulation);
+  if (!cgwb_baseline || !simulation) return null;
+
+  return {
+    ...baseZone,
+    cgwb_baseline,
+    simulation,
+    provenance: EXTERNAL_GROUNDWATER_PROVENANCE,
+  };
+}
+
+export async function proxyGroundwaterGetZones(
+  fetchFn: typeof fetch = fetch,
+): Promise<SafeUpstreamFetchResult<GroundwaterZone[]>> {
+  return fetchSafeUpstreamJson({
+    serviceLabel: "groundwater",
+    baseUrl: resolveUpstreamGroundwaterBaseUrl(),
+    pathAndQuery: "/zones",
+    method: "GET",
+    bearerToken: getOptionalGroundwaterBearerToken(),
+    timeoutMs: DEFAULT_UPSTREAM_TIMEOUT_MS,
+    maxBytes: DEFAULT_MAX_UPSTREAM_RESPONSE_BYTES,
+    validate: validateGroundwaterZoneArray,
+    fetchFn,
+  });
+}
+
+export async function proxyGroundwaterGetAssessment(
+  zoneId: string,
+  extractionMultiplier: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<SafeUpstreamFetchResult<GroundwaterAssessment>> {
+  const params = new URLSearchParams({
+    extraction_multiplier: String(extractionMultiplier),
+  });
+  return fetchSafeUpstreamJson({
+    serviceLabel: "groundwater",
+    baseUrl: resolveUpstreamGroundwaterBaseUrl(),
+    pathAndQuery: `/zones/${encodeURIComponent(zoneId)}/assess?${params.toString()}`,
+    method: "GET",
+    bearerToken: getOptionalGroundwaterBearerToken(),
+    passthroughErrorStatuses: [404],
+    timeoutMs: DEFAULT_UPSTREAM_TIMEOUT_MS,
+    maxBytes: DEFAULT_MAX_UPSTREAM_RESPONSE_BYTES,
+    validate: validateGroundwaterAssessment,
+    fetchFn,
+  });
+}
+
+export async function proxyGroundwaterBatchAssessments(
+  zoneIds: readonly string[],
+  extractionMultiplier: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<{
+  assessments: Record<string, GroundwaterAssessment>;
+  partialErrors: number;
+  status: number;
+  error?: string;
+  provenance: GroundwaterProvenance;
+}> {
+  const baseUrl = resolveUpstreamGroundwaterBaseUrl();
+  if (!baseUrl) {
+    return {
+      assessments: {},
+      partialErrors: zoneIds.length,
+      status: 503,
+      error: "Upstream groundwater service is unavailable or misconfigured.",
+      provenance: EXTERNAL_GROUNDWATER_PROVENANCE,
+    };
+  }
+
+  const assessments: Record<string, GroundwaterAssessment> = {};
+  let partialErrors = 0;
+  let lastErrorStatus = 502;
+  let lastErrorMsg = "Upstream groundwater service is unavailable.";
+
+  // Bound server-side fan-out concurrency to 5 zones at a time
+  const CONCURRENCY = 5;
+  for (let i = 0; i < zoneIds.length; i += CONCURRENCY) {
+    const chunk = zoneIds.slice(i, i + CONCURRENCY);
+    const results = await Promise.all(
+      chunk.map(async (zoneId) => ({
+        zoneId,
+        res: await proxyGroundwaterGetAssessment(zoneId, extractionMultiplier, fetchFn),
+      })),
+    );
+    for (const item of results) {
+      if (item.res.ok) {
+        assessments[item.zoneId] = item.res.data;
+      } else {
+        partialErrors += 1;
+        lastErrorStatus = item.res.status;
+        lastErrorMsg = item.res.error;
+      }
+    }
+  }
+
+  if (Object.keys(assessments).length === 0) {
+    return {
+      assessments: {},
+      partialErrors,
+      status: lastErrorStatus,
+      error: lastErrorMsg,
+      provenance: EXTERNAL_GROUNDWATER_PROVENANCE,
+    };
+  }
+
+  return {
+    assessments,
+    partialErrors,
+    status: 200,
+    provenance: EXTERNAL_GROUNDWATER_PROVENANCE,
+  };
+}
+
+export function getKnownGroundwaterZoneIds(): string[] {
+  return CGWB_TIRUPPUR_FIRKAS.map((f) => f.zone_id);
+}
+
+export async function fetchServerGroundwaterZones(): Promise<
+  ServerServiceResult<GroundwaterZone[]>
+> {
+  const res = await proxyGroundwaterGetZones();
+  if (res.ok && res.data.length > 0) {
+    return {
+      data: res.data,
+      stale: false,
+      error: null,
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+  return {
+    data: getFallbackGroundwaterZones(),
+    stale: true,
+    error: res.ok ? "Upstream groundwater service returned no zones." : res.error,
+    fetchedAt: new Date().toISOString(),
+  };
+}

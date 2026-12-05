@@ -14,13 +14,16 @@ export default function GroundwaterWorkspace() {
   const [multiplier, setMultiplier] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isFallback, setIsFallback] = useState(false);
 
   async function loadAssessment(nextZoneId: string, nextMultiplier: number) {
     setLoading(true);
     setError(null);
     const res = await getGroundwaterAssessment(nextZoneId, nextMultiplier);
     setAssessment(res.data);
+    setIsFallback(Boolean(res.stale));
     if (!res.data) setError(res.error || "Could not load this FIRKA assessment.");
+    else if (res.stale) setError(res.error || "Upstream groundwater service unavailable.");
     setLoading(false);
   }
 
@@ -31,6 +34,9 @@ export default function GroundwaterWorkspace() {
         setError(res.error || "Could not load groundwater FIRKAs.");
         setLoading(false);
         return;
+      }
+      if (res.stale) {
+        setIsFallback(true);
       }
       setZones(res.data);
       // Default to Alangiyam (matching the user's view) or first zone
@@ -137,10 +143,22 @@ export default function GroundwaterWorkspace() {
         </div>
       </div>
 
-      {error && (
+      {(error || isFallback) && (
         <div style={{ marginBottom: "20px" }}>
-          <ErrorBanner message={`Groundwater service notice: ${error} (operating on official CGWB registry cache)`} />
+          <ErrorBanner
+            message={
+              isFallback
+                ? "Groundwater service notice: showing local CGWB 2024 baseline fallback (live upstream assessment unavailable)."
+                : `Groundwater service notice: ${error}`
+            }
+          />
         </div>
+      )}
+
+      {assessment?.provenance && (
+        <p className="small muted" style={{ margin: "0 0 14px", fontSize: "11.5px" }}>
+          Data Provenance Notice: {assessment.provenance.limitation}
+        </p>
       )}
 
       {/* Main Groundwater Interactive Panel */}

@@ -34,7 +34,9 @@ import DataModelProvenancePanel from "@/components/digital-twin/DataModelProvena
 import DigitalTwinLegend from "@/components/digital-twin/DigitalTwinLegend";
 import SourceBadge from "@/components/provenance/SourceBadge";
 import { Layers, Beaker, Sliders, FileText, Camera } from "lucide-react";
-import { getGlobalEvents, getUnits, getGroundwaterZones } from "@/lib/api";
+import { getGroundwaterZones } from "@/lib/api";
+import { INDUSTRIAL_UNITS_GEO } from "@/lib/digital-twin/industrial";
+import { CGWB_TIRUPPUR_FIRKAS } from "@/lib/groundwater/firka-registry";
 import type { SteriCityOverview, SteriScenarioInput } from "@/lib/steri/types";
 import "@/app/digital-twin.css";
 
@@ -186,24 +188,17 @@ export default function Terrain3DPage() {
     return () => controller.abort();
   }, [mode, rainfall, dischargeLoad, groundwaterDraft]);
 
-  // Fetch Dynamic KPI Data
+  // Fetch Groundwater KPI Data (no unrestricted global Ledger calls on /terrain)
   useEffect(() => {
+    setUnitCount(INDUSTRIAL_UNITS_GEO.length);
+    setActiveAlerts(0);
     void (async () => {
-      const [unitsRes, eventsRes, zonesRes] = await Promise.all([
-        getUnits(),
-        getGlobalEvents(),
-        getGroundwaterZones(),
-      ]);
-      if (unitsRes.data) setUnitCount(unitsRes.data.length);
-      if (eventsRes.data) {
-        const flagged = eventsRes.data.filter((e) => e.status === "flagged" || e.decision === "investigate");
-        setActiveAlerts(flagged.length);
-      }
+      const zonesRes = await getGroundwaterZones();
       if (zonesRes.data) {
-        const crit = (zonesRes.data as any[]).filter(
-          (z) => z.category === "Critical" || z.category === "Over-Exploited" || z.cgwb_baseline?.category === "Critical"
+        const crit = CGWB_TIRUPPUR_FIRKAS.filter(
+          (f) => f.baseline.category === "Critical" || f.baseline.category === "Over Exploited",
         );
-        setCriticalZones(crit.length || 3);
+        setCriticalZones(crit.length);
       }
     })();
   }, []);

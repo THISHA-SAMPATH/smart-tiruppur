@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { requireServerPageAuth } from "@/lib/server-auth";
 import { db } from "@/lib/db";
-import { getGlobalEvents, getUnits, getGroundwaterZones } from "@/lib/api";
+import { fetchServerGlobalEvents, fetchServerLedgerUnits } from "@/lib/ledger-proxy";
+import { fetchServerGroundwaterZones } from "@/lib/groundwater-proxy";
 import TnpcbReportButton from "@/components/TnpcbReportButton";
 
 export const dynamic = "force-dynamic";
@@ -24,15 +25,15 @@ export default async function AdminDashboardPage() {
   }
 
   const [unitsRes, eventsRes, zonesRes] = await Promise.all([
-    getUnits(),
-    getGlobalEvents(),
-    getGroundwaterZones(),
+    fetchServerLedgerUnits(),
+    fetchServerGlobalEvents(),
+    fetchServerGroundwaterZones(),
   ]);
 
-  const unitsCount = unitsRes.data?.length ?? 12;
+  const unitsCount = unitsRes.data?.length ?? 0;
   const eventsCount = eventsRes.data?.length ?? 0;
   const flaggedEventsCount = eventsRes.data?.filter((e) => e.status === "flagged").length ?? 0;
-  const zonesCount = zonesRes.data?.length ?? 5;
+  const zonesCount = zonesRes.data?.length ?? 0;
 
   return (
     <div className="workspace-page">
@@ -67,23 +68,31 @@ export default async function AdminDashboardPage() {
         <div className="card">
           <p className="small muted" style={{ margin: 0 }}>Connected Industrial Facilities</p>
           <strong style={{ fontSize: "28px", fontFamily: "Fraunces, serif" }}>{unitsCount}</strong>
-          <p className="small muted" style={{ margin: "4px 0 0" }}>Monitored CETP/ZLD units</p>
+          <p className="small muted" style={{ margin: "4px 0 0" }}>
+            {unitsRes.stale ? "Offline fallback catalog preview" : "Monitored CETP/ZLD units"}
+          </p>
         </div>
 
         <div className="card">
           <p className="small muted" style={{ margin: 0 }}>Evidence Ledger Activity</p>
           <strong style={{ fontSize: "28px", fontFamily: "Fraunces, serif" }}>{eventsCount}</strong>
           <p className="small muted" style={{ margin: "4px 0 0" }}>
-            <span style={{ color: flaggedEventsCount > 0 ? "var(--madder)" : "var(--teal)" }}>
-              {flaggedEventsCount} flagged incidents
-            </span>
+            {eventsRes.error ? (
+              <span>Ledger service unreachable</span>
+            ) : (
+              <span style={{ color: flaggedEventsCount > 0 ? "var(--madder)" : "var(--teal)" }}>
+                {flaggedEventsCount} flagged incidents
+              </span>
+            )}
           </p>
         </div>
 
         <div className="card">
           <p className="small muted" style={{ margin: 0 }}>FIRKA Groundwater Zones</p>
           <strong style={{ fontSize: "28px", fontFamily: "Fraunces, serif" }}>{zonesCount}</strong>
-          <p className="small muted" style={{ margin: "4px 0 0" }}>CGWB 2024 baseline synced</p>
+          <p className="small muted" style={{ margin: "4px 0 0" }}>
+            {zonesRes.stale ? "Local CGWB 2024 baseline fallback" : "CGWB 2024 baseline synced"}
+          </p>
         </div>
       </section>
 

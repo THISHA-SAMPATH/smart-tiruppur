@@ -307,7 +307,7 @@ export default function TiruppurMap() {
                 display: "inline-block",
               }}
             />
-            Industrial Units ({geocodedCount}/{totalUnitsCount || 12})
+            Industrial Clusters (Authenticated Only)
           </label>
         </div>
 
@@ -363,11 +363,9 @@ export default function TiruppurMap() {
           </div>
         )}
 
-        {totalUnitsCount > 0 && geocodedCount === 0 && (
-          <p className="small muted" style={{ fontSize: "11px", margin: "8px 0 0", color: "var(--turmeric)" }}>
-            ℹ 0 units contain GIS coordinates. Markers will appear once coordinates are added.
-          </p>
-        )}
+        <p className="small muted" style={{ fontSize: "10.5px", margin: "8px 0 0", color: "#475569" }}>
+          ℹ Public map shows published GIS boundaries &amp; CGWB 2024 reference baselines (non-live). Live industrial unit compliance records require Regulator or Admin sign-in.
+        </p>
 
         {/* River Flow Data Availability Notice */}
         <div
