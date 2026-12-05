@@ -120,6 +120,15 @@ export async function PATCH(
       return NextResponse.json({ error: "No valid update fields supplied." }, { status: 400 });
     }
 
+    const shouldRevokeSessions =
+      active === false ||
+      (role !== undefined && role !== existingUser.role) ||
+      password !== undefined;
+
+    if (shouldRevokeSessions) {
+      updateData.incrementTokenVersion = true;
+    }
+
     const updatedUser = await db.user.update({
       where: { id: userId },
       data: updateData,

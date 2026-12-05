@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getCurrentUser } from "@/lib/auth";
+import { requireServerPageAuth } from "@/lib/server-auth";
 import { getUnit, getUnitDpp, getUnitLedger } from "@/lib/api";
 import { resolveLedgerUrl } from "@/lib/config";
 import StaleBanner from "@/components/StaleBanner";
@@ -10,7 +10,10 @@ import QrCodeDisplay from "@/components/QrCodeDisplay";
 export const dynamic = "force-dynamic";
 
 export default async function IndustryDashboardPage() {
-  const currentUser = await getCurrentUser();
+  const currentUser = await requireServerPageAuth({
+    allowedRoles: ["ADMIN", "INDUSTRY"],
+    callbackUrl: "/industry",
+  });
   const unitId = currentUser?.industryUnitId || "unit_001";
 
   const [unitRes, dppRes, ledgerRes] = await Promise.all([

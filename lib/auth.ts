@@ -16,6 +16,7 @@ export interface UserSessionPayload {
   role: RoleType;
   industryUnitId: string | null;
   organization: string | null;
+  tokenVersion: number;
   iat?: number;
   exp?: number;
 }
@@ -109,13 +110,21 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /** Create HMAC SHA-256 JWT token using Web Crypto API */
 export async function createSessionToken(
-  payload: Omit<UserSessionPayload, "iat" | "exp">,
+  payload: Omit<UserSessionPayload, "iat" | "exp" | "tokenVersion"> & {
+    tokenVersion?: number;
+  },
   expiresInSeconds = 60 * 60 * 24 * 7 // 7 days
 ): Promise<string> {
   const secret = getJwtSecret();
+  const tokenVersion = payload.tokenVersion ?? 0;
+  if (!Number.isInteger(tokenVersion) || tokenVersion < 0) {
+    throw new Error("tokenVersion must be a non-negative integer.");
+  }
+
   const now = Math.floor(Date.now() / 1000);
   const fullPayload: UserSessionPayload = {
     ...payload,
+    tokenVersion,
     iat: now,
     exp: now + expiresInSeconds,
   };
@@ -211,7 +220,7 @@ export async function verifySessionToken(
       return null;
     }
 
-    const { id, name, email, role, industryUnitId, organization, iat, exp } = rawPayload;
+    const { id, name, email, role, industryUnitId, organization, tokenVersion, iat, exp } = rawPayload;
 
     if (
       typeof id !== "string" ||
@@ -222,6 +231,14 @@ export async function verifySessionToken(
       email.trim().length === 0 ||
       typeof role !== "string" ||
       !VALID_ROLES.has(role as RoleType)
+    ) {
+      return null;
+    }
+
+    if (
+      typeof tokenVersion !== "number" ||
+      !Number.isInteger(tokenVersion) ||
+      tokenVersion < 0
     ) {
       return null;
     }
@@ -273,6 +290,7 @@ export async function verifySessionToken(
       role: role as RoleType,
       industryUnitId: (industryUnitId as string | null | undefined) ?? null,
       organization: (organization as string | null | undefined) ?? null,
+      tokenVersion,
       ...(typeof iat === "number" ? { iat } : {}),
       exp,
     };

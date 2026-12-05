@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import LoginPage from "@/app/login/page";
+import LoginClient from "@/components/LoginClient";
 
 const FULL_TEXT = "Tiruppur";
 
@@ -43,7 +43,7 @@ export default function HomePage() {
     <div style={{ position: "relative", minHeight: "100vh", overflow: "hidden", background: "#faf9f5" }}>
       {/* Background Login Page (Revealed after slide) */}
       <div style={{ position: "relative", zIndex: 1 }}>
-        <LoginPage />
+        <LoginClient />
       </div>
 
       {/* Intro Overlay Panel (Slides to the right) */}

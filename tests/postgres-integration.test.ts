@@ -992,6 +992,145 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
     assert.equal(pgAfterDemote?.role, "REGULATOR");
     assert.equal(pgAfterDemote?.industryUnitId, null);
   });
+
+  it("13. Enforces PostgreSQL atomic tokenVersion increments and revocation across logout, security updates, and profile edits", async () => {
+    const revEmail = `rev.pg.${RUN_TAG}@integration.smarttiruppur.local`;
+    const pass1 = `PgRevPass1#${RUN_TAG}!`;
+    const pass2 = `PgRevPass2#${RUN_TAG}!`;
+
+    const createRes = await adminUsersRoute.POST(
+      makeNextRequest("/api/admin/users", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: `PG Revocation User ${RUN_TAG}`,
+          email: revEmail,
+          password: pass1,
+          role: "INDUSTRY",
+          industryUnitId: "unit_001",
+          organization: "Initial Mill",
+        },
+      }),
+    );
+    assert.equal(createRes.status, 201);
+    const createJson = await createRes.json();
+    const userId = createJson.user.id;
+    trackUserId(userId);
+    assert.equal("tokenVersion" in createJson.user, false);
+    assert.equal("passwordHash" in createJson.user, false);
+
+    const extractToken = (res: Response) => {
+      const setCookie = res.headers.get("set-cookie") || "";
+      const match = setCookie.match(new RegExp(`${authMod.SESSION_COOKIE_NAME}=([^;]+)`));
+      return match ? decodeURIComponent(match[1]) : "";
+    };
+
+    const loginPg = async (password: string, ip: string) => {
+      const res = await loginRoute.POST(
+        makeNextRequest("/api/auth/login", {
+          method: "POST",
+          headers: { "x-forwarded-for": ip },
+          body: { email: revEmail, password },
+        }),
+      );
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal("tokenVersion" in body.user, false);
+      assert.equal("passwordHash" in body.user, false);
+      return extractToken(res);
+    };
+
+    const logoutRoute = await import("../app/api/auth/logout/route");
+
+    const tok0A = await loginPg(pass1, "198.51.100.61");
+    const tok0B = await loginPg(pass1, "198.51.100.62");
+    assert.equal((await meRoute.GET(makeNextRequest("/api/auth/me", { token: tok0A }))).status, 200);
+
+    // Unrelated profile edit preserves tokenVersion=0 and keeps existing tokens valid
+    const profileRes = await adminUserIdRoute.PATCH(
+      makeNextRequest(`/api/admin/users/${userId}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { name: `Renamed ${RUN_TAG}`, organization: "Updated Mill", industryUnitId: "unit_003" },
+      }),
+      { params: Promise.resolve({ id: userId }) },
+    );
+    assert.equal(profileRes.status, 200);
+    assert.equal((await prismaMod.prisma.user.findUnique({ where: { id: userId } }))?.tokenVersion, 0);
+    assert.equal((await meRoute.GET(makeNextRequest("/api/auth/me", { token: tok0B }))).status, 200);
+
+    // Password reset atomically bumps tokenVersion -> 1 and rejects old tokens
+    const pwRes = await adminUserIdRoute.PATCH(
+      makeNextRequest(`/api/admin/users/${userId}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { password: pass2 },
+      }),
+      { params: Promise.resolve({ id: userId }) },
+    );
+    assert.equal(pwRes.status, 200);
+    assert.equal((await prismaMod.prisma.user.findUnique({ where: { id: userId } }))?.tokenVersion, 1);
+    assert.equal((await meRoute.GET(makeNextRequest("/api/auth/me", { token: tok0A }))).status, 401);
+    assert.equal((await meRoute.GET(makeNextRequest("/api/auth/me", { token: tok0B }))).status, 401);
+
+    // Log in across two sessions with v1 -> concurrent logout revokes globally once (1 -> 2)
+    const tok1A = await loginPg(pass2, "198.51.100.63");
+    const tok1B = await loginPg(pass2, "198.51.100.64");
+    const [outA, outB] = await Promise.all([
+      logoutRoute.POST(makeNextRequest("/api/auth/logout", { method: "POST", token: tok1A })),
+      logoutRoute.POST(makeNextRequest("/api/auth/logout", { method: "POST", token: tok1B })),
+    ]);
+    assert.equal(outA.status, 200);
+    assert.equal(outB.status, 200);
+    assert.equal((await prismaMod.prisma.user.findUnique({ where: { id: userId } }))?.tokenVersion, 2);
+    assert.equal((await meRoute.GET(makeNextRequest("/api/auth/me", { token: tok1A }))).status, 401);
+    assert.equal((await meRoute.GET(makeNextRequest("/api/auth/me", { token: tok1B }))).status, 401);
+
+    // Role change bumps tokenVersion (2 -> 3)
+    const tok2 = await loginPg(pass2, "198.51.100.65");
+    const roleRes = await adminUserIdRoute.PATCH(
+      makeNextRequest(`/api/admin/users/${userId}`, {
+        method: "PATCH",
+        token: adminToken,
+        body: { role: "REGULATOR" },
+      }),
+      { params: Promise.resolve({ id: userId }) },
+    );
+    assert.equal(roleRes.status, 200);
+    assert.equal((await prismaMod.prisma.user.findUnique({ where: { id: userId } }))?.tokenVersion, 3);
+    assert.equal((await meRoute.GET(makeNextRequest("/api/auth/me", { token: tok2 }))).status, 401);
+
+    // Deactivation bumps tokenVersion (3 -> 4), and pre-deactivation token stays invalid after reactivation
+    const tok3 = await loginPg(pass2, "198.51.100.66");
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${userId}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { active: false },
+          }),
+          { params: Promise.resolve({ id: userId }) },
+        )
+      ).status,
+      200,
+    );
+    assert.equal((await prismaMod.prisma.user.findUnique({ where: { id: userId } }))?.tokenVersion, 4);
+    assert.equal(
+      (
+        await adminUserIdRoute.PATCH(
+          makeNextRequest(`/api/admin/users/${userId}`, {
+            method: "PATCH",
+            token: adminToken,
+            body: { active: true },
+          }),
+          { params: Promise.resolve({ id: userId }) },
+        )
+      ).status,
+      200,
+    );
+    assert.equal((await meRoute.GET(makeNextRequest("/api/auth/me", { token: tok3 }))).status, 401);
+  });
 });
 
 describe("Phase 2A Initial Admin Bootstrap against smart-tiruppur-test", () => {
