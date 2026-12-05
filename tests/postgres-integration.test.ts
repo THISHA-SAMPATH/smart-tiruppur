@@ -20,6 +20,8 @@ type AdminUsersRoute = typeof import("../app/api/admin/users/route");
 type AdminUserIdRoute = typeof import("../app/api/admin/users/[id]/route");
 type CitizenReportsRoute = typeof import("../app/api/citizen-reports/route");
 type CitizenReportIdRoute = typeof import("../app/api/citizen-reports/[id]/route");
+type AuditHashModule = typeof import("../lib/actions/audit-hash");
+type AuditVerifyModule = typeof import("../lib/actions/audit-verify");
 
 let authMod: AuthModule;
 let dbMod: DbModule;
@@ -33,6 +35,8 @@ let adminUsersRoute: AdminUsersRoute;
 let adminUserIdRoute: AdminUserIdRoute;
 let citizenReportsRoute: CitizenReportsRoute;
 let citizenReportIdRoute: CitizenReportIdRoute;
+let auditHashMod: AuditHashModule;
+let auditVerifyMod: AuditVerifyModule;
 
 const TEST_JWT_SECRET = "postgres-integration-test-jwt-secret-32chars!!";
 const TEST_RATE_LIMIT_KEY_SECRET = "postgres-integration-rate-limit-secret-32c!!";
@@ -214,6 +218,8 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
     adminUserIdRoute = await import("../app/api/admin/users/[id]/route");
     citizenReportsRoute = await import("../app/api/citizen-reports/route");
     citizenReportIdRoute = await import("../app/api/citizen-reports/[id]/route");
+    auditHashMod = await import("../lib/actions/audit-hash");
+    auditVerifyMod = await import("../lib/actions/audit-verify");
 
     // Read-only verification that target PostgreSQL has the expected schema migrations applied
     const dbCheck = await prismaMod.prisma.$queryRaw<Array<{ db_name: string }>>`
@@ -1463,6 +1469,325 @@ describe("Phase 2B.2 PostgreSQL Shared Rate Limiting against smart-tiruppur-test
     });
     await prismaMod.prisma.user.deleteMany({
       where: { id: { in: [citUser.id, regUser.id] } },
+    });
+  });
+});
+
+describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against smart-tiruppur-test", () => {
+  it("17. Enforces Phase 2C.1 persistent actions schema, genesis uniqueness, idempotency key constraint, sequence gaps, and append-only trigger", async () => {
+    const applied2c1 = await prismaMod.prisma.$queryRaw<Array<{ migration_name: string }>>`
+      SELECT migration_name
+      FROM "_prisma_migrations"
+      WHERE migration_name = '20261205100000_phase2c1_persistent_actions_audit'
+        AND finished_at IS NOT NULL
+    `;
+    assert.equal(
+      applied2c1.length,
+      1,
+      "Phase 2C.1 migration must be applied before running persistent actions integration checks",
+    );
+
+    const indexes = await prismaMod.prisma.$queryRaw<Array<{ indexname: string }>>`
+      SELECT indexname
+      FROM pg_indexes
+      WHERE schemaname = 'public'
+        AND tablename = 'ActionAuditEntry'
+    `;
+    const indexNames = new Set(indexes.map((row) => row.indexname));
+    assert.equal(indexNames.has("ActionAuditEntry_genesis_single_null_idx"), true);
+    assert.equal(indexNames.has("ActionAuditEntry_actorUserId_idempotencyKey_key"), true);
+    assert.equal(indexNames.has("ActionAuditEntry_hash_key"), true);
+    assert.equal(indexNames.has("ActionAuditEntry_prevHash_key"), true);
+    assert.equal(indexNames.has("ActionAuditEntry_seq_key"), true);
+
+    const triggers = await prismaMod.prisma.$queryRaw<Array<{ tgname: string }>>`
+      SELECT t.tgname
+      FROM pg_trigger t
+      JOIN pg_class c ON c.oid = t.tgrelid
+      WHERE c.relname = 'ActionAuditEntry'
+        AND NOT t.tgisinternal
+    `;
+    assert.equal(
+      triggers.some((t) => t.tgname === "ActionAuditEntry_append_only_guard"),
+      true,
+    );
+
+    // Production/fresh ledger starts empty with zero automatic demo action seeding
+    const initialActionCount = await prismaMod.prisma.actionRecommendation.count();
+    assert.equal(initialActionCount, 0);
+    const emptyVerify = await auditVerifyMod.verifyPersistedActionAuditChain();
+    assert.equal(emptyVerify.valid, true);
+    assert.equal(emptyVerify.checkedCount, 0);
+
+    class RollbackSentinel extends Error {}
+
+    // Run constraint & append-only checks inside an isolated transaction rolled back cleanly at end
+    const sharedHash = await passwordMod.hashPassword("Phase2C1ActorPass!");
+    const actor = await dbMod.db.user.create({
+      data: {
+        name: `Phase2C1 Actor ${RUN_TAG}`,
+        email: `phase2c1.${RUN_TAG}@integration.smarttiruppur.local`,
+        passwordHash: sharedHash,
+        role: "ADMIN",
+        active: true,
+      },
+    });
+    trackUserId(actor.id);
+
+    try {
+      await prismaMod.prisma.$transaction(async (tx) => {
+        const action = await tx.actionRecommendation.create({
+          data: {
+            sourceIncidentId: null,
+            title: "Inspect Drain D-183",
+            recommendedAction: "Deploy field water sampling crew",
+            responsibleDepartment: "Tamil Nadu Pollution Control Board (TNPCB)",
+            urgency: "Within 24 hours",
+            riskScore: 0.88,
+            priorityScore: 86,
+            priorityFactors: {
+              riskSeverity: 88,
+              exposure: 82,
+              urgency: 90,
+              modelConfidence: 85,
+              populationImpact: 84,
+            },
+            reason: "Anomaly persisted across 3 polling cycles",
+            status: "OPEN",
+            provenance: "OPERATOR_CREATED",
+            evidenceReferences: ["drain_D183"],
+            createdByUserId: actor.id,
+            updatedByUserId: actor.id,
+          },
+        });
+
+        const seq1Row = await tx.$queryRaw<Array<{ seq: bigint | number }>>`
+          SELECT nextval(pg_get_serial_sequence('"ActionAuditEntry"', 'seq')) AS seq
+        `;
+        const seq1 = Number(seq1Row[0].seq);
+        const ts1 = new Date("2026-12-05T06:00:00.000Z");
+        const idemKey1 = `idem-create-${RUN_TAG}`;
+        const fp1 = auditHashMod.computeActionRequestFingerprint({
+          method: "POST",
+          body: { title: action.title, status: "OPEN" },
+        });
+        const id1 = `aud_pg_1_${RUN_TAG}`;
+        const hash1 = auditHashMod.computeActionAuditHash({
+          id: id1,
+          seq: seq1,
+          actionId: action.id,
+          eventType: "CREATED",
+          changedFields: ["status", "title"],
+          actorUserId: actor.id,
+          actorNameSnapshot: actor.name,
+          actorRoleSnapshot: actor.role,
+          beforeState: null,
+          afterState: { status: "OPEN", version: 1 },
+          idempotencyKey: idemKey1,
+          requestFingerprint: fp1,
+          createdAt: ts1,
+          prevHash: null,
+        });
+
+        await tx.actionAuditEntry.create({
+          data: {
+            id: id1,
+            seq: seq1,
+            actionId: action.id,
+            eventType: "CREATED",
+            changedFields: ["status", "title"],
+            actorUserId: actor.id,
+            actorNameSnapshot: actor.name,
+            actorRoleSnapshot: actor.role,
+            beforeState: undefined,
+            afterState: { status: "OPEN", version: 1 },
+            idempotencyKey: idemKey1,
+            requestFingerprint: fp1,
+            createdAt: ts1,
+            prevHash: null,
+            hash: hash1,
+          },
+        });
+
+        // Simulate a rolled-back concurrent transaction advancing sequence (creating a seq gap)
+        await tx.$executeRawUnsafe("SAVEPOINT sp_seq_gap");
+        await tx.$queryRaw`
+          SELECT nextval(pg_get_serial_sequence('"ActionAuditEntry"', 'seq')) AS skipped_seq
+        `;
+        await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT sp_seq_gap");
+
+        const seq2Row = await tx.$queryRaw<Array<{ seq: bigint | number }>>`
+          SELECT nextval(pg_get_serial_sequence('"ActionAuditEntry"', 'seq')) AS seq
+        `;
+        const seq2 = Number(seq2Row[0].seq);
+        assert.ok(seq2 > seq1 + 1, "Simulated rollback should leave a positive sequence gap");
+
+        const ts2 = new Date("2026-12-05T06:05:00.500Z");
+        const changedFields2 = auditHashMod.normalizeChangedFields([
+          "status",
+          "assignedToLabel",
+          "actionNotes",
+        ]);
+        const idemKey2 = `idem-patch-${RUN_TAG}`;
+        const fp2 = auditHashMod.computeActionRequestFingerprint({
+          method: "PATCH",
+          actionId: action.id,
+          expectedVersion: 1,
+          body: {
+            status: "IN_PROGRESS",
+            assignedToLabel: "Inspection Cell",
+            actionNotes: "Sample collected",
+          },
+        });
+        const id2 = `aud_pg_2_${RUN_TAG}`;
+        const hash2 = auditHashMod.computeActionAuditHash({
+          id: id2,
+          seq: seq2,
+          actionId: action.id,
+          eventType: "UPDATED",
+          changedFields: changedFields2,
+          actorUserId: actor.id,
+          actorNameSnapshot: actor.name,
+          actorRoleSnapshot: actor.role,
+          beforeState: { status: "OPEN", assignedToLabel: null, actionNotes: null, version: 1 },
+          afterState: {
+            status: "IN_PROGRESS",
+            assignedToLabel: "Inspection Cell",
+            actionNotes: "Sample collected",
+            version: 2,
+          },
+          idempotencyKey: idemKey2,
+          requestFingerprint: fp2,
+          createdAt: ts2,
+          prevHash: hash1,
+        });
+
+        await tx.actionAuditEntry.create({
+          data: {
+            id: id2,
+            seq: seq2,
+            actionId: action.id,
+            eventType: "UPDATED",
+            changedFields: changedFields2,
+            actorUserId: actor.id,
+            actorNameSnapshot: actor.name,
+            actorRoleSnapshot: actor.role,
+            beforeState: { status: "OPEN", assignedToLabel: null, actionNotes: null, version: 1 },
+            afterState: {
+              status: "IN_PROGRESS",
+              assignedToLabel: "Inspection Cell",
+              actionNotes: "Sample collected",
+              version: 2,
+            },
+            idempotencyKey: idemKey2,
+            requestFingerprint: fp2,
+            createdAt: ts2,
+            prevHash: hash1,
+            hash: hash2,
+          },
+        });
+
+        const storedRows = await tx.actionAuditEntry.findMany({
+          orderBy: { seq: "asc" },
+        });
+        const chainCheck = auditHashMod.verifyActionAuditChain(storedRows);
+        assert.equal(chainCheck.valid, true);
+        assert.equal(chainCheck.checkedCount, 2);
+        assert.equal(chainCheck.headSeq, seq2);
+        assert.equal(chainCheck.headHash, hash2);
+        assert.equal(chainCheck.sequenceGapCount, 1);
+
+        // Enforce single-genesis partial unique index (prevHash IS NULL)
+        await tx.$executeRawUnsafe("SAVEPOINT sp_dup_genesis");
+        await assert.rejects(
+          () =>
+            tx.$executeRaw`
+              INSERT INTO "ActionAuditEntry" (
+                "id", "actionId", "eventType", "changedFields", "actorUserId",
+                "actorNameSnapshot", "actorRoleSnapshot", "afterState", "prevHash", "hash"
+              ) VALUES (
+                ${`aud_dup_gen_${RUN_TAG}`}, ${action.id}, 'NOTES_UPDATED'::"ActionAuditEventType",
+                ARRAY['actionNotes']::TEXT[], ${actor.id}, ${actor.name}, ${actor.role},
+                '{"actionNotes":"x"}'::jsonb, NULL, ${"d".repeat(64)}
+              )
+            `,
+          /23505|already exists|ActionAuditEntry_genesis_single_null_idx|unique/i,
+        );
+        await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT sp_dup_genesis");
+
+        // Enforce (actorUserId, idempotencyKey) uniqueness
+        await tx.$executeRawUnsafe("SAVEPOINT sp_dup_idem");
+        await assert.rejects(
+          () =>
+            tx.$executeRaw`
+              INSERT INTO "ActionAuditEntry" (
+                "id", "actionId", "eventType", "changedFields", "actorUserId",
+                "actorNameSnapshot", "actorRoleSnapshot", "afterState",
+                "idempotencyKey", "requestFingerprint", "prevHash", "hash"
+              ) VALUES (
+                ${`aud_dup_idem_${RUN_TAG}`}, ${action.id}, 'NOTES_UPDATED'::"ActionAuditEventType",
+                ARRAY['actionNotes']::TEXT[], ${actor.id}, ${actor.name}, ${actor.role},
+                '{"actionNotes":"replay"}'::jsonb, ${idemKey2}, ${"e".repeat(64)}, ${hash2}, ${"f".repeat(64)}
+              )
+            `,
+          /23505|already exists|ActionAuditEntry_actorUserId_idempotencyKey_key|unique/i,
+        );
+        await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT sp_dup_idem");
+
+        // Enforce append-only trigger: UPDATE forbidden
+        await tx.$executeRawUnsafe("SAVEPOINT sp_no_update");
+        await assert.rejects(
+          () =>
+            tx.$executeRaw`
+              UPDATE "ActionAuditEntry"
+              SET "actorNameSnapshot" = 'Tampered Name'
+              WHERE "id" = ${id1}
+            `,
+          /append-only.*UPDATE operations are forbidden/i,
+        );
+        await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT sp_no_update");
+
+        // Enforce append-only trigger: DELETE forbidden
+        await tx.$executeRawUnsafe("SAVEPOINT sp_no_delete");
+        await assert.rejects(
+          () =>
+            tx.$executeRaw`
+              DELETE FROM "ActionAuditEntry"
+              WHERE "id" = ${id1}
+            `,
+          /append-only.*DELETE operations are forbidden/i,
+        );
+        await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT sp_no_delete");
+
+        // Enforce ON DELETE RESTRICT on ActionRecommendation referenced by ActionAuditEntry
+        await tx.$executeRawUnsafe("SAVEPOINT sp_restrict_action");
+        await assert.rejects(
+          () =>
+            tx.$executeRaw`
+              DELETE FROM "ActionRecommendation"
+              WHERE "id" = ${action.id}
+            `,
+          /23503|foreign key|ActionAuditEntry_actionId_fkey/i,
+        );
+        await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT sp_restrict_action");
+
+        throw new RollbackSentinel();
+      },
+      { maxWait: 10000, timeout: 30000 },
+      );
+      assert.fail("Expected RollbackSentinel to roll back isolated test transaction");
+    } catch (err) {
+      if (!(err instanceof RollbackSentinel)) {
+        throw err;
+      }
+    }
+
+    // Confirm zero leftover action/audit rows committed
+    assert.equal(await prismaMod.prisma.actionRecommendation.count(), 0);
+    assert.equal(await prismaMod.prisma.actionAuditEntry.count(), 0);
+
+    await prismaMod.prisma.user.deleteMany({
+      where: { id: actor.id },
     });
   });
 });
