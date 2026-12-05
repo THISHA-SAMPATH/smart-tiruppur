@@ -82,7 +82,11 @@ export default function InspectorPanel({
   const sensorSelection = selectedNode.type === "sensor" ? selectedNode.raw : null;
 
   const sourceType: SourceType =
-    selectedNode.type === "terrain" || selectedNode.type === "steri_risk"
+    selectedNode.type === "terrain"
+      ? selectedNode.status === "REAL_DSM"
+        ? "MEASURED"
+        : "MODELLED"
+      : selectedNode.type === "steri_risk"
       ? "MODELLED"
       : selectedNode.type === "road" || selectedNode.type === "building"
       ? "HISTORICAL"
@@ -269,6 +273,35 @@ export default function InspectorPanel({
               </div>
             )}
           </>
+        )}
+
+        {/* ------------------------------------------------------------------ */}
+        {/* TERRAIN ELEVATION & DSM PROVENANCE INSPECTOR                       */}
+        {/* ------------------------------------------------------------------ */}
+        {selectedNode.type === "terrain" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", fontSize: "11px", fontFamily: "JetBrains Mono, monospace" }}>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>ELEVATION (m ASL)</span>
+                <strong style={{ color: "#0f172a" }}>
+                  {selectedNode.elevationMeters !== undefined ? `${selectedNode.elevationMeters} m` : "Unavailable (NoData)"}
+                </strong>
+              </div>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>COORDINATES</span>
+                <strong style={{ color: "#0f172a", fontSize: "10px" }}>
+                  {selectedNode.latitude?.toFixed(4)}°N, {selectedNode.longitude?.toFixed(4)}°E
+                </strong>
+              </div>
+            </div>
+            <div style={{ padding: "6px 8px", background: selectedNode.status === "REAL_DSM" ? "#f0fdfa" : "#f8fafc", border: selectedNode.status === "REAL_DSM" ? "1px solid #ccfbf1" : "1px solid #e2e8f0", borderRadius: "6px", fontSize: "10px", color: "#475569", lineHeight: 1.4 }}>
+              {selectedNode.status === "REAL_DSM"
+                ? "Copernicus GLO-30 Digital Surface Model (~92.5 m, EGM2008 m ASL). Reflects surface features (buildings & canopy), not bare-earth DTM."
+                : selectedNode.status === "UNAVAILABLE"
+                ? "No valid Copernicus DEM sample exists at this location (NoData / outside grid bounds)."
+                : "Synthetic procedural fallback surface — not real Copernicus DEM elevation."}
+            </div>
+          </div>
         )}
 
         {/* ------------------------------------------------------------------ */}

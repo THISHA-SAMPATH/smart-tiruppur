@@ -2,6 +2,7 @@
 
 import React from "react";
 import type { LayerToggles, LightingPreset } from "../Terrain3DViewer";
+import type { TerrainSourceSummary } from "@/lib/digital-twin/dem-grid";
 import SourceBadge from "@/components/provenance/SourceBadge";
 
 interface LayerPanelProps {
@@ -14,6 +15,7 @@ interface LayerPanelProps {
   compareWithBaseline: boolean;
   onChangeCompareWithBaseline: (enabled: boolean) => void;
   steriDataUnavailable: boolean;
+  terrainProvenance?: TerrainSourceSummary | null;
   onClose?: () => void;
 }
 
@@ -27,6 +29,7 @@ export default function LayerPanel({
   compareWithBaseline,
   onChangeCompareWithBaseline,
   steriDataUnavailable,
+  terrainProvenance,
   onClose,
 }: LayerPanelProps) {
   return (
@@ -69,7 +72,8 @@ export default function LayerPanel({
             <SourceBadge type="MODELLED" /> STERI
           </div>
           <div style={{ color: "var(--ink)", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
-            <SourceBadge type="HISTORICAL" /> Terrain
+            <SourceBadge type={terrainProvenance?.sourceType === "REAL" ? "MEASURED" : "MODELLED"} />
+            <span>{terrainProvenance?.sourceType === "REAL" ? "GLO-30 DSM" : "Synthetic Terrain"}</span>
           </div>
         </div>
       </div>

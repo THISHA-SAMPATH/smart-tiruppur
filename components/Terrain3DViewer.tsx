@@ -3,8 +3,13 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { LedgerUnit } from "@/lib/types";
 import type { SteriCityOverview } from "@/lib/steri/types";
-import { BuildingGISDataset, LayerBuilderContext, HydrologyGISDataset, RoadGISDataset } from "@/lib/digital-twin/types";
+import { BuildingGISDataset, LayerBuilderContext, HydrologyGISDataset, RoadGISDataset, TerrainGrid } from "@/lib/digital-twin/types";
 import { buildTerrainLayer } from "@/lib/digital-twin/terrain";
+import {
+  describeTerrainSource,
+  loadRealTiruppurTerrainGrid,
+  type TerrainSourceSummary,
+} from "@/lib/digital-twin/dem-grid";
 import { buildHydrologyLayers, buildSimulatedSourceTransport, parseGeoJSONToHydrologyDataset, SimulatedTransportParticle } from "@/lib/digital-twin/hydrology";
 import { buildRoadsLayer, parseGeoJSONToRoadDataset } from "@/lib/digital-twin/roads";
 import { buildUrbanLayer, parseGeoJSONToBuildingDataset } from "@/lib/digital-twin/urban";
@@ -14,9 +19,11 @@ import { buildInfrastructureLayer } from "@/lib/digital-twin/infrastructure";
 import { buildVegetationLayer } from "@/lib/digital-twin/vegetation";
 import SourceBadge, { SourceType } from "@/components/provenance/SourceBadge";
 import {
+  elevationMetersToWorldY,
   geoTo3D,
-  sampleRealElevationMeters,
+  inspectTerrainElevation,
   sampleTiruppurElevation,
+  setActiveTerrainGrid,
   vector3DToGeo,
   WORLD_SCALE,
 } from "@/lib/geo/projection";
@@ -121,6 +128,8 @@ interface Terrain3DViewerProps {
   focusPosition?: { x: number; y: number; z: number } | null;
   steriOverview?: SteriCityOverview | null;
   steriBaseline?: SteriCityOverview | null;
+  terrainSourceMode?: "REAL_DEM" | "PROCEDURAL_FALLBACK";
+  onTerrainSourceChange?: (summary: TerrainSourceSummary) => void;
   onSelectNode: (node: SelectedNodeInfo | null) => void;
   onExitTrace?: () => void;
 }
@@ -281,6 +290,8 @@ export default function Terrain3DViewer({
   focusPosition,
   steriOverview,
   steriBaseline,
+  terrainSourceMode = "REAL_DEM",
+  onTerrainSourceChange,
   onSelectNode,
   onExitTrace,
 }: Terrain3DViewerProps) {
@@ -316,6 +327,8 @@ export default function Terrain3DViewer({
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
   const riverCurveRef = useRef<THREE.CatmullRomCurve3 | null>(null);
   const hoveredMeshRef = useRef<THREE.Object3D | null>(null);
+  const onTerrainSourceChangeRef = useRef(onTerrainSourceChange);
+  onTerrainSourceChangeRef.current = onTerrainSourceChange;
 
   const [hoveredTooltip, setHoveredTooltip] = useState<{
     x: number;
@@ -336,12 +349,14 @@ export default function Terrain3DViewer({
     roads: RoadGISDataset | null;
     urbanRoads: RoadGISDataset | null;
     buildings: BuildingGISDataset | null;
+    terrainGrid: TerrainGrid | null;
   } | null>(null);
 
   const hydroGisDataset = gisDatasets?.hydro ?? null;
   const roadsGisDataset = gisDatasets?.roads ?? null;
   const urbanRoadsGisDataset = gisDatasets?.urbanRoads ?? null;
   const buildingsGisDataset = gisDatasets?.buildings ?? null;
+  const activeTerrainDataset = gisDatasets?.terrainGrid ?? null;
 
   useEffect(() => {
     let isMounted = true;
@@ -364,7 +379,10 @@ export default function Terrain3DViewer({
       loadGeoJSON("/geo/tiruppur-buildings.geojson"),
       loadGeoJSON("/geo/tiruppur-urban-buildings.geojson"),
       loadGeoJSON("/geo/tiruppur-buildings-expanded-urban-extent.geojson"),
-    ]).then(([hydroData, roadsData, urbanRoadsData, b1, b2, b3]) => {
+      terrainSourceMode === "PROCEDURAL_FALLBACK"
+        ? Promise.resolve(null)
+        : loadRealTiruppurTerrainGrid(),
+    ]).then(([hydroData, roadsData, urbanRoadsData, b1, b2, b3, terrainGrid]) => {
       if (!isMounted) return;
 
       const hydro = hydroData
@@ -381,13 +399,15 @@ export default function Terrain3DViewer({
         ? parseGeoJSONToBuildingDataset(...buildingGeoJSONs)
         : null;
 
-      setGisDatasets({ hydro, roads, urbanRoads, buildings });
+      setActiveTerrainGrid(terrainGrid);
+      onTerrainSourceChangeRef.current?.(describeTerrainSource(terrainGrid));
+      setGisDatasets({ hydro, roads, urbanRoads, buildings, terrainGrid });
     });
 
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [terrainSourceMode]);
 
   // Smooth Camera Fly-To when focusPosition changes
   useEffect(() => {
@@ -561,7 +581,7 @@ export default function Terrain3DViewer({
       interactiveObjectsRef.current.push(mesh);
       group.add(mesh);
     });
-  }, [steriOverview, steriBaseline, selectedNode]);
+  }, [steriOverview, steriBaseline, selectedNode, gisDatasets]);
 
   // Flood Intensity Level
   useEffect(() => {
@@ -738,6 +758,9 @@ export default function Terrain3DViewer({
     scene.add(traceHighlightGroupRef.current);
     scene.add(selectionRingGroupRef.current);
 
+    // Synchronize the active TerrainGrid before projecting any camera target or scene layer.
+    setActiveTerrainGrid(gisDatasets.terrainGrid);
+
     // Oblique Urban View Perspective framing Tiruppur City Core (11.1085°N, 77.3411°E)
     const cityCenter = geoTo3D(11.1085, 77.3411, 0);
     const targetX = cityCenter.x;
@@ -807,6 +830,7 @@ export default function Terrain3DViewer({
       geoTo3D,
       vector3DToGeo,
       sampleElevation: sampleTiruppurElevation,
+      terrainGrid: gisDatasets.terrainGrid,
       hydrologyDataset: gisDatasets.hydro,
       roadsDataset: gisDatasets.roads,
       urbanRoadsDataset: gisDatasets.urbanRoads,
@@ -820,6 +844,11 @@ export default function Terrain3DViewer({
     terrainGroupRef.current.add(terrainRes.terrainGroup);
     contourGroupRef.current.add(terrainRes.contourGroup);
     terrainMeshRef.current = terrainRes.terrainMesh;
+    // Keep outer ground backdrop strictly below the DEM minimum (e.g. eastern Noyyal valley < 288 m).
+    groundPlaneMesh.position.y = Math.min(
+      -0.5,
+      elevationMetersToWorldY(terrainRes.terrainGrid.minElevation) - 0.5,
+    );
 
     // 2. Hydrology & River Builder
     const hydroRes = buildHydrologyLayers(builderCtx);
@@ -1220,20 +1249,49 @@ export default function Terrain3DViewer({
             raw: uData.originalProperties,
           });
         } else if (hit.object === terrainMeshRef.current && hit.point) {
-          // Procedural terrain inspector.
+          // Sample from the exact TerrainGrid backing the rendered mesh.
           const { lat, lon } = vector3DToGeo(hit.point.x, hit.point.z);
-          const elevM = sampleRealElevationMeters(lat, lon);
-          onSelectNode({
-            id: `terrain_${lat.toFixed(3)}_${lon.toFixed(3)}`,
-            name: "Tiruppur Modelled Terrain Point",
-            type: "terrain",
-            designation: "Procedural Terrain / Modelled Elevation Surface",
-            latitude: lat,
-            longitude: lon,
-            elevationMeters: elevM,
-            firkaName: lat > 11.11 ? "Tiruppur North FIRKA" : "Tiruppur South FIRKA",
-            drainageBasin: "Noyyal River Catchment Sub-Basin",
-          });
+          const inspection = inspectTerrainElevation(lat, lon, terrainRes.terrainGrid);
+          if (inspection.sourceType === "REAL" && inspection.available && inspection.elevationMeters !== null) {
+            onSelectNode({
+              id: `terrain_real_${lat.toFixed(4)}_${lon.toFixed(4)}`,
+              name: "Tiruppur Copernicus GLO-30 DSM Point",
+              type: "terrain",
+              designation: "Copernicus GLO-30 DSM (3-arc-sec / ~92 m · EGM2008 m ASL)",
+              status: "REAL_DSM",
+              latitude: lat,
+              longitude: lon,
+              elevationMeters: inspection.elevationMeters,
+              firkaName: lat > 11.11 ? "Tiruppur North FIRKA" : "Tiruppur South FIRKA",
+              drainageBasin: "Noyyal River Catchment Sub-Basin",
+            });
+          } else if (inspection.sourceType === "UNAVAILABLE") {
+            onSelectNode({
+              id: `terrain_nodata_${lat.toFixed(4)}_${lon.toFixed(4)}`,
+              name: "Terrain Point (DEM Unavailable)",
+              type: "terrain",
+              designation: "Copernicus GLO-30 DSM — NoData / Outside Coverage",
+              status: "UNAVAILABLE",
+              latitude: lat,
+              longitude: lon,
+              elevationMeters: undefined,
+              firkaName: lat > 11.11 ? "Tiruppur North FIRKA" : "Tiruppur South FIRKA",
+              drainageBasin: "Noyyal River Catchment Sub-Basin",
+            });
+          } else {
+            onSelectNode({
+              id: `terrain_fallback_${lat.toFixed(4)}_${lon.toFixed(4)}`,
+              name: "Tiruppur Synthetic Terrain Point",
+              type: "terrain",
+              designation: "Synthetic Procedural Terrain Fallback (Not a real DEM)",
+              status: "PROCEDURAL_FALLBACK",
+              latitude: lat,
+              longitude: lon,
+              elevationMeters: inspection.elevationMeters ?? undefined,
+              firkaName: lat > 11.11 ? "Tiruppur North FIRKA" : "Tiruppur South FIRKA",
+              drainageBasin: "Noyyal River Catchment Sub-Basin",
+            });
+          }
         }
       }
     };
@@ -1820,6 +1878,9 @@ export default function Terrain3DViewer({
           <div>
             <div style={{ fontWeight: 700, fontSize: "11px", lineHeight: 1.2 }}>Tiruppur Urban Center</div>
             <div style={{ fontSize: "9.5px", color: "#64748b" }}>Noyyal Sub-Basin • 11.1085°N, 77.3411°E</div>
+            <div style={{ fontSize: "9px", color: activeTerrainDataset?.sourceType === "REAL" ? "#0f766e" : "#64748b", fontWeight: 600 }}>
+              {describeTerrainSource(activeTerrainDataset).shortLabel}
+            </div>
           </div>
         </div>
 
