@@ -71,6 +71,9 @@ export interface UnitLedgerResponse {
   unit_id: string;
   entries: LedgerEntry[];
   chain_valid: boolean;
+  /** External ledger assertion only; local SHA-256 chain verification is not independently performed. */
+  upstream_chain_valid?: boolean;
+  independently_verified?: boolean;
 }
 
 export interface DppResponse {
@@ -211,7 +214,15 @@ export interface GroundwaterSimulation {
   total_observations: number;
 }
 
+export interface GroundwaterProvenance {
+  source: "external_groundwater_service" | "local_cgwb_baseline";
+  has_live_observation_timestamps: boolean;
+  has_station_provenance: boolean;
+  limitation: string;
+}
+
 export interface GroundwaterAssessment extends GroundwaterZone {
   cgwb_baseline: CgwbBaseline;
   simulation: GroundwaterSimulation;
+  provenance?: GroundwaterProvenance;
 }

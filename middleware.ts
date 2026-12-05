@@ -86,7 +86,8 @@ export async function middleware(request: NextRequest) {
     (pathname.startsWith("/groundwater") ||
       pathname.startsWith("/actions") ||
       pathname.startsWith("/predictions") ||
-      pathname.startsWith("/steri")) &&
+      pathname.startsWith("/steri") ||
+      pathname.startsWith("/terrain")) &&
     role !== "ADMIN" &&
     role !== "REGULATOR" &&
     role !== "GROUNDWATER_OFFICER"

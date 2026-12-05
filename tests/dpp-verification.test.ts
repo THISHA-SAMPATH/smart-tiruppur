@@ -181,7 +181,8 @@ describe("DPP Verification Fail-Closed Security", () => {
     });
     assert.equal(networkFailure.status, "UNVERIFIABLE");
     assert.equal(networkFailure.data, null);
-    assert.match(networkFailure.error ?? "", /fetch failed/);
+    assert.match(networkFailure.error ?? "", /unavailable/i);
+    assert.equal((networkFailure.error ?? "").includes("fetch failed"), false);
 
     const timedOut = await getVerify("vrf_timeout_err", {
       timeoutMs: 15,

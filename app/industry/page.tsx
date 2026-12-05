@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { requireServerPageAuth } from "@/lib/server-auth";
-import { getUnit, getUnitDpp, getUnitLedger } from "@/lib/api";
-import { resolveLedgerUrl } from "@/lib/config";
-import StaleBanner from "@/components/StaleBanner";
+import { fetchServerUnitBundle } from "@/lib/ledger-proxy";
+import { isValidUpstreamSafeId } from "@/lib/upstream-proxy";
+import StaleBanner, { ErrorBanner } from "@/components/StaleBanner";
 import ZldMembraneHealthCard from "@/components/ZldMembraneHealthCard";
 import WaterRecyclingRoiCard from "@/components/WaterRecyclingRoiCard";
 import QrCodeDisplay from "@/components/QrCodeDisplay";
@@ -14,13 +14,51 @@ export default async function IndustryDashboardPage() {
     allowedRoles: ["ADMIN", "INDUSTRY"],
     callbackUrl: "/industry",
   });
-  const unitId = currentUser?.industryUnitId || "unit_001";
 
-  const [unitRes, dppRes, ledgerRes] = await Promise.all([
-    getUnit(unitId),
-    getUnitDpp(unitId),
-    getUnitLedger(unitId),
-  ]);
+  const assignedUnitId = currentUser.industryUnitId?.trim() || null;
+
+  if (currentUser.role === "INDUSTRY" && (!assignedUnitId || !isValidUpstreamSafeId(assignedUnitId))) {
+    return (
+      <div className="workspace-page">
+        <header className="workspace-header">
+          <div>
+            <p className="eyebrow">FACILITY PORTAL / INDUSTRY</p>
+            <h1>Industry Compliance Workspace</h1>
+            <p>Access cannot proceed without an assigned industrial facility identifier.</p>
+          </div>
+        </header>
+        <ErrorBanner message="No valid industrial facility (industryUnitId) is assigned to this account. Access has failed closed. Please contact an administrator." />
+      </div>
+    );
+  }
+
+  if (!assignedUnitId || !isValidUpstreamSafeId(assignedUnitId)) {
+    return (
+      <div className="workspace-page">
+        <header className="workspace-header">
+          <div>
+            <p className="eyebrow">FACILITY PORTAL / INDUSTRY</p>
+            <h1>Industry Compliance Workspace</h1>
+            <p>
+              Signed in as administrator ({currentUser.name}). No single facility is bound to this admin account.
+            </p>
+          </div>
+          <Link href="/monitoring" className="btn">
+            Open Discharge Monitoring →
+          </Link>
+        </header>
+        <section className="card">
+          <p className="muted small" style={{ margin: 0 }}>
+            Select a specific industrial facility from Discharge Monitoring or open a scoped facility profile directly under{" "}
+            <span className="mono">/units/&lt;unit_id&gt;</span>.
+          </p>
+        </section>
+      </div>
+    );
+  }
+
+  const unitId = assignedUnitId;
+  const { unit: unitRes, dpp: dppRes, ledger: ledgerRes } = await fetchServerUnitBundle(unitId);
 
   const unit = unitRes.data;
   const dpp = dppRes.data;
@@ -33,16 +71,16 @@ export default async function IndustryDashboardPage() {
           <p className="eyebrow">FACILITY PORTAL / INDUSTRY</p>
           <h1>Industry Compliance Workspace</h1>
           <p>
-            Welcome, {currentUser?.name} ({currentUser?.organization || "Facility Operator"}). Scoped access to your facility data.
+            Welcome, {currentUser.name} ({currentUser.organization || "Facility Operator"}). Scoped access to your facility data.
           </p>
         </div>
-        <Link href={`/units/${unitId}`} className="btn">
+        <Link href={`/units/${encodeURIComponent(unitId)}`} className="btn">
           View Full Unit Profile ({unitId}) →
         </Link>
       </header>
 
       {unitRes.stale && (
-        <StaleBanner serviceName="Ledger service" fetchedAt={unitRes.fetchedAt} error={unitRes.error} />
+        <StaleBanner serviceName="Ledger service (unit summary fallback)" fetchedAt={unitRes.fetchedAt} error={unitRes.error} />
       )}
 
       {/* Worker & Technician ZLD Membrane Maintenance Tool */}
@@ -59,34 +97,34 @@ export default async function IndustryDashboardPage() {
             <p className="mono small muted" style={{ margin: "2px 0 0" }}>Unit ID: {unitId}</p>
           </div>
           <span className="badge badge-normal">
-            <span className="badge-dot" /> COMPLIANCE SCOPED
+            <span className="badge-dot" /> {unitRes.stale ? "OFFLINE FALLBACK PREVIEW" : "COMPLIANCE SCOPED"}
           </span>
         </div>
 
         <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "14px", marginTop: "16px" }}>
           <div style={{ background: "var(--paper)", padding: "12px 14px", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
             <p className="small muted" style={{ margin: 0 }}>CETP / ZLD Status</p>
-            <strong style={{ fontSize: "16px", marginTop: "4px", display: "block" }}>{unit?.cetp_zld_status || "Operational ZLD"}</strong>
+            <strong style={{ fontSize: "16px", marginTop: "4px", display: "block" }}>{unit?.cetp_zld_status || "Unavailable"}</strong>
           </div>
 
           <div style={{ background: "var(--paper)", padding: "12px 14px", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
             <p className="small muted" style={{ margin: 0 }}>Compliance Rating</p>
             <strong style={{ fontSize: "16px", marginTop: "4px", display: "block", color: "var(--teal)" }}>
-              {unit?.compliance_status || "Compliant"}
+              {unit?.compliance_status || "Unavailable"}
             </strong>
           </div>
 
           <div style={{ background: "var(--paper)", padding: "12px 14px", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
             <p className="small muted" style={{ margin: 0 }}>Water Reuse Rate</p>
             <strong style={{ fontSize: "16px", marginTop: "4px", display: "block" }}>
-              {unit?.reuse_percentage != null ? `${unit.reuse_percentage}%` : "88%"}
+              {unit?.reuse_percentage != null ? `${unit.reuse_percentage}%` : "—"}
             </strong>
           </div>
 
           <div style={{ background: "var(--paper)", padding: "12px 14px", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
             <p className="small muted" style={{ margin: 0 }}>Renewable Energy</p>
             <strong style={{ fontSize: "16px", marginTop: "4px", display: "block" }}>
-              {unit?.renewable_energy_percentage != null ? `${unit.renewable_energy_percentage}%` : "42%"}
+              {unit?.renewable_energy_percentage != null ? `${unit.renewable_energy_percentage}%` : "—"}
             </strong>
           </div>
         </div>
@@ -107,24 +145,28 @@ export default async function IndustryDashboardPage() {
           </div>
         </div>
 
+        {dppRes.stale && (
+          <StaleBanner serviceName="Ledger service (DPP fallback)" fetchedAt={dppRes.fetchedAt} error={dppRes.error} />
+        )}
+
         {dpp ? (
           <div className="card">
             <p style={{ margin: 0, fontSize: "15px" }}>
-              {dpp.compliance_summary || "CETP/ZLD fully compliant with zero liquid discharge standards."}
+              {dpp.compliance_summary || "No compliance summary available."}
             </p>
             <p className="small muted" style={{ marginTop: "8px" }}>
-              Environmental Evidence: <strong>{dpp.recent_environmental_evidence?.status || "Normal"}</strong>
+              Environmental Evidence: <strong>{dpp.recent_environmental_evidence?.status || "Unavailable"}</strong>
               {dpp.recent_environmental_evidence?.confidence != null &&
                 ` · Confidence ${(dpp.recent_environmental_evidence.confidence * 100).toFixed(0)}%`}
             </p>
             <div style={{ display: "flex", gap: "16px", marginTop: "16px", alignItems: "center" }}>
               {dpp.verification_id && (
-                <Link href={`/verify?verification_id=${dpp.verification_id}`} className="btn btn-ghost">
+                <Link href={`/verify?verification_id=${encodeURIComponent(dpp.verification_id)}`} className="btn btn-ghost">
                   Verify DPP Passport ↗
                 </Link>
               )}
               <QrCodeDisplay
-                value={`/verify?verification_id=${dpp.verification_id}`}
+                value={`/verify?verification_id=${encodeURIComponent(dpp.verification_id)}`}
                 size={68}
                 title={`DPP Verification QR: ${dpp.verification_id}`}
               />
@@ -132,7 +174,7 @@ export default async function IndustryDashboardPage() {
           </div>
         ) : (
           <div className="card">
-            <p className="muted small">Loading Digital Product Passport data...</p>
+            <p className="muted small">Digital Product Passport data is currently unavailable.</p>
           </div>
         )}
       </section>
@@ -146,10 +188,16 @@ export default async function IndustryDashboardPage() {
           </div>
           {ledger && (
             <span className="small muted">
-              {ledger.chain_valid ? "✓ Cryptographic chain verified" : "⚠ Chain issue detected"}
+              {ledger.chain_valid
+                ? "Upstream reports chain valid (not independently verified)"
+                : "⚠ Upstream reports chain broken (not independently verified)"}
             </span>
           )}
         </div>
+
+        {ledgerRes.error && (
+          <ErrorBanner message={ledgerRes.error} />
+        )}
 
         {ledger?.entries && ledger.entries.length > 0 ? (
           <div className="table-container">

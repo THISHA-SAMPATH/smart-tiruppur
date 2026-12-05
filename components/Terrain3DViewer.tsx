@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { getUnits } from "@/lib/api";
 import type { LedgerUnit } from "@/lib/types";
 import type { SteriCityOverview } from "@/lib/steri/types";
 import { BuildingGISDataset, LayerBuilderContext, HydrologyGISDataset, RoadGISDataset } from "@/lib/digital-twin/types";

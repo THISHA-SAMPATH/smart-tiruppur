@@ -235,7 +235,7 @@ export default function TnpcbAuditReportModal({
             }}
           >
             <p style={{ margin: 0, color: "#374151" }}>
-              LEDGER HASH CHAIN: SHA-256 Validated (0x7f8a...9c21)
+              EXTERNAL LEDGER STATUS: Unverified external reference (use /actions for locally hash-chained audit verification)
             </p>
             <p style={{ margin: "4px 0 0", color: "#6b7280" }}>
               ATTRIBUTION ENGINE: Bayesian Uncertainty Model v2.4 (FastAPI microservice active)

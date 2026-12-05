@@ -68,6 +68,12 @@ export const apiGeneralLimiter = createSharedRateLimiter({
   maxRequests: 120,
 });
 
+export const publicVerifyIpLimiter = createSharedRateLimiter({
+  scope: "public_verify_ip",
+  windowMs: 60 * 1000,
+  maxRequests: 60,
+});
+
 export async function clearAllRateLimitersForTest(): Promise<void> {
   await Promise.all([
     loginIpLimiter.clear(),
@@ -77,6 +83,7 @@ export async function clearAllRateLimitersForTest(): Promise<void> {
     authLogoutLimiter.clear(),
     citizenReportWriteLimiter.clear(),
     apiGeneralLimiter.clear(),
+    publicVerifyIpLimiter.clear(),
   ]);
 }
 
