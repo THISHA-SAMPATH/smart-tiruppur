@@ -1,0 +1,182 @@
+{
+  "schemaVersion": "1.0.0",
+  "dataset": "Copernicus DEM GLO-30 (1 arc-second COG)",
+  "acquiredDate": "2026-12-05",
+  "license": "Copernicus DEM Open License (https://spacedata.copernicus.eu / INFO/eula_F.pdf)",
+  "attribution": "Produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA.",
+  "horizontalCrs": "EPSG:4326 (WGS 84-G1150)",
+  "verticalCrs": "EPSG:3855 (EGM2008 orthometric height, meters ASL)",
+  "studyAreaBounds": {
+    "minLat": 10.92,
+    "maxLat": 11.3,
+    "minLon": 77.14,
+    "maxLon": 77.61
+  },
+  "tiles": [
+    {
+      "tileId": "N11_00_E077_00",
+      "dimensions": {
+        "width": 3600,
+        "height": 3600
+      },
+      "pixelScaleDeg": [
+        0.0002777777777777778,
+        0.0002777777777777778
+      ],
+      "tiepointLonLat": [
+        77.0,
+        12.0
+      ],
+      "bitsPerSample": 32,
+      "sampleFormat": "IEEE754_FLOAT32",
+      "compression": "DEFLATE",
+      "predictor": 3,
+      "nodataTag": null,
+      "crsGeoKey": 4326,
+      "rasterType": "RasterPixelIsPoint",
+      "geoAscii": "WGS 84|",
+      "xmlMetadata": {
+        "codes": [
+          "horizontal: \"WGS84-G1150\"",
+          "vertical: \"WGS 84 Geoid EGM08\""
+        ],
+        "titles": [
+          "Copernicus_DSM_10_N11_00_E077_00_DEM.tif",
+          "TDM1_DEM__04_N11E077",
+          "Copernicus_DSM_10_N11_00_E077_00"
+        ],
+        "useLimitations": [
+          "INFO/eula_F.pdf"
+        ]
+      },
+      "files": {
+        "dem": {
+          "filename": "Copernicus_DSM_COG_10_N11_00_E077_00_DEM.tif",
+          "bytes": 42605112,
+          "sha256": "5caf316924a4c68c18982e33f6fd4c8a3993a15261e9984b81238b7ce3f2b9a5",
+          "url": "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N11_00_E077_00_DEM/Copernicus_DSM_COG_10_N11_00_E077_00_DEM.tif"
+        },
+        "edm": {
+          "filename": "Copernicus_DSM_COG_10_N11_00_E077_00_EDM.tif",
+          "bytes": 191583,
+          "sha256": "2606641423e556ccc174502ecea0d528f0c047fb0419e77f69cdf0f2a9141061",
+          "url": "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N11_00_E077_00_DEM/AUXFILES/Copernicus_DSM_COG_10_N11_00_E077_00_EDM.tif"
+        },
+        "flm": {
+          "filename": "Copernicus_DSM_COG_10_N11_00_E077_00_FLM.tif",
+          "bytes": 185409,
+          "sha256": "76d23f350b1f505981a754de87b7ddab54f719b351a0a208041a925072d18cd0",
+          "url": "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N11_00_E077_00_DEM/AUXFILES/Copernicus_DSM_COG_10_N11_00_E077_00_FLM.tif"
+        },
+        "xml": {
+          "filename": "Copernicus_DSM_10_N11_00_E077_00.xml",
+          "bytes": 44693,
+          "sha256": "6a8469167c2eb96c8daec175bf1479bdfb4c5af96fa37a719c8d926d46fe74ad",
+          "url": "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N11_00_E077_00_DEM/Copernicus_DSM_10_N11_00_E077_00.xml"
+        }
+      }
+    },
+    {
+      "tileId": "N10_00_E077_00",
+      "dimensions": {
+        "width": 3600,
+        "height": 3600
+      },
+      "pixelScaleDeg": [
+        0.0002777777777777778,
+        0.0002777777777777778
+      ],
+      "tiepointLonLat": [
+        77.0,
+        11.0
+      ],
+      "bitsPerSample": 32,
+      "sampleFormat": "IEEE754_FLOAT32",
+      "compression": "DEFLATE",
+      "predictor": 3,
+      "nodataTag": null,
+      "crsGeoKey": 4326,
+      "rasterType": "RasterPixelIsPoint",
+      "geoAscii": "WGS 84|",
+      "xmlMetadata": {
+        "codes": [
+          "horizontal: \"WGS84-G1150\"",
+          "vertical: \"WGS 84 Geoid EGM08\""
+        ],
+        "titles": [
+          "Copernicus_DSM_10_N10_00_E077_00_DEM.tif",
+          "TDM1_DEM__04_N10E077",
+          "Copernicus_DSM_10_N10_00_E077_00"
+        ],
+        "useLimitations": [
+          "INFO/eula_F.pdf"
+        ]
+      },
+      "files": {
+        "dem": {
+          "filename": "Copernicus_DSM_COG_10_N10_00_E077_00_DEM.tif",
+          "bytes": 42762947,
+          "sha256": "22f72ddef70a2e847764b971ed0c0087bf02772ed0b3c99643cd9e7eb3b059f7",
+          "url": "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N10_00_E077_00_DEM/Copernicus_DSM_COG_10_N10_00_E077_00_DEM.tif"
+        },
+        "edm": {
+          "filename": "Copernicus_DSM_COG_10_N10_00_E077_00_EDM.tif",
+          "bytes": 323771,
+          "sha256": "f0603ea5a2e221b5fb363dd455aa79d499a8a385c34e9e75c924487d41d0008b",
+          "url": "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N10_00_E077_00_DEM/AUXFILES/Copernicus_DSM_COG_10_N10_00_E077_00_EDM.tif"
+        },
+        "flm": {
+          "filename": "Copernicus_DSM_COG_10_N10_00_E077_00_FLM.tif",
+          "bytes": 327235,
+          "sha256": "d11f7370a3d76d1b59ed0b692ad905006b8ed92f94bf3a5342a9859da190c6a8",
+          "url": "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N10_00_E077_00_DEM/AUXFILES/Copernicus_DSM_COG_10_N10_00_E077_00_FLM.tif"
+        },
+        "xml": {
+          "filename": "Copernicus_DSM_10_N10_00_E077_00.xml",
+          "bytes": 44711,
+          "sha256": "2dd43690bca57ee85e6d2b1b3274682348871e3e9a0bbb8d343b67fed7acd369",
+          "url": "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N10_00_E077_00_DEM/Copernicus_DSM_10_N10_00_E077_00.xml"
+        }
+      }
+    }
+  ],
+  "nativeStudyAreaStats": {
+    "pixelCount": 2317717,
+    "validPixelCount": 2317717,
+    "nodataPixelCount": 0,
+    "minElevationMeters": 215.49,
+    "p5ElevationMeters": 259.47,
+    "p25ElevationMeters": 294.23,
+    "medianElevationMeters": 326.63,
+    "meanElevationMeters": 326.74,
+    "p75ElevationMeters": 356.29,
+    "p95ElevationMeters": 402.48,
+    "maxElevationMeters": 531.28,
+    "edmCounts": {
+      "1": 2312944,
+      "2": 478,
+      "3": 717,
+      "4": 1166,
+      "5": 264,
+      "9": 1780,
+      "10": 276,
+      "11": 92
+    },
+    "flmCounts": {
+      "1": 4295,
+      "2": 2312944,
+      "5": 478
+    }
+  },
+  "derivedArtifact": {
+    "path": "data/dem/derived/tiruppur-copernicus-glo30-grid.json",
+    "width": 565,
+    "height": 457,
+    "stepArcSec": 3.0,
+    "minElevation": 216.81,
+    "maxElevation": 521.99,
+    "nodataCount": 0,
+    "sha256": "cf3129bc2b4fed80613e6e86be2588b9004ce7b03cbdb8852fa5a16f17264f98",
+    "bytes": 1783214
+  }
+}
