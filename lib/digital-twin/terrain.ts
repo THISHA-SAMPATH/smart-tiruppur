@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { TerrainGrid, LayerBuilderContext } from "./types";
 import {
-  TIRUPPUR_CENTER_LAT,
-  TIRUPPUR_CENTER_LON,
-  METERS_PER_DEG_LAT,
-  METERS_PER_DEG_LON,
-  WORLD_SCALE,
+  elevationMetersToWorldY,
+  getVerticalExaggeration,
+  sampleProceduralElevationMeters,
+  sampleTerrainGridMeters,
   sampleTiruppurElevation,
+  vector3DToGeo,
 } from "../geo/projection";
 
 export interface TerrainBuilderResult {
@@ -17,7 +17,7 @@ export interface TerrainBuilderResult {
 }
 
 /**
- * Creates a procedural fallback TerrainGrid data structure for Tiruppur.
+ * Creates a procedural fallback TerrainGrid (elevations stored in meters ASL) for Tiruppur.
  * Ensures data interface compliance even when real raster DEM is not yet loaded.
  */
 export function createProceduralTerrainGrid(
@@ -40,10 +40,10 @@ export function createProceduralTerrainGrid(
     for (let c = 0; c < width; c++) {
       const lon = bounds.minLon + (c / (width - 1)) * (bounds.maxLon - bounds.minLon);
       const idx = r * width + c;
-      const elev = sampleTiruppurElevation(lat, lon);
-      elevations[idx] = elev;
-      if (elev < minElev) minElev = elev;
-      if (elev > maxElev) maxElev = elev;
+      const elevMeters = sampleProceduralElevationMeters(lat, lon);
+      elevations[idx] = elevMeters;
+      if (elevMeters < minElev) minElev = elevMeters;
+      if (elevMeters > maxElev) maxElev = elevMeters;
     }
   }
 
@@ -55,52 +55,26 @@ export function createProceduralTerrainGrid(
     maxElevation: maxElev,
     bounds,
     sourceType: "PROCEDURAL_FALLBACK",
-    datasetName: "Tiruppur Synthetic Topographic Model (Fallback)",
+    datasetName: "Tiruppur Synthetic Topographic Model (Fallback, m ASL)",
   };
 }
 
 /**
- * Sample elevation from a TerrainGrid instance or fallback to procedural math
+ * Sample elevation in Three.js world Y units from a TerrainGrid (meters ASL)
+ * or fallback to the centralized projection elevation sampler.
  */
 export function sampleGridElevation(
   lat: number,
   lon: number,
-  grid?: TerrainGrid | null
+  grid?: TerrainGrid | null,
+  verticalExaggeration: number = getVerticalExaggeration(),
 ): number {
-  if (!grid) {
-    return sampleTiruppurElevation(lat, lon);
+  const gridMeters = sampleTerrainGridMeters(lat, lon, grid);
+  if (gridMeters !== null) {
+    return elevationMetersToWorldY(gridMeters, verticalExaggeration);
   }
 
-  const { bounds, width, height, elevations, sourceType } = grid;
-  if (
-    sourceType === "REAL" &&
-    lat >= bounds.minLat &&
-    lat <= bounds.maxLat &&
-    lon >= bounds.minLon &&
-    lon <= bounds.maxLon
-  ) {
-    const colFrac = ((lon - bounds.minLon) / (bounds.maxLon - bounds.minLon)) * (width - 1);
-    const rowFrac = ((bounds.maxLat - lat) / (bounds.maxLat - bounds.minLat)) * (height - 1);
-
-    const c0 = Math.floor(colFrac);
-    const c1 = Math.min(width - 1, c0 + 1);
-    const r0 = Math.floor(rowFrac);
-    const r1 = Math.min(height - 1, r0 + 1);
-
-    const u = colFrac - c0;
-    const v = rowFrac - r0;
-
-    const e00 = elevations[r0 * width + c0] || 0;
-    const e10 = elevations[r0 * width + c1] || 0;
-    const e01 = elevations[r1 * width + c0] || 0;
-    const e11 = elevations[r1 * width + c1] || 0;
-
-    const top = e00 * (1 - u) + e10 * u;
-    const bottom = e01 * (1 - u) + e11 * u;
-    return top * (1 - v) + bottom * v;
-  }
-
-  return sampleTiruppurElevation(lat, lon);
+  return sampleTiruppurElevation(lat, lon, verticalExaggeration);
 }
 
 /**
@@ -125,8 +99,7 @@ export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResul
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
     const z = posAttr.getZ(i);
-    const lon = TIRUPPUR_CENTER_LON + x / (METERS_PER_DEG_LON * WORLD_SCALE);
-    const lat = TIRUPPUR_CENTER_LAT - z / (METERS_PER_DEG_LAT * WORLD_SCALE);
+    const { lat, lon } = vector3DToGeo(x, z);
 
     const elev = sampleGridElevation(lat, lon, activeGrid);
     posAttr.setY(i, elev);
