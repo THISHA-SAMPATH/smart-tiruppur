@@ -22,6 +22,31 @@ enum ReportStatus {
   REJECTED
 }
 
+enum ActionStatus {
+  OPEN
+  ASSIGNED
+  IN_PROGRESS
+  VERIFIED
+  RESOLVED
+  REJECTED
+}
+
+enum ProvenanceType {
+  OPERATOR_CREATED
+  ENGINE_SYNTHESIS
+  DEMO_SEED
+}
+
+enum ActionAuditEventType {
+  CREATED
+  STATUS_CHANGED
+  ASSIGNED
+  NOTES_UPDATED
+  UPDATED
+  REOPENED
+  DISMISSED
+}
+
 model User {
   id                   String                @id @default(cuid())
   name                 String
@@ -36,6 +61,10 @@ model User {
   updatedAt            DateTime              @updatedAt
   reports              CitizenReport[]
   updatedReportHistory ReportStatusHistory[] @relation("ReportStatusUpdatedBy")
+  assignedActions      ActionRecommendation[] @relation("ActionAssignedTo")
+  createdActions       ActionRecommendation[] @relation("ActionCreatedBy")
+  updatedActions       ActionRecommendation[] @relation("ActionUpdatedBy")
+  actionAuditEntries   ActionAuditEntry[]     @relation("ActionAuditActor")
 
   @@index([createdAt])
   @@index([role, active])
@@ -103,4 +132,67 @@ model RateLimitBucket {
 
   @@index([resetAt])
   @@index([scope, resetAt])
+}
+
+model ActionRecommendation {
+  id                    String             @id @default(cuid())
+  sourceIncidentId      String?
+  sourceLedgerEntryId   String?
+  title                 String
+  recommendedAction     String
+  responsibleDepartment String
+  urgency               String
+  riskScore             Float
+  priorityScore         Int
+  priorityFactors       Json
+  reason                String
+  status                ActionStatus       @default(OPEN)
+  provenance            ProvenanceType     @default(OPERATOR_CREATED)
+  evidenceReferences    String[]           @default([])
+  verificationStatus    String             @default("PostgreSQL Hash-Chained Audit Ledger")
+  assignedToUserId      String?
+  assignedToUser        User?              @relation("ActionAssignedTo", fields: [assignedToUserId], references: [id], onDelete: SetNull)
+  assignedToLabel       String?
+  actionNotes           String?
+  version               Int                @default(1)
+  createdByUserId       String?
+  createdByUser         User?              @relation("ActionCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedByUserId       String?
+  updatedByUser         User?              @relation("ActionUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  resolvedAt            DateTime?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  auditEntries          ActionAuditEntry[]
+
+  @@index([status, priorityScore])
+  @@index([responsibleDepartment, status])
+  @@index([assignedToUserId, status])
+  @@index([sourceIncidentId])
+  @@index([createdAt])
+}
+
+model ActionAuditEntry {
+  id                 String               @id @default(cuid())
+  seq                Int                  @unique @default(autoincrement())
+  actionId           String
+  action             ActionRecommendation @relation(fields: [actionId], references: [id], onDelete: Restrict)
+  eventType          ActionAuditEventType
+  changedFields      String[]             @default([])
+  actorUserId        String?
+  actorUser          User?                @relation("ActionAuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorNameSnapshot  String
+  actorRoleSnapshot  String
+  beforeState        Json?
+  afterState         Json
+  idempotencyKey     String?
+  requestFingerprint String?
+  createdAt          DateTime             @default(now())
+  prevHash           String?              @unique
+  hash               String               @unique
+
+  @@unique([actorUserId, idempotencyKey])
+  @@index([actionId, seq])
+  @@index([actorUserId, createdAt])
+  @@index([requestFingerprint])
+  @@index([createdAt])
 }
