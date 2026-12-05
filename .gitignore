@@ -10,3 +10,5 @@ test-results/
 
 __pycache__/
 *.pyc
+data/dem/raw/*.tif
+data/dem/raw/*.xml
