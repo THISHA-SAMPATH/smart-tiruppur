@@ -305,6 +305,53 @@ export default function InspectorPanel({
         )}
 
         {/* ------------------------------------------------------------------ */}
+        {/* ROAD NETWORK & BRIDGE/TUNNEL PROVENANCE INSPECTOR                  */}
+        {/* ------------------------------------------------------------------ */}
+        {selectedNode.type === "road" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", fontSize: "11px", fontFamily: "JetBrains Mono, monospace" }}>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>SOURCE / CLASS</span>
+                <strong style={{ color: "#0f172a" }}>
+                  {selectedNode.raw?.source || "OpenStreetMap"} · {selectedNode.raw?.roadClass || selectedNode.raw?.highway || "road"}
+                </strong>
+              </div>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>DISPLAY WIDTH (VIS.)</span>
+                <strong style={{ color: "#0f172a" }}>
+                  {typeof selectedNode.raw?.displayWidthMeters === "number"
+                    ? `${selectedNode.raw.displayWidthMeters.toFixed(1)} m`
+                    : "Class default"}
+                </strong>
+              </div>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>STRUCTURE / LAYER</span>
+                <strong style={{ color: "#0f172a" }}>
+                  {selectedNode.raw?.isBridge
+                    ? `Bridge (layer ${selectedNode.raw.layer ?? 1})`
+                    : selectedNode.raw?.isTunnel
+                      ? `Tunnel (layer ${selectedNode.raw.layer ?? -1})`
+                      : selectedNode.raw?.isSubgradeLayer
+                        ? `Sub-grade (layer ${selectedNode.raw.layer})`
+                        : "Surface"}
+                </strong>
+              </div>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>LANES / SURFACE</span>
+                <strong style={{ color: "#0f172a" }}>
+                  {selectedNode.raw?.lanes ? `${selectedNode.raw.lanes}L` : "—"} · {selectedNode.raw?.surface || "untagged"}
+                </strong>
+              </div>
+            </div>
+            {(selectedNode.raw?.widthAssumptionNote || selectedNode.raw?.verticalPlacementNote) && (
+              <div style={{ padding: "6px 8px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "6px", fontSize: "10px", color: "#475569", lineHeight: 1.4 }}>
+                {selectedNode.raw?.widthAssumptionNote} {selectedNode.raw?.verticalPlacementNote}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------------ */}
         {/* GOVERNANCE ACTION BUTTONS (Item #14)                              */}
         {/* ------------------------------------------------------------------ */}
         <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginTop: "6px" }}>

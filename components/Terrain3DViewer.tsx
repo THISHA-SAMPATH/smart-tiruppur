@@ -11,7 +11,7 @@ import {
   type TerrainSourceSummary,
 } from "@/lib/digital-twin/dem-grid";
 import { buildHydrologyLayers, buildSimulatedSourceTransport, parseGeoJSONToHydrologyDataset, SimulatedTransportParticle } from "@/lib/digital-twin/hydrology";
-import { buildRoadsLayer, parseGeoJSONToRoadDataset } from "@/lib/digital-twin/roads";
+import { buildRoadsLayer, parseGeoJSONToRoadDataset, resolveRoadHitByFaceIndex } from "@/lib/digital-twin/roads";
 import { buildUrbanLayer, parseGeoJSONToBuildingDataset } from "@/lib/digital-twin/urban";
 import { buildIndustrialLayer } from "@/lib/digital-twin/industrial";
 import { buildSensorLayer } from "@/lib/digital-twin/sensors";
@@ -316,6 +316,8 @@ export default function Terrain3DViewer({
   const riverGroupRef = useRef<THREE.Group>(new THREE.Group());
   const drainageGroupRef = useRef<THREE.Group>(new THREE.Group());
   const roadsGroupRef = useRef<THREE.Group>(new THREE.Group());
+  const osmRoadsGroupRef = useRef<THREE.Group | null>(null);
+  const tngisRoadsGroupRef = useRef<THREE.Group | null>(null);
   const buildingsGroupRef = useRef<THREE.Group>(new THREE.Group());
   const unitsGroupRef = useRef<THREE.Group>(new THREE.Group());
   const dischargePathsGroupRef = useRef<THREE.Group>(new THREE.Group());
@@ -485,6 +487,8 @@ export default function Terrain3DViewer({
     riverGroupRef.current.visible = layers.river;
     drainageGroupRef.current.visible = Boolean(layers.drainage);
     roadsGroupRef.current.visible = Boolean(layers.roads || layers.urbanRoads);
+    if (tngisRoadsGroupRef.current) tngisRoadsGroupRef.current.visible = Boolean(layers.roads);
+    if (osmRoadsGroupRef.current) osmRoadsGroupRef.current.visible = Boolean(layers.urbanRoads);
     buildingsGroupRef.current.visible = Boolean(layers.buildings);
     unitsGroupRef.current.visible = layers.units;
     dischargePathsGroupRef.current.visible = Boolean(layers.dischargePaths);
@@ -641,7 +645,7 @@ export default function Terrain3DViewer({
     if (isTraceMode && selectedUnitId) {
       // 1. Visually de-emphasize unrelated objects (deduplicated across shared materials)
       setSubtreeMaterialOpacity(buildingsGroupRef.current, { transparent: true, opacity: 0.12 });
-      setSubtreeMaterialOpacity(roadsGroupRef.current, { transparent: false, opacity: 0.08 });
+      setSubtreeMaterialOpacity(roadsGroupRef.current, { transparent: true, opacity: 0.14 });
 
       let activeUnitPos: THREE.Vector3 | null = null;
 
@@ -683,7 +687,18 @@ export default function Terrain3DViewer({
     } else {
       // Restore normal visual presentation (deduplicated across shared materials)
       setSubtreeMaterialOpacity(buildingsGroupRef.current, { transparent: false, opacity: 1.0 });
-      setSubtreeMaterialOpacity(roadsGroupRef.current, { transparent: false, opacity: 0.45 });
+      const seenRoadMats = new Set<THREE.Material>();
+      roadsGroupRef.current.traverse((child) => {
+        const withMat = child as THREE.Object3D & { material?: THREE.Material | THREE.Material[] };
+        const mats = Array.isArray(withMat.material) ? withMat.material : withMat.material ? [withMat.material] : [];
+        for (const mat of mats) {
+          if (mat instanceof THREE.Material && !seenRoadMats.has(mat)) {
+            seenRoadMats.add(mat);
+            mat.transparent = Boolean(mat.userData?.baseTransparent ?? false);
+            mat.opacity = typeof mat.userData?.baseOpacity === "number" ? mat.userData.baseOpacity : 1.0;
+          }
+        }
+      });
 
       unitsGroupRef.current.children.forEach((child) => {
         child.scale.set(1, 1, 1);
@@ -825,6 +840,8 @@ export default function Terrain3DViewer({
         terrainMeshRef.current = null;
         floodMeshRef.current = null;
         riverCurveRef.current = null;
+        osmRoadsGroupRef.current = null;
+        tngisRoadsGroupRef.current = null;
         controlsRef.current = null;
         cameraRef.current = null;
         sceneRef.current = null;
@@ -1000,10 +1017,14 @@ export default function Terrain3DViewer({
       interactiveObjectsRef.current.push(hitMesh);
     });
 
-    // 3. Roads Layer Builder
+    // 3. Roads Layer Builder (Batched & Clipped)
     const roadsRes = buildRoadsLayer(builderCtx);
     roadsGroupRef.current.clear();
     roadsGroupRef.current.add(roadsRes.roadsGroup);
+    osmRoadsGroupRef.current = roadsRes.osmRoadsGroup;
+    tngisRoadsGroupRef.current = roadsRes.tngisRoadsGroup;
+    roadsRes.tngisRoadsGroup.visible = Boolean(layersRef.current.roads);
+    roadsRes.osmRoadsGroup.visible = Boolean(layersRef.current.urbanRoads);
 
     // 4. Urban Buildings Layer Builder
     const urbanRes = buildUrbanLayer(builderCtx);
@@ -1292,18 +1313,39 @@ export default function Terrain3DViewer({
             raw: uData.data,
           });
         } else if (uData.type === "road") {
+          const batchedMeta = uData.isBatchedRoad
+            ? resolveRoadHitByFaceIndex(hit.object, hit.faceIndex)
+            : null;
           const { lat, lon } = hit.point ? vector3DToGeo(hit.point.x, hit.point.z) : { lat: 11.1085, lon: 77.3411 };
+          const roadMeta = batchedMeta || uData.data || {};
+          const roadClassLabel = batchedMeta?.roadClass || uData.roadClass || roadMeta.roadClass || roadMeta.highway || "road";
+          const roadName =
+            batchedMeta?.name ||
+            uData.roadName ||
+            roadMeta.name ||
+            (batchedMeta?.ref ? `Regional Highway ${batchedMeta.ref}` : undefined) ||
+            (batchedMeta?.isBridge
+              ? `OSM Bridge (${roadClassLabel})`
+              : batchedMeta?.isTunnel || batchedMeta?.isSubgradeLayer
+                ? `Sub-grade Road (${roadClassLabel})`
+                : `Unnamed ${roadClassLabel} Road`);
+          const designation = batchedMeta?.isBridge
+            ? `Bridge · ${roadClassLabel}${batchedMeta.layer !== undefined ? ` (layer ${batchedMeta.layer})` : ""}`
+            : batchedMeta?.isTunnel
+              ? `Tunnel · ${roadClassLabel}${batchedMeta.layer !== undefined ? ` (layer ${batchedMeta.layer})` : ""}`
+              : batchedMeta?.isSubgradeLayer
+                ? `Sub-grade layer ${batchedMeta.layer} · ${roadClassLabel}`
+                : `Road class: ${roadClassLabel}`;
+          const sourceName = batchedMeta?.source || uData.source || roadMeta.source;
           selectNode({
-            id: uData.featureId || uData.data.featureId || uData.data.id || "road_feature",
-            name: uData.roadName || uData.data.name || "GIS Road Feature",
+            id: batchedMeta?.featureId || uData.featureId || roadMeta.featureId || roadMeta.id || "road_feature",
+            name: roadName,
             type: "road",
-            designation: uData.roadClass || uData.data.roadClass || uData.data.highway
-              ? `Road class: ${uData.roadClass || uData.data.roadClass || uData.data.highway}`
-              : "TNGIS road feature",
-            status: "REAL_GIS",
+            designation,
+            status: sourceName === "TNGIS" ? "REAL_GIS" : "OPEN_DATA",
             latitude: lat,
             longitude: lon,
-            raw: uData.data,
+            raw: roadMeta,
           });
         } else if (uData.type === "building") {
           const { lat, lon } = hit.point ? vector3DToGeo(hit.point.x, hit.point.z) : { lat: 11.1085, lon: 77.3411 };
@@ -1452,7 +1494,29 @@ export default function Terrain3DViewer({
             name = uData.data.name;
             value = `Draft Ratio: ${uData.data.draftRatio} (${uData.data.category})`;
             badgeType = "HISTORICAL";
-          } else if (uData.type === "road" || uData.type === "building") {
+          } else if (uData.type === "road") {
+            const batchedMeta = uData.isBatchedRoad
+              ? resolveRoadHitByFaceIndex(hit.object, hit.faceIndex)
+              : null;
+            const cls = batchedMeta?.roadClass || uData.roadClass || "GIS";
+            name =
+              batchedMeta?.name ||
+              uData.roadName ||
+              uData.data?.name ||
+              (batchedMeta?.ref ? `Highway ${batchedMeta.ref}` : null) ||
+              (batchedMeta?.isBridge ? `OSM Bridge (${cls})` : null) ||
+              (batchedMeta?.isTunnel ? `OSM Tunnel (${cls})` : null) ||
+              `GIS Road (${cls})`;
+            const structPrefix = batchedMeta?.isBridge
+              ? "Bridge · "
+              : batchedMeta?.isTunnel
+                ? "Tunnel · "
+                : batchedMeta?.isSubgradeLayer
+                  ? `Layer ${batchedMeta.layer} · `
+                  : "";
+            value = `${structPrefix}${cls} · ${batchedMeta?.source || uData.source || "OpenData"} (${batchedMeta ? `${batchedMeta.displayWidthMeters.toFixed(1)}m vis.` : "GIS"})`;
+            badgeType = "HISTORICAL";
+          } else if (uData.type === "building") {
             name = uData.roadName || uData.data?.name || "GIS Feature";
             value = uData.roadClass || "OpenData GIS";
             badgeType = "HISTORICAL";
