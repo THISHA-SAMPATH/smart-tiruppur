@@ -666,4 +666,73 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       await session.context.close();
     }
   });
+
+  test("5. Verifies batched clipped road network rendering, road hover/click inspection, toggles, and captures road screenshot", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser);
+    try {
+      const { page, consoleErrors, pageErrors } = session;
+
+      // Verify both road toggles work independently without recreating WebGL context
+      const tngisToggle = page.getByLabel("Regional Highways (TNGIS)");
+      const osmRoadsToggle = page.getByLabel("Urban Street Network (OSM)");
+      await expect(tngisToggle).toBeChecked();
+      await expect(osmRoadsToggle).toBeChecked();
+      await tngisToggle.click();
+      await expect(tngisToggle).not.toBeChecked();
+      await tngisToggle.click();
+      await osmRoadsToggle.click();
+      await expect(osmRoadsToggle).not.toBeChecked();
+      await osmRoadsToggle.click();
+      await expect(osmRoadsToggle).toBeChecked();
+
+      // Close LayerPanel and frame Urban Core to inspect urban streets/bridges cleanly
+      await page.getByRole("button", { name: "Close Layer Panel" }).click();
+      await page.getByRole("button", { name: "Urban Core" }).click();
+      await page.waitForTimeout(900);
+
+      const canvas = page.locator("canvas").first();
+      const box = await canvas.boundingBox();
+      expect(box).not.toBeNull();
+
+      // Probe central urban intersections to verify batched triangle-index hover & click road inspection
+      let inspectedRoad = false;
+      for (let gx = -2; gx <= 2 && !inspectedRoad; gx++) {
+        for (let gy = -2; gy <= 2 && !inspectedRoad; gy++) {
+          const px = box!.x + box!.width * (0.50 + gx * 0.05);
+          const py = box!.y + box!.height * (0.50 + gy * 0.05);
+          await page.mouse.move(px, py);
+          await page.waitForTimeout(45);
+          await page.mouse.click(px, py);
+          await page.waitForTimeout(140);
+          const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+          if ((await inspector.count()) > 0) {
+            const text = await inspector.innerText();
+            if (text.includes("DISPLAY WIDTH (VIS.)") && text.includes("STRUCTURE / LAYER")) {
+              inspectedRoad = true;
+              expect(text).toMatch(/OpenStreetMap|TNGIS/i);
+              expect(text).toMatch(/m\b/);
+              await page.screenshot({
+                path: path.join(SCREENSHOT_DIR, "terrain-qa-roads-batched.png"),
+                fullPage: false,
+              });
+              await page.getByRole("button", { name: "Close Inspector" }).click();
+              break;
+            }
+            await page.getByRole("button", { name: "Close Inspector" }).click();
+          }
+        }
+      }
+      expect(inspectedRoad).toBe(true);
+
+      const telemetry = await readTelemetry(page);
+      expect(telemetry.webglContextCreations).toBe(1);
+      expect(telemetry.activeRafCount).toBe(1);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
 });

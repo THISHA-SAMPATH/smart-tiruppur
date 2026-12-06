@@ -87,24 +87,56 @@ export interface HydrologyGISDataset {
 // ---------------------------------------------------------------------------
 export type RoadClassType =
   | "motorway"
+  | "motorway_link"
   | "trunk"
+  | "trunk_link"
   | "primary"
+  | "primary_link"
   | "secondary"
+  | "secondary_link"
   | "tertiary"
+  | "tertiary_link"
   | "residential"
+  | "living_street"
   | "service"
-  | "unclassified";
+  | "unclassified"
+  | "path"
+  | "track"
+  | "footway"
+  | "steps"
+  | "cycleway"
+  | "construction"
+  | "regional_mdr";
+
+export type RoadRenderCategory =
+  | "arterial"
+  | "collector"
+  | "local"
+  | "service"
+  | "path_track"
+  | "regional";
+
+export type RoadWidthProvenance =
+  | "osm_width_tag"
+  | "estimated_from_lanes"
+  | "classification_assumption";
 
 export interface RoadFeatureProperties {
   id?: string | number;
   featureId?: string | number;
   name?: string;
+  ref?: string;
   highway?: string;
   roadClass?: RoadClassType | string;
   source?: string;
   sourceType?: GISSourceType;
   lanes?: number;
+  widthMeters?: number;
   oneway?: boolean;
+  bridge?: boolean;
+  tunnel?: boolean;
+  layer?: number;
+  surface?: string;
   metadata?: Record<string, any>;
 }
 
