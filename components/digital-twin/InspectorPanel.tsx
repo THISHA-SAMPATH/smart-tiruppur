@@ -88,7 +88,7 @@ export default function InspectorPanel({
         : "MODELLED"
       : selectedNode.type === "steri_risk"
       ? "MODELLED"
-      : selectedNode.type === "road" || selectedNode.type === "building"
+      : selectedNode.type === "road" || selectedNode.type === "building" || selectedNode.type === "hydrology"
       ? "HISTORICAL"
       : "SIMULATED";
 
@@ -348,6 +348,41 @@ export default function InspectorPanel({
                 {selectedNode.raw?.widthAssumptionNote} {selectedNode.raw?.verticalPlacementNote}
               </div>
             )}
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------------ */}
+        {/* HYDROLOGY WATERWAY & CENTERLINE PROVENANCE INSPECTOR               */}
+        {/* ------------------------------------------------------------------ */}
+        {selectedNode.type === "hydrology" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", fontSize: "11px", fontFamily: "JetBrains Mono, monospace" }}>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>SOURCE / FEATURE ID</span>
+                <strong style={{ color: "#0f172a" }}>
+                  {selectedNode.raw?.source || "OpenStreetMap"} · {selectedNode.raw?.featureId || selectedNode.id}
+                </strong>
+              </div>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>WATER SURFACE (VIS.)</span>
+                <strong style={{ color: "#0f172a" }}>
+                  Modelled ({typeof selectedNode.raw?.displayWidthMeters === "number" ? `${selectedNode.raw.displayWidthMeters} m` : "28 m"} vis.)
+                </strong>
+              </div>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>GEOMETRY</span>
+                <strong style={{ color: "#0f172a" }}>Clipped Centerline</strong>
+              </div>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>DEPTH / LEVEL / FLOW</span>
+                <strong style={{ color: "#0f172a" }}>Unavailable</strong>
+              </div>
+            </div>
+            <div style={{ padding: "6px 8px", background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: "6px", fontSize: "10px", color: "#334155", lineHeight: 1.4 }}>
+              {selectedNode.raw?.widthAssumptionNote || "Display width is a visualization assumption; OSM provides no measured channel width."}{" "}
+              {selectedNode.raw?.demAlignmentNote || "Aligned visually to Copernicus GLO-30 DSM (not river-bed elevation)."}{" "}
+              {selectedNode.raw?.unavailableFieldsNote || "Water level, depth, and flow direction are unavailable unless supported by field observations."}
+            </div>
           </div>
         )}
 

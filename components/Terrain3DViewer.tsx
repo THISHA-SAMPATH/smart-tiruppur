@@ -10,7 +10,7 @@ import {
   loadRealTiruppurTerrainGrid,
   type TerrainSourceSummary,
 } from "@/lib/digital-twin/dem-grid";
-import { buildHydrologyLayers, buildSimulatedSourceTransport, parseGeoJSONToHydrologyDataset, SimulatedTransportParticle } from "@/lib/digital-twin/hydrology";
+import { buildHydrologyLayers, buildSimulatedSourceTransport, parseGeoJSONToHydrologyDataset, resolveHydrologyHitByFaceIndex, SimulatedTransportParticle } from "@/lib/digital-twin/hydrology";
 import { buildRoadsLayer, parseGeoJSONToRoadDataset, resolveRoadHitByFaceIndex } from "@/lib/digital-twin/roads";
 import { buildUrbanLayer, parseGeoJSONToBuildingDataset } from "@/lib/digital-twin/urban";
 import { buildIndustrialLayer } from "@/lib/digital-twin/industrial";
@@ -413,7 +413,7 @@ export default function Terrain3DViewer({
       if (!isMounted) return;
 
       const hydro = hydroData
-        ? parseGeoJSONToHydrologyDataset(hydroData, "OpenStreetMap", "REAL")
+        ? parseGeoJSONToHydrologyDataset(hydroData, "OpenStreetMap", "OPEN_DATA")
         : null;
       const roads = roadsData
         ? parseGeoJSONToRoadDataset(roadsData, "TNGIS", "REAL")
@@ -935,7 +935,7 @@ export default function Terrain3DViewer({
     // Applies analytical risk ramp only when pollution or risk overlay layers are enabled.
     if (layers.pollution || layers.steriRisk || interactionMode === "RISK") {
       riverGroupRef.current.traverse((child) => {
-        if (child instanceof THREE.Mesh && child.geometry instanceof THREE.BufferGeometry) {
+        if (child instanceof THREE.Mesh && child.userData?.isWaterSurface === true && child.geometry instanceof THREE.BufferGeometry) {
           const geo = child.geometry;
           const posAttr = geo.attributes.position;
           const colors = new Float32Array(posAttr.count * 3);
@@ -964,9 +964,14 @@ export default function Terrain3DViewer({
             colors[i * 3 + 2] = col.b;
           }
           geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+          if (child.material instanceof THREE.Material) {
+            child.material.dispose();
+          }
           child.material = new THREE.MeshBasicMaterial({
             vertexColors: true,
             side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.85,
           });
         }
       });
@@ -1347,6 +1352,22 @@ export default function Terrain3DViewer({
             longitude: lon,
             raw: roadMeta,
           });
+        } else if (uData.type === "hydrology") {
+          const batchedHydro = uData.isBatchedHydrology
+            ? resolveHydrologyHitByFaceIndex(hit.object, hit.faceIndex)
+            : null;
+          const { lat, lon } = hit.point ? vector3DToGeo(hit.point.x, hit.point.z) : { lat: 11.1085, lon: 77.3411 };
+          const hydroMeta = batchedHydro || uData.data || {};
+          selectNode({
+            id: hydroMeta.featureId || hydroMeta.id || "noyyal_river",
+            name: hydroMeta.name || "Noyyal River",
+            type: "hydrology",
+            designation: "Mapped OSM centerline (clipped · modelled water surface)",
+            status: "OPEN_DATA",
+            latitude: lat,
+            longitude: lon,
+            raw: hydroMeta,
+          });
         } else if (uData.type === "building") {
           const { lat, lon } = hit.point ? vector3DToGeo(hit.point.x, hit.point.z) : { lat: 11.1085, lon: 77.3411 };
           selectNode({
@@ -1475,9 +1496,15 @@ export default function Terrain3DViewer({
             value = `River Station Point · pH ${uData.data.ph} · EC ${uData.data.ec} µS/cm`;
             badgeType = "SIMULATED";
           } else if (uData.type === "hydrology") {
-            name = "Noyyal River Stretch (Interpolated WQI)";
-            value = "Interpolated WQI stretch between station points";
-            badgeType = "MODELLED";
+            const batchedHydro = uData.isBatchedHydrology
+              ? resolveHydrologyHitByFaceIndex(hit.object, hit.faceIndex)
+              : null;
+            const isRiskOverlay = Boolean(layersRef.current.pollution || layersRef.current.steriRisk);
+            name = batchedHydro?.name || uData.data?.name || "Noyyal River";
+            value = isRiskOverlay
+              ? "Mapped OSM centerline · Modelled risk stretch"
+              : `Mapped OSM ${batchedHydro?.waterway || "river"} (${batchedHydro?.displayWidthMeters ?? 28}m vis. · depth/flow unavailable)`;
+            badgeType = isRiskOverlay ? "MODELLED" : "HISTORICAL";
           } else if (uData.type === "cluster") {
             name = uData.data.name;
             value = uData.data.label;
