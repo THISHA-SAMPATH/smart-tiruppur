@@ -27,6 +27,15 @@ import {
   vector3DToGeo,
   WORLD_SCALE,
 } from "@/lib/geo/projection";
+import {
+  createRendererCleanupRegistry,
+  disposeObject3DResources,
+  filterVisibleTargets,
+  hasHoverTooltipChanged,
+  partitionSelectableTargets,
+  setSubtreeMaterialOpacity,
+  shouldProcessPointerMove,
+} from "@/lib/digital-twin/renderer-lifecycle";
 
 // Compatibility exports for terrain page consumers; implementation remains centralized.
 export {
@@ -324,11 +333,19 @@ export default function Terrain3DViewer({
   const selectionRingGroupRef = useRef<THREE.Group>(new THREE.Group());
 
   const interactiveObjectsRef = useRef<THREE.Object3D[]>([]);
+  const clickTargetsRef = useRef<THREE.Object3D[]>([]);
+  const hoverTargetsRef = useRef<THREE.Object3D[]>([]);
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
   const riverCurveRef = useRef<THREE.CatmullRomCurve3 | null>(null);
   const hoveredMeshRef = useRef<THREE.Object3D | null>(null);
   const onTerrainSourceChangeRef = useRef(onTerrainSourceChange);
   onTerrainSourceChangeRef.current = onTerrainSourceChange;
+  const onSelectNodeRef = useRef(onSelectNode);
+  onSelectNodeRef.current = onSelectNode;
+  const autoRotateRef = useRef(autoRotate);
+  autoRotateRef.current = autoRotate;
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
 
   const [hoveredTooltip, setHoveredTooltip] = useState<{
     x: number;
@@ -337,6 +354,14 @@ export default function Terrain3DViewer({
     value: string;
     badgeType: SourceType;
   } | null>(null);
+  const lastHoverTooltipRef = useRef<{
+    x: number;
+    y: number;
+    name: string;
+    value: string;
+    badgeType: SourceType;
+  } | null>(null);
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
 
   // Lerp Camera Animation Target
   const targetCamPosRef = useRef<THREE.Vector3 | null>(null);
@@ -444,8 +469,17 @@ export default function Terrain3DViewer({
     }
   }, [viewMode, buildingsGisDataset, hydroGisDataset]);
 
+  // Sync OrbitControls auto-rotation without recreating WebGLRenderer or scene geometry.
+  useEffect(() => {
+    autoRotateRef.current = autoRotate;
+    if (controlsRef.current) {
+      controlsRef.current.autoRotate = autoRotate;
+    }
+  }, [autoRotate]);
+
   // Layer Visibility
   useEffect(() => {
+    layersRef.current = layers;
     terrainGroupRef.current.visible = layers.terrain;
     contourGroupRef.current.visible = layers.contours;
     riverGroupRef.current.visible = layers.river;
@@ -468,15 +502,13 @@ export default function Terrain3DViewer({
   useEffect(() => {
     const group = steriRiskGroupRef.current;
     interactiveObjectsRef.current = interactiveObjectsRef.current.filter((object) => object.userData.type !== "steri_risk");
-    group.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        object.geometry.dispose();
-        const material = object.material;
-        if (Array.isArray(material)) material.forEach((item) => item.dispose()); else material.dispose();
-      }
-    });
-    group.clear();
-    if (!steriOverview) return;
+    disposeObject3DResources(group, { activeSceneRoot: sceneRef.current, clearChildren: true });
+    if (!steriOverview) {
+      const partitioned = partitionSelectableTargets(interactiveObjectsRef.current, terrainMeshRef.current);
+      clickTargetsRef.current = partitioned.clickTargets;
+      hoverTargetsRef.current = partitioned.hoverTargets;
+      return;
+    }
 
     // Sequential Risk Ramp Tier Colors (LOW -> CRITICAL)
     const tierColors: Record<string, number> = {
@@ -581,6 +613,9 @@ export default function Terrain3DViewer({
       interactiveObjectsRef.current.push(mesh);
       group.add(mesh);
     });
+    const partitioned = partitionSelectableTargets(interactiveObjectsRef.current, terrainMeshRef.current);
+    clickTargetsRef.current = partitioned.clickTargets;
+    hoverTargetsRef.current = partitioned.hoverTargets;
   }, [steriOverview, steriBaseline, selectedNode, gisDatasets]);
 
   // Flood Intensity Level
@@ -593,7 +628,7 @@ export default function Terrain3DViewer({
   // TRACE Mode Highlight & Visually De-emphasize Unrelated Objects
   useEffect(() => {
     const traceGroup = traceHighlightGroupRef.current;
-    traceGroup.clear();
+    disposeObject3DResources(traceGroup, { activeSceneRoot: sceneRef.current, clearChildren: true });
 
     const isTraceMode = interactionMode === "TRACE";
     const selectedUnitId =
@@ -604,21 +639,9 @@ export default function Terrain3DViewer({
         : null;
 
     if (isTraceMode && selectedUnitId) {
-      // 1. Visually de-emphasize unrelated objects (dim buildings & roads)
-      buildingsGroupRef.current.traverse((child) => {
-        if (child instanceof THREE.Mesh && child.material) {
-          const mat = Array.isArray(child.material) ? child.material[0] : child.material;
-          mat.transparent = true;
-          mat.opacity = 0.12;
-        }
-      });
-
-      roadsGroupRef.current.traverse((child) => {
-        if (child instanceof THREE.LineSegments && child.material) {
-          const mat = Array.isArray(child.material) ? child.material[0] : child.material;
-          mat.opacity = 0.08;
-        }
-      });
+      // 1. Visually de-emphasize unrelated objects (deduplicated across shared materials)
+      setSubtreeMaterialOpacity(buildingsGroupRef.current, { transparent: true, opacity: 0.12 });
+      setSubtreeMaterialOpacity(roadsGroupRef.current, { transparent: false, opacity: 0.08 });
 
       let activeUnitPos: THREE.Vector3 | null = null;
 
@@ -658,21 +681,9 @@ export default function Terrain3DViewer({
         traceGroup.add(traceLine);
       }
     } else {
-      // Restore normal visual presentation
-      buildingsGroupRef.current.traverse((child) => {
-        if (child instanceof THREE.Mesh && child.material) {
-          const mat = Array.isArray(child.material) ? child.material[0] : child.material;
-          mat.transparent = false;
-          mat.opacity = 1.0;
-        }
-      });
-
-      roadsGroupRef.current.traverse((child) => {
-        if (child instanceof THREE.LineSegments && child.material) {
-          const mat = Array.isArray(child.material) ? child.material[0] : child.material;
-          mat.opacity = 0.45;
-        }
-      });
+      // Restore normal visual presentation (deduplicated across shared materials)
+      setSubtreeMaterialOpacity(buildingsGroupRef.current, { transparent: false, opacity: 1.0 });
+      setSubtreeMaterialOpacity(roadsGroupRef.current, { transparent: false, opacity: 0.45 });
 
       unitsGroupRef.current.children.forEach((child) => {
         child.scale.set(1, 1, 1);
@@ -683,7 +694,7 @@ export default function Terrain3DViewer({
   // Selection Ring Overlay for active selected entity
   useEffect(() => {
     const group = selectionRingGroupRef.current;
-    group.clear();
+    disposeObject3DResources(group, { activeSceneRoot: sceneRef.current, clearChildren: true });
     if (!selectedNode || selectedNode.latitude === undefined || selectedNode.longitude === undefined) return;
 
     const pos = geoTo3D(selectedNode.latitude, selectedNode.longitude, 0.25);
@@ -720,148 +731,188 @@ export default function Terrain3DViewer({
   useEffect(() => {
     if (!threeHostRef.current || !gisDatasets) return;
     const host = threeHostRef.current;
-    const width = host.clientWidth || window.innerWidth;
-    const height = host.clientHeight || window.innerHeight;
+    const width = Math.max(1, host.clientWidth || window.innerWidth);
+    const height = Math.max(1, host.clientHeight || window.innerHeight);
 
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf8fafc);
-    // Neutral paper fog - NO blue fog (Item #1)
-    scene.fog = new THREE.FogExp2(0xf8fafc, 0.003);
-    sceneRef.current = scene;
+    const cleanup = createRendererCleanupRegistry({ hostElement: host });
+    setWebglUnavailable(false);
 
-    // Faded Ground Plane extending under terrain to prevent raw edge cutoffs (Item #5)
-    const groundPlaneMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(300, 300),
-      new THREE.MeshBasicMaterial({ color: 0xf8fafc })
-    );
-    groundPlaneMesh.rotateX(-Math.PI / 2);
-    groundPlaneMesh.position.y = -0.05;
-    scene.add(groundPlaneMesh);
+    try {
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xf8fafc);
+      // Neutral paper fog - NO blue fog (Item #1)
+      scene.fog = new THREE.FogExp2(0xf8fafc, 0.003);
+      sceneRef.current = scene;
+      cleanup.setScene(scene);
 
-    scene.add(terrainGroupRef.current);
-    scene.add(contourGroupRef.current);
-    scene.add(riverGroupRef.current);
-    scene.add(drainageGroupRef.current);
-    scene.add(roadsGroupRef.current);
-    scene.add(buildingsGroupRef.current);
-    scene.add(riverFlowArrowsGroupRef.current);
-    scene.add(unitsGroupRef.current);
-    scene.add(dischargePathsGroupRef.current);
-    scene.add(infrastructureGroupRef.current);
-    scene.add(vegetationGroupRef.current);
-    scene.add(sensorsGroupRef.current);
-    scene.add(groundwaterGroupRef.current);
-    scene.add(steriRiskGroupRef.current);
-    scene.add(pollutionPlumeGroupRef.current);
-    scene.add(sourceSensorInfluenceGroupRef.current);
-    scene.add(clusterGroupRef.current);
-    scene.add(traceHighlightGroupRef.current);
-    scene.add(selectionRingGroupRef.current);
+      // Faded Ground Plane extending under terrain to prevent raw edge cutoffs (Item #5)
+      const groundPlaneMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(300, 300),
+        new THREE.MeshBasicMaterial({ color: 0xf8fafc })
+      );
+      groundPlaneMesh.rotateX(-Math.PI / 2);
+      groundPlaneMesh.position.y = -0.05;
+      scene.add(groundPlaneMesh);
 
-    // Synchronize the active TerrainGrid before projecting any camera target or scene layer.
-    setActiveTerrainGrid(gisDatasets.terrainGrid);
+      scene.add(terrainGroupRef.current);
+      scene.add(contourGroupRef.current);
+      scene.add(riverGroupRef.current);
+      scene.add(drainageGroupRef.current);
+      scene.add(roadsGroupRef.current);
+      scene.add(buildingsGroupRef.current);
+      scene.add(riverFlowArrowsGroupRef.current);
+      scene.add(unitsGroupRef.current);
+      scene.add(dischargePathsGroupRef.current);
+      scene.add(infrastructureGroupRef.current);
+      scene.add(vegetationGroupRef.current);
+      scene.add(sensorsGroupRef.current);
+      scene.add(groundwaterGroupRef.current);
+      scene.add(steriRiskGroupRef.current);
+      scene.add(pollutionPlumeGroupRef.current);
+      scene.add(sourceSensorInfluenceGroupRef.current);
+      scene.add(clusterGroupRef.current);
+      scene.add(traceHighlightGroupRef.current);
+      scene.add(selectionRingGroupRef.current);
 
-    // Oblique Urban View Perspective framing Tiruppur City Core (11.1085°N, 77.3411°E)
-    const cityCenter = geoTo3D(11.1085, 77.3411, 0);
-    const targetX = cityCenter.x;
-    const targetY = cityCenter.y;
-    const targetZ = cityCenter.z;
+      // Synchronize the active TerrainGrid before projecting any camera target or scene layer.
+      setActiveTerrainGrid(gisDatasets.terrainGrid);
 
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 1000);
-    if (viewMode === "2.5D") {
-      camera.position.set(targetX, targetY + 14.0, targetZ + 12.0);
-    } else {
-      camera.position.set(targetX, targetY + 9.5, targetZ + 11.5);
-    }
-    cameraRef.current = camera;
+      // Oblique Urban View Perspective framing Tiruppur City Core (11.1085°N, 77.3411°E)
+      const cityCenter = geoTo3D(11.1085, 77.3411, 0);
+      const targetX = cityCenter.x;
+      const targetY = cityCenter.y;
+      const targetZ = cityCenter.z;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-    renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
+      const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 1000);
+      if (viewMode === "2.5D") {
+        camera.position.set(targetX, targetY + 14.0, targetZ + 12.0);
+      } else {
+        camera.position.set(targetX, targetY + 9.5, targetZ + 11.5);
+      }
+      cameraRef.current = camera;
 
-    while (host.firstChild) host.removeChild(host.firstChild);
-    host.appendChild(renderer.domElement);
-    rendererRef.current = renderer;
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      renderer.setSize(width, height);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.05;
-    controls.maxPolarAngle = Math.PI / 2 - 0.12;
-    controls.minDistance = 5;
-    controls.maxDistance = 45;
-    if (viewMode === "2.5D") {
-      controls.target.set(targetX, targetY, targetZ);
-    } else {
-      controls.target.set(targetX, targetY + 0.3, targetZ);
-    }
-    controlsRef.current = controls;
+      while (host.firstChild) host.removeChild(host.firstChild);
+      host.appendChild(renderer.domElement);
+      rendererRef.current = renderer;
+      cleanup.setRenderer(renderer);
 
-    // Soft Scientific Environment Lighting with Directional Shadow Contrast
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xe2e8f0, 0.85);
-    hemiLight.position.set(0, 50, 0);
-    scene.add(hemiLight);
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.05;
+      controls.autoRotate = autoRotateRef.current;
+      controls.maxPolarAngle = Math.PI / 2 - 0.12;
+      controls.minDistance = 5;
+      controls.maxDistance = 45;
+      if (viewMode === "2.5D") {
+        controls.target.set(targetX, targetY, targetZ);
+      } else {
+        controls.target.set(targetX, targetY + 0.3, targetZ);
+      }
+      controlsRef.current = controls;
+      cleanup.setControls(controls);
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 1.25);
-    dirLight.position.set(45, 55, 30);
-    dirLight.castShadow = true;
-    dirLight.shadow.mapSize.width = 2048;
-    dirLight.shadow.mapSize.height = 2048;
-    dirLight.shadow.camera.near = 0.5;
-    dirLight.shadow.camera.far = 160;
-    dirLight.shadow.camera.left = -60;
-    dirLight.shadow.camera.right = 60;
-    dirLight.shadow.camera.top = 60;
-    dirLight.shadow.camera.bottom = -60;
-    dirLight.shadow.bias = -0.0005;
-    scene.add(dirLight);
+      cleanup.addCustomCleanup(() => {
+        interactiveObjectsRef.current = [];
+        clickTargetsRef.current = [];
+        hoverTargetsRef.current = [];
+        terrainMeshRef.current = null;
+        floodMeshRef.current = null;
+        riverCurveRef.current = null;
+        controlsRef.current = null;
+        cameraRef.current = null;
+        sceneRef.current = null;
+        rendererRef.current = null;
+        lastHoverTooltipRef.current = null;
+      });
 
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.35);
-    scene.add(ambientLight);
+      // Soft Scientific Environment Lighting with Directional Shadow Contrast
+      const hemiLight = new THREE.HemisphereLight(0xffffff, 0xe2e8f0, 0.85);
+      hemiLight.position.set(0, 50, 0);
+      scene.add(hemiLight);
 
-    // Layer Builder Context
-    interactiveObjectsRef.current = [];
-    const builderCtx: LayerBuilderContext = {
-      scene,
-      interactiveObjects: interactiveObjectsRef.current,
-      // Roads and all layer builders use the shared GIS projection implementation.
-      geoTo3D,
-      vector3DToGeo,
-      sampleElevation: sampleTiruppurElevation,
-      terrainGrid: gisDatasets.terrainGrid,
-      hydrologyDataset: gisDatasets.hydro,
-      roadsDataset: gisDatasets.roads,
-      urbanRoadsDataset: gisDatasets.urbanRoads,
-      buildingsDataset: gisDatasets.buildings,
-    };
+      const dirLight = new THREE.DirectionalLight(0xffffff, 1.25);
+      dirLight.position.set(45, 55, 30);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.width = 2048;
+      dirLight.shadow.mapSize.height = 2048;
+      dirLight.shadow.camera.near = 0.5;
+      dirLight.shadow.camera.far = 160;
+      dirLight.shadow.camera.left = -60;
+      dirLight.shadow.camera.right = 60;
+      dirLight.shadow.camera.top = 60;
+      dirLight.shadow.camera.bottom = -60;
+      dirLight.shadow.bias = -0.0005;
+      scene.add(dirLight);
 
-    // 1. Terrain & Contours Builder
-    const terrainRes = buildTerrainLayer(builderCtx);
-    terrainGroupRef.current.clear();
-    contourGroupRef.current.clear();
-    terrainGroupRef.current.add(terrainRes.terrainGroup);
-    contourGroupRef.current.add(terrainRes.contourGroup);
-    terrainMeshRef.current = terrainRes.terrainMesh;
-    // Keep outer ground backdrop strictly below the DEM minimum (e.g. eastern Noyyal valley < 288 m).
-    groundPlaneMesh.position.y = Math.min(
-      -0.5,
-      elevationMetersToWorldY(terrainRes.terrainGrid.minElevation) - 0.5,
-    );
+      const ambientLight = new THREE.AmbientLight(0xffffff, 0.35);
+      scene.add(ambientLight);
 
-    // 2. Hydrology & River Builder
-    const hydroRes = buildHydrologyLayers(builderCtx);
-    riverGroupRef.current.clear();
-    drainageGroupRef.current.clear();
-    riverFlowArrowsGroupRef.current.clear();
-    pollutionPlumeGroupRef.current.clear();
-    riverGroupRef.current.add(hydroRes.riverGroup);
-    drainageGroupRef.current.add(hydroRes.drainageGroup);
-    riverFlowArrowsGroupRef.current.add(hydroRes.riverFlowArrowsGroup);
-    pollutionPlumeGroupRef.current.add(hydroRes.pollutionPlumeGroup);
-    riverCurveRef.current = hydroRes.riverCurve;
-    const flowParticles = hydroRes.flowParticles;
+      // Clear any previous layer contents with full GPU resource disposal before rebuilding.
+      const rebuildDisposedSet = new Set<object>();
+      [
+        terrainGroupRef.current,
+        contourGroupRef.current,
+        riverGroupRef.current,
+        drainageGroupRef.current,
+        roadsGroupRef.current,
+        buildingsGroupRef.current,
+        riverFlowArrowsGroupRef.current,
+        unitsGroupRef.current,
+        dischargePathsGroupRef.current,
+        infrastructureGroupRef.current,
+        vegetationGroupRef.current,
+        sensorsGroupRef.current,
+        groundwaterGroupRef.current,
+        steriRiskGroupRef.current,
+        pollutionPlumeGroupRef.current,
+        sourceSensorInfluenceGroupRef.current,
+        clusterGroupRef.current,
+        traceHighlightGroupRef.current,
+        selectionRingGroupRef.current,
+      ].forEach((grp) => disposeObject3DResources(grp, { alreadyDisposed: rebuildDisposedSet, clearChildren: true }));
+
+      // Layer Builder Context
+      interactiveObjectsRef.current = [];
+      const builderCtx: LayerBuilderContext = {
+        scene,
+        interactiveObjects: interactiveObjectsRef.current,
+        // Roads and all layer builders use the shared GIS projection implementation.
+        geoTo3D,
+        vector3DToGeo,
+        sampleElevation: sampleTiruppurElevation,
+        terrainGrid: gisDatasets.terrainGrid,
+        hydrologyDataset: gisDatasets.hydro,
+        roadsDataset: gisDatasets.roads,
+        urbanRoadsDataset: gisDatasets.urbanRoads,
+        buildingsDataset: gisDatasets.buildings,
+      };
+
+      // 1. Terrain & Contours Builder
+      const terrainRes = buildTerrainLayer(builderCtx);
+      terrainGroupRef.current.add(terrainRes.terrainGroup);
+      contourGroupRef.current.add(terrainRes.contourGroup);
+      terrainMeshRef.current = terrainRes.terrainMesh;
+      // Keep outer ground backdrop strictly below the DEM minimum (e.g. eastern Noyyal valley < 288 m).
+      groundPlaneMesh.position.y = Math.min(
+        -0.5,
+        elevationMetersToWorldY(terrainRes.terrainGrid.minElevation) - 0.5,
+      );
+
+      // 2. Hydrology & River Builder
+      const hydroRes = buildHydrologyLayers(builderCtx);
+      riverGroupRef.current.add(hydroRes.riverGroup);
+      drainageGroupRef.current.add(hydroRes.drainageGroup);
+      riverFlowArrowsGroupRef.current.add(hydroRes.riverFlowArrowsGroup);
+      pollutionPlumeGroupRef.current.add(hydroRes.pollutionPlumeGroup);
+      riverCurveRef.current = hydroRes.riverCurve;
+      const flowParticles = hydroRes.flowParticles;
 
     // Per-Segment Risk Ramp Coloring for Noyyal River
     // Applies analytical risk ramp only when pollution or risk overlay layers are enabled.
@@ -1099,24 +1150,42 @@ export default function Terrain3DViewer({
     clusterGroupRef.current.add(indClusterGroup);
     interactiveObjectsRef.current.push(clusterBgMesh);
 
-    // Raycasting Click Listener (Terrain Elevation & Node Inspector - Fix #23)
+    // Partition selectable targets so hover skips terrain & un-tooltipped geometry cleanly.
+    const partitionedTargets = partitionSelectableTargets(interactiveObjectsRef.current, terrainMeshRef.current);
+    clickTargetsRef.current = partitionedTargets.clickTargets;
+    hoverTargetsRef.current = partitionedTargets.hoverTargets;
+
+    // Pre-collect animated pulse ring meshes once so animate() never traverses sensorsGroup each frame.
+    const sensorPulseRings: THREE.Mesh[] = [];
+    sensorsGroupRef.current.traverse((child) => {
+      if (child.name === "Sensor_Pulse_Ring" && child instanceof THREE.Mesh) {
+        sensorPulseRings.push(child);
+      }
+    });
+
+    // Raycasting Click & Hover Listeners
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
+    const visibleClickTargetsScratch: THREE.Object3D[] = [];
+    const visibleHoverTargetsScratch: THREE.Object3D[] = [];
 
     const handlePointerDown = (event: MouseEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
       mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
       raycaster.setFromCamera(mouse, camera);
-      const intersects = raycaster.intersectObjects(interactiveObjectsRef.current, false);
+      const targets = filterVisibleTargets(clickTargetsRef.current, visibleClickTargetsScratch);
+      const intersects = raycaster.intersectObjects(targets, false);
+      const selectNode = onSelectNodeRef.current;
 
       if (intersects.length > 0) {
         const hit = intersects[0];
         const uData = hit.object.userData;
 
         if (uData.type === "river_station") {
-          onSelectNode({
+          selectNode({
             id: uData.data.id,
             name: uData.data.name,
             type: "sensor",
@@ -1136,7 +1205,7 @@ export default function Terrain3DViewer({
             targetLookAtRef.current = new THREE.Vector3(hit.point.x, 0, hit.point.z);
           }
         } else if (uData.type === "sensor") {
-          onSelectNode({
+          selectNode({
             id: uData.data.sensor_id,
             name: uData.data.name,
             type: "sensor",
@@ -1153,7 +1222,7 @@ export default function Terrain3DViewer({
           });
         } else if (uData.type === "unit") {
           const { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount } = uData.data;
-          onSelectNode({
+          selectNode({
             id: unit.unit_id,
             name: unit.name,
             type: "unit",
@@ -1169,7 +1238,7 @@ export default function Terrain3DViewer({
           });
         } else if (uData.type === "outfall") {
           const { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount } = uData.data;
-          onSelectNode({
+          selectNode({
             id: outfall.outfall_id,
             name: `${outfall.outfall_id} — simulated outfall`,
             type: "outfall",
@@ -1181,7 +1250,7 @@ export default function Terrain3DViewer({
             raw: { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount },
           });
         } else if (uData.type === "groundwater") {
-          onSelectNode({
+          selectNode({
             id: uData.data.id,
             name: uData.data.name,
             type: "groundwater",
@@ -1196,7 +1265,7 @@ export default function Terrain3DViewer({
             targetCamPosRef.current = new THREE.Vector3(hit.point.x + 10, hit.point.y + 12, hit.point.z + 14);
             targetLookAtRef.current = new THREE.Vector3(hit.point.x, hit.point.y, hit.point.z);
           }
-          onSelectNode({
+          selectNode({
             id: uData.data.id,
             name: uData.data.name,
             type: "steri_risk",
@@ -1224,7 +1293,7 @@ export default function Terrain3DViewer({
           });
         } else if (uData.type === "road") {
           const { lat, lon } = hit.point ? vector3DToGeo(hit.point.x, hit.point.z) : { lat: 11.1085, lon: 77.3411 };
-          onSelectNode({
+          selectNode({
             id: uData.featureId || uData.data.featureId || uData.data.id || "road_feature",
             name: uData.roadName || uData.data.name || "GIS Road Feature",
             type: "road",
@@ -1238,7 +1307,7 @@ export default function Terrain3DViewer({
           });
         } else if (uData.type === "building") {
           const { lat, lon } = hit.point ? vector3DToGeo(hit.point.x, hit.point.z) : { lat: 11.1085, lon: 77.3411 };
-          onSelectNode({
+          selectNode({
             id: uData.featureId || "osm_building",
             name: uData.data.name || "OSM Building Footprint",
             type: "building",
@@ -1253,7 +1322,7 @@ export default function Terrain3DViewer({
           const { lat, lon } = vector3DToGeo(hit.point.x, hit.point.z);
           const inspection = inspectTerrainElevation(lat, lon, terrainRes.terrainGrid);
           if (inspection.sourceType === "REAL" && inspection.available && inspection.elevationMeters !== null) {
-            onSelectNode({
+            selectNode({
               id: `terrain_real_${lat.toFixed(4)}_${lon.toFixed(4)}`,
               name: "Tiruppur Copernicus GLO-30 DSM Point",
               type: "terrain",
@@ -1266,7 +1335,7 @@ export default function Terrain3DViewer({
               drainageBasin: "Noyyal River Catchment Sub-Basin",
             });
           } else if (inspection.sourceType === "UNAVAILABLE") {
-            onSelectNode({
+            selectNode({
               id: `terrain_nodata_${lat.toFixed(4)}_${lon.toFixed(4)}`,
               name: "Terrain Point (DEM Unavailable)",
               type: "terrain",
@@ -1279,7 +1348,7 @@ export default function Terrain3DViewer({
               drainageBasin: "Noyyal River Catchment Sub-Basin",
             });
           } else {
-            onSelectNode({
+            selectNode({
               id: `terrain_fallback_${lat.toFixed(4)}_${lon.toFixed(4)}`,
               name: "Tiruppur Synthetic Terrain Point",
               type: "terrain",
@@ -1296,26 +1365,59 @@ export default function Terrain3DViewer({
       }
     };
 
-    // Throttle Hover Raycast with requestAnimationFrame (Item #4)
+    // Throttle Hover Raycast with requestAnimationFrame and skip redundant movement/updates
     let hoverAnimationFrameId: number | null = null;
-    let pendingMouseEvent: MouseEvent | null = null;
+    let pendingClientX = 0;
+    let pendingClientY = 0;
+    let hasPendingPointer = false;
+    let lastProcessedX: number | null = null;
+    let lastProcessedY: number | null = null;
+
+    const commitHoverTooltip = (
+      next: {
+        x: number;
+        y: number;
+        name: string;
+        value: string;
+        badgeType: SourceType;
+      } | null,
+    ) => {
+      if (!hasHoverTooltipChanged(lastHoverTooltipRef.current, next, 3)) {
+        return;
+      }
+      lastHoverTooltipRef.current = next;
+      setHoveredTooltip(next);
+    };
 
     const handlePointerMove = (event: MouseEvent) => {
-      pendingMouseEvent = event;
+      pendingClientX = event.clientX;
+      pendingClientY = event.clientY;
+      hasPendingPointer = true;
       if (hoverAnimationFrameId !== null) return;
 
       hoverAnimationFrameId = requestAnimationFrame(() => {
         hoverAnimationFrameId = null;
-        if (!pendingMouseEvent || !rendererRef.current || !cameraRef.current) return;
-        const evt = pendingMouseEvent;
+        cleanup.setHoverFrame(null);
+        if (!hasPendingPointer || !rendererRef.current || !cameraRef.current) return;
+        hasPendingPointer = false;
+
+        if (!shouldProcessPointerMove(lastProcessedX, lastProcessedY, pendingClientX, pendingClientY, 1.5)) {
+          return;
+        }
+        lastProcessedX = pendingClientX;
+        lastProcessedY = pendingClientY;
+
         const rect = renderer.domElement.getBoundingClientRect();
-        mouse.x = ((evt.clientX - rect.left) / rect.width) * 2 - 1;
-        mouse.y = -((evt.clientY - rect.top) / rect.height) * 2 + 1;
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        mouse.x = ((pendingClientX - rect.left) / rect.width) * 2 - 1;
+        mouse.y = -((pendingClientY - rect.top) / rect.height) * 2 + 1;
 
         raycaster.setFromCamera(mouse, cameraRef.current);
-        const intersects = raycaster.intersectObjects(interactiveObjectsRef.current, false);
+        const visibleHoverTargets = filterVisibleTargets(hoverTargetsRef.current, visibleHoverTargetsScratch);
+        const intersects = raycaster.intersectObjects(visibleHoverTargets, false);
 
-        if (intersects.length > 0 && intersects[0].object !== terrainMeshRef.current) {
+        if (intersects.length > 0) {
           const hit = intersects[0];
           const uData = hit.object.userData;
           let name = "";
@@ -1357,9 +1459,9 @@ export default function Terrain3DViewer({
           }
 
           if (name) {
-            setHoveredTooltip({
-              x: evt.clientX - rect.left,
-              y: evt.clientY - rect.top,
+            commitHoverTooltip({
+              x: pendingClientX - rect.left,
+              y: pendingClientY - rect.top,
               name,
               value,
               badgeType,
@@ -1367,18 +1469,33 @@ export default function Terrain3DViewer({
             return;
           }
         }
-        setHoveredTooltip(null);
+        commitHoverTooltip(null);
       });
+      cleanup.setHoverFrame(hoverAnimationFrameId);
+    };
+
+    const handlePointerLeave = () => {
+      hasPendingPointer = false;
+      lastProcessedX = null;
+      lastProcessedY = null;
+      if (hoverAnimationFrameId !== null) {
+        cancelAnimationFrame(hoverAnimationFrameId);
+        hoverAnimationFrameId = null;
+        cleanup.setHoverFrame(null);
+      }
+      commitHoverTooltip(null);
     };
 
     const handleDoubleClick = (event: MouseEvent) => {
       if (!rendererRef.current || !cameraRef.current) return;
       const rect = rendererRef.current.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
       mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
       raycaster.setFromCamera(mouse, cameraRef.current);
-      const intersects = raycaster.intersectObjects(interactiveObjectsRef.current, false);
+      const targets = filterVisibleTargets(clickTargetsRef.current, visibleClickTargetsScratch);
+      const intersects = raycaster.intersectObjects(targets, false);
 
       if (intersects.length > 0) {
         const hit = intersects[0];
@@ -1389,26 +1506,52 @@ export default function Terrain3DViewer({
       }
     };
 
-    renderer.domElement.addEventListener("click", handlePointerDown);
-    renderer.domElement.addEventListener("mousemove", handlePointerMove);
-    renderer.domElement.addEventListener("dblclick", handleDoubleClick);
+    cleanup.addListener(renderer.domElement, "click", handlePointerDown as EventListener);
+    cleanup.addListener(renderer.domElement, "mousemove", handlePointerMove as EventListener);
+    cleanup.addListener(renderer.domElement, "mouseleave", handlePointerLeave as EventListener);
+    cleanup.addListener(renderer.domElement, "dblclick", handleDoubleClick as EventListener);
 
-    // Animation Loop
-    let animId: number;
+    // Cache prefers-reduced-motion outside per-frame animate() loop
+    const motionMediaQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    let prefersReducedMotion = Boolean(motionMediaQuery?.matches);
+    const handleMotionPreferenceChange = (evt: MediaQueryListEvent) => {
+      prefersReducedMotion = evt.matches;
+    };
+    if (motionMediaQuery) {
+      motionMediaQuery.addEventListener?.("change", handleMotionPreferenceChange);
+      cleanup.addCustomCleanup(() => {
+        motionMediaQuery.removeEventListener?.("change", handleMotionPreferenceChange);
+      });
+    }
+
+    // Pre-allocated scratch vectors to prevent per-frame heap allocations in animate()
+    const flowPos = new THREE.Vector3();
+    const flowTangent = new THREE.Vector3();
+    const flowLookTarget = new THREE.Vector3();
+    const transportPos = new THREE.Vector3();
+
+    let animId: number | null = null;
+    let contextLost = false;
     const clock = new THREE.Clock();
 
     const animate = () => {
+      if (cleanup.isDisposed() || contextLost) return;
       animId = requestAnimationFrame(animate);
+      cleanup.setAnimationFrame(animId);
       const elapsedTime = clock.getElapsedTime();
+      const activeLayers = layersRef.current;
 
       if (controlsRef.current && cameraRef.current) {
-        controlsRef.current.autoRotate = autoRotate;
+        controlsRef.current.autoRotate = autoRotateRef.current;
 
         // Marker clustering at low zoom (Item #3)
         const isZoomedOut = camera.position.y > 65;
         if (clusterGroupRef.current) clusterGroupRef.current.visible = isZoomedOut;
-        if (unitsGroupRef.current) unitsGroupRef.current.visible = layers.units && !isZoomedOut;
-        if (sensorsGroupRef.current) sensorsGroupRef.current.visible = layers.sensors && !isZoomedOut;
+        if (unitsGroupRef.current) unitsGroupRef.current.visible = activeLayers.units && !isZoomedOut;
+        if (sensorsGroupRef.current) sensorsGroupRef.current.visible = activeLayers.sensors && !isZoomedOut;
 
         // Smooth Camera Fly-To Lerp
         if (targetCamPosRef.current && targetLookAtRef.current) {
@@ -1425,45 +1568,69 @@ export default function Terrain3DViewer({
       }
 
       // Animate River Flow Particles (Static under prefers-reduced-motion)
-      const prefersReducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (!prefersReducedMotion && riverCurveRef.current) {
-        flowParticles.forEach((arrow, idx) => {
-          const t = ((elapsedTime * 0.08 + idx / (flowParticles.length || 12)) % 1);
-          const pPos = riverCurveRef.current!.getPoint(t);
-          const tangent = riverCurveRef.current!.getTangent(t);
-          arrow.position.copy(pPos);
-          arrow.position.y += 0.35;
-          arrow.lookAt(pPos.clone().add(tangent));
-        });
+        const riverCurve = riverCurveRef.current;
+        const flowCount = flowParticles.length || 12;
+        for (let idx = 0; idx < flowParticles.length; idx++) {
+          const arrow = flowParticles[idx];
+          const t = (elapsedTime * 0.08 + idx / flowCount) % 1;
+          riverCurve.getPoint(t, flowPos);
+          riverCurve.getTangent(t, flowTangent);
+          arrow.position.set(flowPos.x, flowPos.y + 0.35, flowPos.z);
+          flowLookTarget.copy(flowPos).add(flowTangent);
+          arrow.lookAt(flowLookTarget);
+        }
 
         // SIMULATED SOURCE-TO-RIVER TRANSPORT VISUALIZATION
-        if (layers.pollution) {
-          simulatedTransportParticles.forEach(({ mesh, connection, phase }) => {
+        if (activeLayers.pollution) {
+          for (let idx = 0; idx < simulatedTransportParticles.length; idx++) {
+            const { mesh, connection, phase } = simulatedTransportParticles[idx];
             const cycle = (elapsedTime * 0.12 + phase) % 1;
             if (cycle < 0.2) {
               mesh.position.lerpVectors(connection.outfallPosition, connection.waterwayPosition, cycle / 0.2);
             } else {
               const t = Math.min(0.999, connection.waterwayT + ((cycle - 0.2) / 0.8) * (1 - connection.waterwayT));
-              mesh.position.copy(riverCurveRef.current!.getPoint(t));
+              riverCurve.getPoint(t, transportPos);
+              mesh.position.copy(transportPos);
             }
             mesh.position.y += 0.3;
-          });
+          }
         }
       }
 
-      // Animate Sensor Pulse Rings
-      if (sensorsGroupRef.current) {
-        sensorsGroupRef.current.traverse((child) => {
-          if (child.name === "Sensor_Pulse_Ring" && child instanceof THREE.Mesh) {
-            const pulse = (elapsedTime * 1.5) % 1;
-            child.scale.set(1 + pulse * 0.5, 1 + pulse * 0.5, 1);
-            (child.material as THREE.MeshBasicMaterial).opacity = 0.5 * (1 - pulse);
-          }
-        });
+      // Animate Pre-Collected Sensor Pulse Rings (no scene traversal per frame)
+      if (sensorPulseRings.length > 0) {
+        const pulse = (elapsedTime * 1.5) % 1;
+        const ringScale = 1 + pulse * 0.5;
+        const ringOpacity = 0.5 * (1 - pulse);
+        for (let idx = 0; idx < sensorPulseRings.length; idx++) {
+          const ring = sensorPulseRings[idx];
+          ring.scale.set(ringScale, ringScale, 1);
+          (ring.material as THREE.MeshBasicMaterial).opacity = ringOpacity;
+        }
       }
 
       renderer.render(scene, camera);
     };
+
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      contextLost = true;
+      if (animId !== null) {
+        cancelAnimationFrame(animId);
+        animId = null;
+        cleanup.setAnimationFrame(null);
+      }
+    };
+
+    const handleContextRestored = () => {
+      if (cleanup.isDisposed()) return;
+      contextLost = false;
+      animate();
+    };
+
+    cleanup.addListener(renderer.domElement, "webglcontextlost", handleContextLost);
+    cleanup.addListener(renderer.domElement, "webglcontextrestored", handleContextRestored);
 
     animate();
 
@@ -1533,18 +1700,25 @@ export default function Terrain3DViewer({
       a.click();
     };
 
-    const syncViewportAndRender = () => {
-      if (!threeHostRef.current || !rendererRef.current || !cameraRef.current || !sceneRef.current) return;
+    let lastViewportWidth = width;
+    let lastViewportHeight = height;
+
+    const syncViewportAndRender = (forcedWidth?: number, forcedHeight?: number) => {
+      if (!threeHostRef.current || !rendererRef.current || !cameraRef.current || !sceneRef.current || contextLost) return;
       const hostEl = threeHostRef.current;
-      const w = hostEl.clientWidth;
-      const h = hostEl.clientHeight;
-      if (w > 0 && h > 0) {
+      const w = forcedWidth ?? hostEl.clientWidth;
+      const h = forcedHeight ?? hostEl.clientHeight;
+      if (w <= 0 || h <= 0) return;
+
+      if (w !== lastViewportWidth || h !== lastViewportHeight) {
+        lastViewportWidth = w;
+        lastViewportHeight = h;
         cameraRef.current.aspect = w / h;
         cameraRef.current.updateProjectionMatrix();
         rendererRef.current.setSize(w, h, false);
-        if (controlsRef.current) controlsRef.current.update();
-        rendererRef.current.render(sceneRef.current, cameraRef.current);
       }
+      if (controlsRef.current) controlsRef.current.update();
+      rendererRef.current.render(sceneRef.current, cameraRef.current);
     };
 
     const handleResize = () => {
@@ -1554,42 +1728,31 @@ export default function Terrain3DViewer({
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width: w, height: h } = entry.contentRect;
-        if (w > 0 && h > 0 && cameraRef.current && rendererRef.current) {
-          cameraRef.current.aspect = w / h;
-          cameraRef.current.updateProjectionMatrix();
-          rendererRef.current.setSize(w, h, false);
-          if (controlsRef.current) controlsRef.current.update();
-          if (sceneRef.current) rendererRef.current.render(sceneRef.current, cameraRef.current);
-        }
+        syncViewportAndRender(w, h);
       }
     });
     resizeObserver.observe(host);
+    cleanup.setObserver(resizeObserver);
 
     // Initial post-layout settlement render frame
-    requestAnimationFrame(() => {
+    const settleFrameId = requestAnimationFrame(() => {
       syncViewportAndRender();
     });
+    cleanup.addCustomCleanup(() => {
+      cancelAnimationFrame(settleFrameId);
+    });
 
-    window.addEventListener("resize", handleResize);
-    window.addEventListener("export-dt-figure", handleExportFigure);
+    cleanup.addListener(window, "resize", handleResize);
+    cleanup.addListener(window, "export-dt-figure", handleExportFigure);
+    } catch {
+      cleanup.dispose();
+      setWebglUnavailable(true);
+    }
 
     return () => {
-      cancelAnimationFrame(animId);
-      if (hoverAnimationFrameId !== null) cancelAnimationFrame(hoverAnimationFrameId);
-      resizeObserver.disconnect();
-      window.removeEventListener("resize", handleResize);
-      window.removeEventListener("export-dt-figure", handleExportFigure);
-      if (renderer.domElement) {
-        renderer.domElement.removeEventListener("click", handlePointerDown);
-        renderer.domElement.removeEventListener("mousemove", handlePointerMove);
-        renderer.domElement.removeEventListener("dblclick", handleDoubleClick);
-      }
-      if (host.contains(renderer.domElement)) {
-        host.removeChild(renderer.domElement);
-      }
-      renderer.dispose();
+      cleanup.dispose();
     };
-  }, [autoRotate, onSelectNode, gisDatasets]);
+  }, [gisDatasets]);
 
   return (
     <div
@@ -1612,7 +1775,7 @@ export default function Terrain3DViewer({
           overflow: "hidden",
         }}
       />
-      {!gisDatasets && (
+      {!gisDatasets && !webglUnavailable && (
         <div
           role="status"
           aria-live="polite"
@@ -1632,6 +1795,30 @@ export default function Terrain3DViewer({
             <div style={{ fontSize: "14px", fontWeight: 700 }}>Loading Tiruppur map…</div>
             <div style={{ marginTop: "6px", fontSize: "12px", color: "#64748b" }}>
               Preparing river, roads and building layers
+            </div>
+          </div>
+        </div>
+      )}
+      {webglUnavailable && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: "absolute",
+            inset: 0,
+            zIndex: 45,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "rgba(248, 250, 252, 0.96)",
+            color: "#334155",
+            padding: "24px",
+          }}
+        >
+          <div style={{ textAlign: "center", maxWidth: "420px" }}>
+            <div style={{ fontSize: "14px", fontWeight: 700 }}>3D WebGL Viewport Unavailable</div>
+            <div style={{ marginTop: "6px", fontSize: "12px", color: "#64748b" }}>
+              Hardware or browser WebGL context initialization failed. Switch to Table view to inspect features safely.
             </div>
           </div>
         </div>
