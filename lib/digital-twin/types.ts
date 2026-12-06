@@ -57,10 +57,12 @@ export type GISSourceType = "REAL" | "DERIVED" | "SIMULATED" | "OPEN_DATA";
 
 export interface HydrologyFeatureProperties {
   id?: string | number;
+  featureId?: string | number;
   name: string;
   type: HydrologyFeatureType;
   source: string;
   sourceType: GISSourceType;
+  location?: string;
   flowDirection?: string;
   waterway?: string;
   metadata?: Record<string, any>;

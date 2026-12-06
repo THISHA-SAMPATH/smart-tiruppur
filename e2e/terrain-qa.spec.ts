@@ -735,4 +735,76 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       await session.context.close();
     }
   });
+
+  test("6. Verifies complete clipped batched Noyyal river network, toggle, inspection provenance, and captures screenshot", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser);
+    try {
+      const { page, consoleErrors, pageErrors } = session;
+
+      await expect(page.getByText(/Noyyal River \(OSM/i)).toBeVisible();
+
+      // Verify independent river toggle without WebGL context recreation
+      const riverToggle = page.getByLabel("Noyyal River Flow");
+      await expect(riverToggle).toBeChecked();
+      await riverToggle.click();
+      await expect(riverToggle).not.toBeChecked();
+      await riverToggle.click();
+      await expect(riverToggle).toBeChecked();
+
+      // Focus Urban Core and probe along the Noyyal corridor band in lower half of canvas
+      await page.getByRole("button", { name: "Close Layer Panel" }).click();
+      await page.getByRole("button", { name: "3D", exact: true }).click();
+      await page.getByRole("button", { name: "Urban Core" }).click();
+      await page.waitForTimeout(950);
+
+      const canvas = page.locator("canvas").first();
+      const box = await canvas.boundingBox();
+      expect(box).not.toBeNull();
+
+      // Scan fine 0.006 (~5 px) vertical steps across the open Noyyal river corridor until hover tooltip hits river, then click
+      let inspectedRiver = false;
+      for (const xFrac of [0.62, 0.56, 0.48]) {
+        if (inspectedRiver) break;
+        for (let yFrac = 0.68; yFrac <= 0.94 && !inspectedRiver; yFrac += 0.006) {
+          const px = box!.x + box!.width * xFrac;
+          const py = box!.y + box!.height * yFrac;
+          await page.mouse.move(px, py);
+          await page.waitForTimeout(35);
+          const riverHover = page.getByText(/Mapped OSM river/i);
+          if ((await riverHover.count()) > 0) {
+            await page.mouse.click(px, py);
+            await page.waitForTimeout(150);
+            const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+            if ((await inspector.count()) > 0) {
+              const text = await inspector.innerText();
+              if (text.includes("WATER SURFACE (VIS.)") && text.includes("Clipped Centerline")) {
+                inspectedRiver = true;
+                expect(text).toMatch(/OpenStreetMap/i);
+                expect(text).toMatch(/DEPTH \/ LEVEL \/ FLOW[\s\S]*Unavailable/i);
+                expect(text).toMatch(/visualization assumption|Copernicus GLO-30 DSM/i);
+                await page.screenshot({
+                  path: path.join(SCREENSHOT_DIR, "terrain-qa-noyyal-river.png"),
+                  fullPage: false,
+                });
+                await page.getByRole("button", { name: "Close Inspector" }).click();
+                break;
+              }
+              await page.getByRole("button", { name: "Close Inspector" }).click();
+            }
+          }
+        }
+      }
+      expect(inspectedRiver).toBe(true);
+
+      const telemetry = await readTelemetry(page);
+      expect(telemetry.webglContextCreations).toBe(1);
+      expect(telemetry.activeRafCount).toBe(1);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
 });
