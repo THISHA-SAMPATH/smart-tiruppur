@@ -123,7 +123,7 @@ export default function InspectorPanel({
       tabIndex={-1}
       style={{
         width: "340px",
-        maxHeight: "calc(100vh - 120px)",
+        maxHeight: "calc(100vh - 240px)",
         overflowY: "auto",
         background: "rgba(255, 255, 255, 0.92)",
         backdropFilter: "blur(16px)",

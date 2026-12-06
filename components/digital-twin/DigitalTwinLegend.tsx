@@ -22,9 +22,9 @@ export default function DigitalTwinLegend({
       aria-label="Map Legend"
       style={{
         position: "absolute",
-        bottom: "16px",
+        bottom: "68px",
         left: "68px", // 16px offset right of the 48px left rail
-        zIndex: 28,
+        zIndex: 20,
         width: "230px",
         background: "rgba(255, 255, 255, 0.95)",
         border: "1px solid var(--hairline)",

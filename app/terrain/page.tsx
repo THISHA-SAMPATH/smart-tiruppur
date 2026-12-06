@@ -401,7 +401,7 @@ export default function Terrain3DPage() {
   };
 
   return (
-    <div className="twin-page dt-container" style={{ display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden" }}>
+    <div className="twin-page dt-container">
       {/* -------------------------------------------------------------------- */}
       {/* 1. SLIM 52PX MAIN NAVIGATION HEADER                                  */}
       {/* -------------------------------------------------------------------- */}
@@ -456,9 +456,9 @@ export default function Terrain3DPage() {
       </header>
 
       {/* -------------------------------------------------------------------- */}
-      {/* 2. FULL VIEWPORT CANVAS WORKSPACE (height: calc(100vh - 52px))       */}
+      {/* 2. FULL VIEWPORT CANVAS WORKSPACE (flex: 1 below 52px header)        */}
       {/* -------------------------------------------------------------------- */}
-      <div style={{ height: "calc(100vh - 52px)", width: "100%", position: "relative", overflow: "hidden", flex: 1, display: "flex", flexDirection: "column" }}>
+      <div style={{ minHeight: 0, width: "100%", position: "relative", overflow: "hidden", flex: 1, display: "flex", flexDirection: "column" }}>
         {/* SINGLE COMPACT FLOATING TOOLBAR WITH SEGMENTED PILLS */}
         <div className="dt-toolbar" role="toolbar" aria-label="Digital Twin Controls Toolbar" style={{ margin: "10px 14px", position: "absolute", top: 0, left: 0, right: 0, zIndex: 30 }}>
           <DigitalTwinSearch onSelectResult={handleSearchResult} onLocateMe={handleLocateMe} />
@@ -685,7 +685,7 @@ export default function Terrain3DPage() {
           {/* EXPANDABLE 320PX LEFT PANEL                                           */}
           {/* -------------------------------------------------------------------- */}
           {activeRailTab !== null && (
-            <div style={{ position: "relative" }}>
+            <>
               <LayerPanel
                 layers={layers}
                 lighting={lighting}
@@ -701,31 +701,33 @@ export default function Terrain3DPage() {
               />
 
               {/* FLOATING SUB-PANELS ACCORDING TO ACTIVE RAIL TAB */}
-              <div style={{ position: "absolute", top: "68px", left: "68px", zIndex: 26, width: "320px", display: "flex", flexDirection: "column", gap: "10px", pointerEvents: "none" }}>
-                <div style={{ pointerEvents: "auto" }}>
-                  {mode === "SCENARIO" && activeRailTab === "scenario" && (
-                    <ScenarioModePanel
-                      rainfall={rainfall}
-                      dischargeLoad={dischargeLoad}
-                      riverFlow={riverFlow}
-                      groundwaterDraft={groundwaterDraft}
-                      onChangeRainfall={setRainfall}
-                      onChangeDischargeLoad={setDischargeLoad}
-                      onChangeRiverFlow={setRiverFlow}
-                      onChangeGroundwaterDraft={setGroundwaterDraft}
-                      onRunScenario={handleRunScenario}
-                    />
-                  )}
+              {((mode === "SCENARIO" && activeRailTab === "scenario") || activeRailTab === "provenance") && (
+                <div style={{ position: "absolute", top: "68px", left: "68px", zIndex: 26, width: "320px", maxHeight: "calc(100vh - 240px)", display: "flex", flexDirection: "column", gap: "10px", pointerEvents: "none" }}>
+                  <div style={{ pointerEvents: "auto", maxHeight: "100%", overflowY: "auto" }}>
+                    {mode === "SCENARIO" && activeRailTab === "scenario" && (
+                      <ScenarioModePanel
+                        rainfall={rainfall}
+                        dischargeLoad={dischargeLoad}
+                        riverFlow={riverFlow}
+                        groundwaterDraft={groundwaterDraft}
+                        onChangeRainfall={setRainfall}
+                        onChangeDischargeLoad={setDischargeLoad}
+                        onChangeRiverFlow={setRiverFlow}
+                        onChangeGroundwaterDraft={setGroundwaterDraft}
+                        onRunScenario={handleRunScenario}
+                      />
+                    )}
 
-                  {activeRailTab === "provenance" && (
-                    <DataModelProvenancePanel
-                      steriOverview={steriOverview}
-                      terrainProvenance={terrainProvenance}
-                    />
-                  )}
+                    {activeRailTab === "provenance" && (
+                      <DataModelProvenancePanel
+                        steriOverview={steriOverview}
+                        terrainProvenance={terrainProvenance}
+                      />
+                    )}
+                  </div>
                 </div>
-              </div>
-            </div>
+              )}
+            </>
           )}
 
           {/* -------------------------------------------------------------------- */}

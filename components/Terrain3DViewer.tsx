@@ -1828,7 +1828,7 @@ export default function Terrain3DViewer({
         <div
           style={{
             position: "absolute",
-            top: "60px",
+            top: "110px",
             left: "50%",
             transform: "translateX(-50%)",
             zIndex: 100,
@@ -1917,9 +1917,12 @@ export default function Terrain3DViewer({
       <div
         style={{
           position: "absolute",
-          top: "14px",
-          left: "14px",
-          zIndex: 90,
+          top: "68px",
+          left: "50%",
+          transform: "translateX(-50%)",
+          zIndex: 20,
+          maxWidth: "calc(100vw - 136px)",
+          flexWrap: "wrap",
           background: "rgba(255, 255, 255, 0.92)",
           border: "1px solid #cbd5e1",
           borderRadius: "8px",
@@ -1990,9 +1993,9 @@ export default function Terrain3DViewer({
       <div
         style={{
           position: "absolute",
-          bottom: "16px",
-          left: "16px",
-          zIndex: 90,
+          bottom: "68px",
+          left: "404px",
+          zIndex: 22,
           background: "rgba(255, 255, 255, 0.94)",
           border: "1px solid #cbd5e1",
           borderRadius: "8px",
@@ -2026,9 +2029,9 @@ export default function Terrain3DViewer({
       <div
         style={{
           position: "absolute",
-          bottom: "16px",
+          bottom: "68px",
           right: "16px",
-          zIndex: 90,
+          zIndex: 22,
           background: "rgba(255, 255, 255, 0.94)",
           border: "1px solid #cbd5e1",
           borderRadius: "8px",
