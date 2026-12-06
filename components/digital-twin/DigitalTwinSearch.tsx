@@ -34,13 +34,20 @@ export default function DigitalTwinSearch({
   const [query, setQuery] = useState("");
   const [isOpen, setIsOpen] = useState(false);
 
-  const filtered = query.trim()
-    ? SEARCH_DATABASE.filter(
-        (item) =>
-          item.name.toLowerCase().includes(query.toLowerCase()) ||
-          item.id.toLowerCase().includes(query.toLowerCase()) ||
-          item.subtext.toLowerCase().includes(query.toLowerCase())
-      )
+  const trimmedQuery = query.trim().toLowerCase();
+  const normalizedQuery = trimmedQuery.replace(/[\s_-]+/g, "");
+  const filtered = trimmedQuery
+    ? SEARCH_DATABASE.filter((item) => {
+        const fields = [item.name, item.id, item.subtext];
+        return fields.some((f) => {
+          const lower = f.toLowerCase();
+          return (
+            lower.includes(trimmedQuery) ||
+            (normalizedQuery.length > 0 &&
+              lower.replace(/[\s_-]+/g, "").includes(normalizedQuery))
+          );
+        });
+      })
     : [];
 
   const handleSelect = (item: SearchItem) => {

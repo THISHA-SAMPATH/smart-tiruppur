@@ -1,0 +1,669 @@
+import fs from "node:fs";
+import path from "node:path";
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import {
+  E2EUserRegistry,
+  loginViaUI,
+  type CreatedTestUser,
+} from "./helpers/auth";
+
+if (process.env.RUN_BROWSER_E2E_TESTS !== "1") {
+  throw new Error(
+    "Refusing to run terrain QA E2E suite without RUN_BROWSER_E2E_TESTS=1.",
+  );
+}
+
+const SCREENSHOT_DIR = path.join(process.cwd(), "test-results", "terrain-qa");
+
+interface QaTelemetrySnapshot {
+  webglContextCreations: number;
+  webglInfo: Array<{
+    type: string;
+    vendor: string;
+    renderer: string;
+    version: string;
+    hasLoseContextExt: boolean;
+  }>;
+  activeRafCount: number;
+  rafScheduledTotal: number;
+  rafCancelledTotal: number;
+  observerCreated: number;
+  observerDisconnected: number;
+  activeWindowListeners: Record<string, number>;
+  activeCanvasListeners: Record<string, number>;
+  canvasCount: number;
+  canvasRect: { width: number; height: number } | null;
+}
+
+async function installQaTelemetry(page: Page) {
+  await page.addInitScript(() => {
+    const state = {
+      webglContextCreations: 0,
+      webglInfo: [] as Array<{
+        type: string;
+        vendor: string;
+        renderer: string;
+        version: string;
+        hasLoseContextExt: boolean;
+      }>,
+      loseContextExts: [] as Array<WEBGL_lose_context>,
+      activeRafIds: new Set<number>(),
+      rafScheduledTotal: 0,
+      rafCancelledTotal: 0,
+      observerCreated: 0,
+      observerDisconnected: 0,
+      windowListenerCounts: new Map<string, number>(),
+      canvasListenerCounts: new Map<string, number>(),
+    };
+
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
+      contextId: string,
+      ...args: unknown[]
+    ) {
+      const ctx = (origGetContext as (...a: unknown[]) => RenderingContext | null).apply(
+        this,
+        [contextId, ...args],
+      );
+      if (
+        ctx &&
+        (contextId === "webgl2" ||
+          contextId === "webgl" ||
+          contextId === "experimental-webgl")
+      ) {
+        const gl = ctx as WebGLRenderingContext;
+        const alreadyTracked = (gl as unknown as { __qaTracked?: boolean }).__qaTracked;
+        if (!alreadyTracked) {
+          (gl as unknown as { __qaTracked?: boolean }).__qaTracked = true;
+          state.webglContextCreations += 1;
+          const debugExt = gl.getExtension("WEBGL_debug_renderer_info");
+          const vendor = debugExt
+            ? String(gl.getParameter(debugExt.UNMASKED_VENDOR_WEBGL))
+            : String(gl.getParameter(gl.VENDOR));
+          const renderer = debugExt
+            ? String(gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL))
+            : String(gl.getParameter(gl.RENDERER));
+          const version = String(gl.getParameter(gl.VERSION));
+          const loseExt = gl.getExtension("WEBGL_lose_context");
+          if (loseExt) {
+            state.loseContextExts.push(loseExt);
+          }
+          state.webglInfo.push({
+            type: contextId,
+            vendor,
+            renderer,
+            version,
+            hasLoseContextExt: Boolean(loseExt),
+          });
+        }
+      }
+      return ctx;
+    } as typeof HTMLCanvasElement.prototype.getContext;
+
+    const origRaf = window.requestAnimationFrame.bind(window);
+    const origCancelRaf = window.cancelAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb: FrameRequestCallback): number => {
+      state.rafScheduledTotal += 1;
+      let id = 0;
+      id = origRaf((ts) => {
+        state.activeRafIds.delete(id);
+        cb(ts);
+      });
+      state.activeRafIds.add(id);
+      return id;
+    };
+    window.cancelAnimationFrame = (id: number): void => {
+      if (state.activeRafIds.has(id)) {
+        state.activeRafIds.delete(id);
+      }
+      state.rafCancelledTotal += 1;
+      origCancelRaf(id);
+    };
+
+    const OrigResizeObserver = window.ResizeObserver;
+    window.ResizeObserver = class TrackedResizeObserver extends OrigResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        super(cb);
+        state.observerCreated += 1;
+      }
+      disconnect(): void {
+        state.observerDisconnected += 1;
+        super.disconnect();
+      }
+    };
+
+    const origWinAdd = window.addEventListener.bind(window);
+    const origWinRemove = window.removeEventListener.bind(window);
+    window.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, opts?: boolean | AddEventListenerOptions) => {
+      if (type === "resize" || type === "export-dt-figure") {
+        state.windowListenerCounts.set(type, (state.windowListenerCounts.get(type) ?? 0) + 1);
+      }
+      origWinAdd(type, listener, opts);
+    }) as typeof window.addEventListener;
+    window.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject, opts?: boolean | EventListenerOptions) => {
+      if (type === "resize" || type === "export-dt-figure") {
+        state.windowListenerCounts.set(type, Math.max(0, (state.windowListenerCounts.get(type) ?? 0) - 1));
+      }
+      origWinRemove(type, listener, opts);
+    }) as typeof window.removeEventListener;
+
+    const TRACKED_CANVAS_EVENTS = new Set([
+      "click",
+      "mousemove",
+      "mouseleave",
+      "dblclick",
+      "webglcontextlost",
+      "webglcontextrestored",
+    ]);
+    const origElAdd = HTMLCanvasElement.prototype.addEventListener;
+    const origElRemove = HTMLCanvasElement.prototype.removeEventListener;
+    HTMLCanvasElement.prototype.addEventListener = function (
+      this: HTMLCanvasElement,
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      opts?: boolean | AddEventListenerOptions,
+    ) {
+      if (TRACKED_CANVAS_EVENTS.has(type)) {
+        state.canvasListenerCounts.set(type, (state.canvasListenerCounts.get(type) ?? 0) + 1);
+      }
+      return origElAdd.call(this, type, listener, opts);
+    };
+    HTMLCanvasElement.prototype.removeEventListener = function (
+      this: HTMLCanvasElement,
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      opts?: boolean | EventListenerOptions,
+    ) {
+      if (TRACKED_CANVAS_EVENTS.has(type)) {
+        state.canvasListenerCounts.set(type, Math.max(0, (state.canvasListenerCounts.get(type) ?? 0) - 1));
+      }
+      return origElRemove.call(this, type, listener, opts);
+    };
+
+    (window as unknown as { __qaTelemetry: unknown }).__qaTelemetry = {
+      snapshot(): QaTelemetrySnapshot {
+        const canvases = Array.from(document.querySelectorAll("canvas"));
+        const firstRect = canvases[0]?.getBoundingClientRect();
+        return {
+          webglContextCreations: state.webglContextCreations,
+          webglInfo: [...state.webglInfo],
+          activeRafCount: state.activeRafIds.size,
+          rafScheduledTotal: state.rafScheduledTotal,
+          rafCancelledTotal: state.rafCancelledTotal,
+          observerCreated: state.observerCreated,
+          observerDisconnected: state.observerDisconnected,
+          activeWindowListeners: Object.fromEntries(state.windowListenerCounts),
+          activeCanvasListeners: Object.fromEntries(state.canvasListenerCounts),
+          canvasCount: canvases.length,
+          canvasRect: firstRect ? { width: firstRect.width, height: firstRect.height } : null,
+        };
+      },
+      triggerContextLoss(): boolean {
+        const ext = state.loseContextExts[state.loseContextExts.length - 1];
+        if (!ext) return false;
+        ext.loseContext();
+        return true;
+      },
+      triggerContextRestore(): boolean {
+        const ext = state.loseContextExts[state.loseContextExts.length - 1];
+        if (!ext) return false;
+        ext.restoreContext();
+        return true;
+      },
+    };
+  });
+}
+
+async function readTelemetry(page: Page): Promise<QaTelemetrySnapshot> {
+  return page.evaluate(() => {
+    const api = (window as unknown as { __qaTelemetry: { snapshot: () => QaTelemetrySnapshot } })
+      .__qaTelemetry;
+    return api.snapshot();
+  });
+}
+
+async function openAuthenticatedTerrainPage(
+  browser: Browser,
+  user: CreatedTestUser,
+  viewport = { width: 1440, height: 900 },
+) {
+  const context = await browser.newContext({ viewport, acceptDownloads: true });
+  const page = await context.newPage();
+
+  const consoleErrors: string[] = [];
+  const consoleWarnings: string[] = [];
+  const pageErrors: string[] = [];
+  const failedRequests: string[] = [];
+  const demResponses: Array<{
+    status: number;
+    terrainSourceHeader: string | null;
+    cacheControl: string | null;
+    width?: number;
+    height?: number;
+    minElevation?: number;
+    maxElevation?: number;
+    nodataCount?: number;
+    sourceType?: string;
+  }> = [];
+  const apiErrors: Array<{ url: string; status: number }> = [];
+
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+    else if (msg.type() === "warning") consoleWarnings.push(msg.text());
+  });
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("requestfailed", (req) =>
+    failedRequests.push(`${req.method()} ${req.url()}: ${req.failure()?.errorText || "failed"}`),
+  );
+  page.on("response", async (res) => {
+    const url = res.url();
+    if (url.includes("/api/terrain/dem")) {
+      const entry: (typeof demResponses)[number] = {
+        status: res.status(),
+        terrainSourceHeader: res.headers()["x-terrain-source"] ?? null,
+        cacheControl: res.headers()["cache-control"] ?? null,
+      };
+      if (res.status() === 200) {
+        try {
+          const json = await res.json();
+          entry.width = json.width;
+          entry.height = json.height;
+          entry.minElevation = json.minElevation;
+          entry.maxElevation = json.maxElevation;
+          entry.nodataCount = json.metadata?.nodataCount;
+          entry.sourceType = json.sourceType;
+        } catch {
+          // ignore parse error in observer
+        }
+      }
+      demResponses.push(entry);
+    } else if (
+      url.includes("/api/") &&
+      res.status() >= 400 &&
+      !url.includes("/api/auth/me") &&
+      !url.includes("/api/groundwater/")
+    ) {
+      apiErrors.push({ url, status: res.status() });
+    }
+  });
+
+  await installQaTelemetry(page);
+  await loginViaUI(page, { email: user.email, password: user.password }, /\/regulator$/);
+  // Reset observers accumulated during pre-login /auth/me & /regulator route transitions
+  consoleErrors.length = 0;
+  pageErrors.length = 0;
+  failedRequests.length = 0;
+  apiErrors.length = 0;
+  const terrainConsoleErrors: string[] = [];
+  const terrainFailedRequests: string[] = [];
+  page.on("requestfailed", (req) => {
+    const reqUrl = req.url();
+    const errText = req.failure()?.errorText || "failed";
+    if (reqUrl.startsWith("http://localhost:") && errText !== "net::ERR_ABORTED") {
+      terrainFailedRequests.push(`${req.method()} ${reqUrl}: ${errText}`);
+    }
+  });
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      const txt = msg.text();
+      // Ignore pre-existing unconfigured external groundwater 503 or missing favicon 404; capture all other errors strictly
+      if (!/status of 404|status of 503/i.test(txt)) {
+        terrainConsoleErrors.push(txt);
+      }
+    }
+  });
+  await page.goto("/terrain", { waitUntil: "domcontentloaded" });
+
+  await expect(page.locator("canvas")).toHaveCount(1, { timeout: 25_000 });
+  await expect(page.getByText("Loading Tiruppur map…")).toHaveCount(0, { timeout: 25_000 });
+  await page.waitForTimeout(700);
+
+  return {
+    context,
+    page,
+    consoleErrors: terrainConsoleErrors,
+    allConsoleErrors: consoleErrors,
+    consoleWarnings,
+    pageErrors,
+    failedRequests: terrainFailedRequests,
+    demResponses,
+    apiErrors,
+  };
+}
+
+test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain", () => {
+  test.setTimeout(120_000);
+  const registry = new E2EUserRegistry("p3a2e_terrain");
+  let regulatorUser: CreatedTestUser;
+
+  test.beforeAll(async () => {
+    fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+    await registry.verifyTargetDatabase();
+    regulatorUser = await registry.createUser({
+      role: "REGULATOR",
+      namePrefix: "E2E3ATerrainReg",
+      organization: "E2E 3A.2E QA",
+    });
+  });
+
+  test.beforeEach(async () => {
+    await registry.resetTestAuthMeRateLimit();
+    await registry.resetTestLoginIpRateLimit();
+  });
+
+  test.afterAll(async () => {
+    await registry.resetTestLoginIpRateLimit();
+    await registry.cleanup();
+  });
+
+  test("1. Loads real Copernicus DEM, renders non-blank WebGL terrain, shows DSM provenance, and captures screenshots", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser);
+    try {
+      const { page, demResponses, consoleErrors, pageErrors, failedRequests, apiErrors } = session;
+
+      // Verify /api/terrain/dem response and single fetch
+      expect(demResponses.length).toBe(1);
+      expect(demResponses[0].status).toBe(200);
+      expect(demResponses[0].terrainSourceHeader).toBe("COPERNICUS_GLO30_DSM");
+      expect(demResponses[0].sourceType).toBe("REAL");
+      expect(demResponses[0].width).toBe(565);
+      expect(demResponses[0].height).toBe(457);
+      expect(demResponses[0].minElevation).toBe(216.81);
+      expect(demResponses[0].maxElevation).toBe(521.99);
+      expect(demResponses[0].nodataCount).toBe(0);
+
+      // Verify WebGL context & rendered non-uniform pixel content
+      const telemetry = await readTelemetry(page);
+      expect(telemetry.webglContextCreations).toBe(1);
+      expect(telemetry.webglInfo.length).toBe(1);
+      expect(telemetry.canvasCount).toBe(1);
+      expect(telemetry.canvasRect && telemetry.canvasRect.width).toBeGreaterThan(800);
+      expect(telemetry.canvasRect && telemetry.canvasRect.height).toBeGreaterThan(500);
+      console.log("[QA WebGL Info]", JSON.stringify(telemetry.webglInfo[0]));
+
+      // Verify UI displays Copernicus GLO-30 DSM labels (not procedural fallback)
+      await expect(page.locator("body")).toContainText(/Copernicus GLO-30 DSM/i);
+      await expect(page.locator("body")).toContainText(/GLO-30 DSM/);
+
+      // Check Provenance Drawer text for DSM vs DTM disclosure
+      await page.getByRole("button", { name: "Data Provenance" }).click();
+      const provDetails = page.locator("details", { hasText: "DATA & MODEL PROVENANCE" });
+      await provDetails.locator("summary").click();
+      await expect(provDetails).toContainText(/Copernicus DEM GLO-30/i);
+      await expect(provDetails).toContainText(/not a bare-earth DTM/i);
+      await page.getByRole("button", { name: "View Layers" }).click();
+
+      // Verify canvas pixels show varied rendered tones (terrain + city features, not blank)
+      const pixelSample = await page.evaluate(() => {
+        const canvas = document.querySelector("canvas") as HTMLCanvasElement | null;
+        if (!canvas) return null;
+        const probe = document.createElement("canvas");
+        probe.width = 160;
+        probe.height = 90;
+        const ctx = probe.getContext("2d");
+        if (!ctx) return null;
+        ctx.drawImage(canvas, 0, 0, probe.width, probe.height);
+        const data = ctx.getImageData(0, 0, probe.width, probe.height).data;
+        const uniqueBuckets = new Set<string>();
+        for (let i = 0; i < data.length; i += 16) {
+          uniqueBuckets.add(`${data[i] >> 4},${data[i + 1] >> 4},${data[i + 2] >> 4}`);
+        }
+        return { uniqueColorBuckets: uniqueBuckets.size };
+      });
+      expect(pixelSample).not.toBeNull();
+      expect(pixelSample!.uniqueColorBuckets).toBeGreaterThan(6);
+
+      await page.screenshot({
+        path: path.join(SCREENSHOT_DIR, "terrain-qa-initial-25d.png"),
+        fullPage: false,
+      });
+
+      // Switch to 3D and Urban Core close-up preset
+      await page.getByRole("button", { name: "3D", exact: true }).click();
+      await page.getByRole("button", { name: "Urban Core" }).click();
+      await page.waitForTimeout(900);
+      await page.screenshot({
+        path: path.join(SCREENSHOT_DIR, "terrain-qa-urban-closeup.png"),
+        fullPage: false,
+      });
+
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+      expect(failedRequests).toEqual([]);
+      expect(apiErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
+
+  test("2. Verifies Phase 3A.2D renderer lifecycle across toggles, resizes, and repeated TABLE<->3D unmount/remount", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser);
+    try {
+      const { page, demResponses, consoleErrors, pageErrors } = session;
+
+      const t0 = await readTelemetry(page);
+      expect(t0.webglContextCreations).toBe(1);
+      expect(t0.activeRafCount).toBe(1);
+      expect(t0.observerCreated - t0.observerDisconnected).toBe(1);
+
+      // Toggle layers, lighting presets, and guided tasks -> ZERO new WebGL contexts or observers
+      await page.getByLabel("Urban Fabric (OSM Buildings)").click();
+      await page.getByLabel("Urban Fabric (OSM Buildings)").click();
+      await page.getByLabel("GIS Contour Lines").click();
+      await page.getByLabel("GIS Contour Lines").click();
+      const layerPanelBox = await page.getByRole("region", { name: "Layers and Analysis Panel" }).boundingBox();
+      const footerBox = await page.getByRole("region", { name: "Telemetry and Controls Strip" }).boundingBox();
+      expect(layerPanelBox).not.toBeNull();
+      expect(footerBox).not.toBeNull();
+      expect(layerPanelBox!.y + layerPanelBox!.height).toBeLessThanOrEqual(footerBox!.y + 1);
+      const duskBtn = page.getByRole("button", { name: /Dusk/i });
+      await duskBtn.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
+      // Confirm LayerPanel lighting button remains cleanly above .dt-footer-strip and clickable without footer overlap
+      const duskBox = await duskBtn.boundingBox();
+      expect(duskBox).not.toBeNull();
+      expect(duskBox!.y + duskBox!.height).toBeLessThanOrEqual(footerBox!.y + 1);
+      await duskBtn.click();
+      await page.getByRole("button", { name: /Night/i }).click();
+      await page.getByRole("button", { name: /Day/i }).click();
+      await page.getByRole("button", { name: "Flood", exact: true }).click();
+      await page.getByRole("button", { name: "Scenario", exact: true }).first().click();
+      await page.getByRole("button", { name: "Explore", exact: true }).click();
+      await page.waitForTimeout(300);
+
+      // Viewport resizes -> ZERO new WebGL contexts or ResizeObservers
+      await page.setViewportSize({ width: 1200, height: 720 });
+      await page.waitForTimeout(200);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForTimeout(200);
+
+      const tAfterToggles = await readTelemetry(page);
+      expect(tAfterToggles.webglContextCreations).toBe(1);
+      expect(tAfterToggles.activeRafCount).toBe(1);
+      expect(tAfterToggles.observerCreated).toBe(t0.observerCreated);
+      expect(tAfterToggles.observerDisconnected).toBe(0);
+      expect(tAfterToggles.canvasCount).toBe(1);
+      expect(demResponses.length).toBe(1);
+
+      // Repeated mount/unmount cycle via Table <-> 3D <-> Table <-> 2.5D
+      for (const targetMode of ["3D", "2.5D"] as const) {
+        await page.getByRole("button", { name: "Table", exact: true }).click();
+        await expect(page.locator("canvas")).toHaveCount(0);
+        await page.waitForTimeout(150);
+
+        const tUnmounted = await readTelemetry(page);
+        expect(tUnmounted.canvasCount).toBe(0);
+        expect(tUnmounted.activeRafCount).toBe(0);
+        expect(tUnmounted.observerDisconnected).toBe(tUnmounted.observerCreated);
+        for (const [evt, count] of Object.entries(tUnmounted.activeWindowListeners)) {
+          expect(count, `Leaked window listener ${evt} on unmount`).toBe(0);
+        }
+        for (const [evt, count] of Object.entries(tUnmounted.activeCanvasListeners)) {
+          expect(count, `Leaked canvas listener ${evt} on unmount`).toBe(0);
+        }
+
+        await page.getByRole("button", { name: targetMode, exact: true }).click();
+        await expect(page.locator("canvas")).toHaveCount(1, { timeout: 15_000 });
+        await page.waitForTimeout(400);
+
+        const tRemounted = await readTelemetry(page);
+        expect(tRemounted.canvasCount).toBe(1);
+        expect(tRemounted.activeRafCount).toBe(1);
+        expect(tRemounted.observerCreated - tRemounted.observerDisconnected).toBe(1);
+      }
+
+      // Module-level client DEM cache prevented re-fetching /api/terrain/dem across remounts
+      expect(demResponses.length).toBe(1);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
+
+  test("3. Exercises camera orbit/zoom, click terrain inspection, Trace mode, Figure export, and mobile responsiveness", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser);
+    try {
+      const { page, consoleErrors, pageErrors } = session;
+      const canvas = page.locator("canvas").first();
+      const box = await canvas.boundingBox();
+      assertBox: {
+        expect(box).not.toBeNull();
+        break assertBox;
+      }
+
+      // Close left LayerPanel temporarily so bare terrain center is unobstructed for click/orbit tests
+      await page.getByRole("button", { name: "Close Layer Panel" }).click();
+
+      // Orbit drag & zoom wheel + hover sweeps
+      const cx = box!.x + box!.width * 0.58;
+      const cy = box!.y + box!.height * 0.56;
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      await page.mouse.move(cx + 65, cy - 30, { steps: 6 });
+      await page.mouse.up();
+      await page.mouse.wheel(0, -180);
+      await page.waitForTimeout(250);
+
+      // Click bare terrain (avoid center cluster/markers by targeting SE / open ground)
+      const terrainClickPoints = [
+        { x: box!.x + box!.width * 0.72, y: box!.y + box!.height * 0.72 },
+        { x: box!.x + box!.width * 0.65, y: box!.y + box!.height * 0.68 },
+        { x: box!.x + box!.width * 0.42, y: box!.y + box!.height * 0.75 },
+      ];
+      let inspectedTerrain = false;
+      for (const pt of terrainClickPoints) {
+        await page.mouse.click(pt.x, pt.y);
+        await page.waitForTimeout(200);
+        const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+        if ((await inspector.count()) > 0) {
+          const text = await inspector.innerText();
+          if (text.includes("Copernicus GLO-30 DSM")) {
+            inspectedTerrain = true;
+            expect(text).toMatch(/ELEVATION \(m ASL\)/i);
+            expect(text).toMatch(/\b\d{3}\s*m\b/);
+            expect(text).toMatch(/not bare-earth DTM/i);
+            await page.getByRole("button", { name: /Technical Details & Provenance/i }).click();
+            await expect(inspector).toContainText(/COPERNICUS|OPEN_DATA/i);
+            await page.screenshot({
+              path: path.join(SCREENSHOT_DIR, "terrain-qa-inspector-dsm.png"),
+              fullPage: false,
+            });
+            await page.getByRole("button", { name: "Close Inspector" }).click();
+            break;
+          }
+          await page.getByRole("button", { name: "Close Inspector" }).click();
+        }
+      }
+      expect(inspectedTerrain).toBe(true);
+
+      // Search & Trace mode
+      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      await searchBox.fill("Unit 007");
+      await page.getByText("Angeripalayam Processing 007").first().click();
+      await page.waitForTimeout(250);
+
+      await page.getByRole("button", { name: "Trace", exact: true }).click();
+      await expect(page.getByText("TRACE POLLUTION", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Exit Task Focus Mode (Esc)" }).click();
+      await expect(page.getByText("TRACE POLLUTION", { exact: true })).toHaveCount(0);
+
+      // Figure PNG Export button
+      const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        page.getByRole("button", { name: "Download Figure PNG" }).click(),
+      ]);
+      expect(download.suggestedFilename()).toMatch(/^Tiruppur_Digital_Twin_Figure_.*\.png$/);
+
+      // Mobile viewport responsiveness check
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(450);
+      await expect(page.locator("canvas")).toHaveCount(1);
+      const mobileTelemetry = await readTelemetry(page);
+      expect(mobileTelemetry.webglContextCreations).toBe(1);
+      expect(mobileTelemetry.activeRafCount).toBe(1);
+      await page.screenshot({
+        path: path.join(SCREENSHOT_DIR, "terrain-qa-mobile.png"),
+        fullPage: false,
+      });
+
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
+
+  test("4. Exercises WebGL context loss and restoration cleanly without duplicating loops or canvases", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser);
+    try {
+      const { page, consoleErrors, pageErrors } = session;
+
+      const beforeLoss = await readTelemetry(page);
+      expect(beforeLoss.webglInfo[0]?.hasLoseContextExt).toBe(true);
+      expect(beforeLoss.activeRafCount).toBe(1);
+
+      const lost = await page.evaluate(() => {
+        const api = (window as unknown as { __qaTelemetry: { triggerContextLoss: () => boolean } })
+          .__qaTelemetry;
+        return api.triggerContextLoss();
+      });
+      expect(lost).toBe(true);
+      await page.waitForTimeout(300);
+
+      const duringLoss = await readTelemetry(page);
+      expect(duringLoss.canvasCount).toBe(1);
+      expect(duringLoss.activeRafCount).toBe(0);
+
+      const restored = await page.evaluate(() => {
+        const api = (window as unknown as { __qaTelemetry: { triggerContextRestore: () => boolean } })
+          .__qaTelemetry;
+        return api.triggerContextRestore();
+      });
+      expect(restored).toBe(true);
+      await page.waitForTimeout(400);
+
+      const afterRestore = await readTelemetry(page);
+      expect(afterRestore.canvasCount).toBe(1);
+      expect(afterRestore.webglContextCreations).toBe(1);
+      expect(afterRestore.activeRafCount).toBe(1);
+
+      expect(pageErrors).toEqual([]);
+      // Three.js / Chromium emits a benign WebGL context-lost console warning when WEBGL_lose_context triggers
+      const nonContextLossErrors = consoleErrors.filter(
+        (msg) => !/Context Lost|webglcontextlost/i.test(msg),
+      );
+      expect(nonContextLossErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
+});

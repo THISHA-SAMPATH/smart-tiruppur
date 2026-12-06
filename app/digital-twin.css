@@ -195,7 +195,7 @@
   top: 68px;
   left: 68px;
   width: 320px;
-  max-height: calc(100vh - 56px - 52px - 32px);
+  max-height: calc(100vh - 240px);
   background: rgba(255, 255, 255, 0.96);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
@@ -217,7 +217,7 @@
   top: 68px;
   right: 16px;
   width: 360px;
-  max-height: calc(100vh - 56px - 52px - 32px);
+  max-height: calc(100vh - 240px);
   background: rgba(255, 255, 255, 0.96);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
