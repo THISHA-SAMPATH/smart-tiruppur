@@ -19,6 +19,7 @@ const OFFLINE_SUITES = [
   "tests/digital-twin-projection.test.ts",
   "tests/dem-acquisition-validation.test.ts",
   "tests/dem-renderer-integration.test.ts",
+  "tests/renderer-lifecycle.test.ts",
 ];
 
 const POSTGRES_SUITES = ["tests/postgres-integration.test.ts"];
