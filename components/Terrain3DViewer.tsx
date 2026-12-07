@@ -20,10 +20,16 @@ import {
   VIEW_MODE_25D_HEIGHT_SCALE,
   VIEW_MODE_3D_HEIGHT_SCALE,
 } from "@/lib/digital-twin/urban";
-import { buildIndustrialLayer } from "@/lib/digital-twin/industrial";
+import {
+  applyIndustrialTraceHighlight,
+  buildIndustrialLayer,
+  resolveIndustrialUnitHit,
+  resolveOutfallHit,
+} from "@/lib/digital-twin/industrial";
 import {
   buildSensorLayer,
   parseTNPCBStationsJson,
+  resolveStationHit,
   sampleGroundedWorldPosition,
   type TNPCBStationMetadata,
 } from "@/lib/digital-twin/sensors";
@@ -686,21 +692,12 @@ export default function Terrain3DViewer({
       setSubtreeMaterialOpacity(buildingsGroupRef.current, { transparent: true, opacity: 0.12 });
       setSubtreeMaterialOpacity(roadsGroupRef.current, { transparent: true, opacity: 0.14 });
 
-      let activeUnitPos: THREE.Vector3 | null = null;
-
-      // 2. Highlight target unit
-      unitsGroupRef.current.children.forEach((child) => {
-        const uData = child.children.find((c) => c.userData?.type === "unit")?.userData?.data;
-        if (uData?.unit?.unit_id === selectedUnitId) {
-          child.scale.set(1.4, 1.4, 1.4);
-          activeUnitPos = child.position.clone();
-          // Smooth camera focus on source
-          targetCamPosRef.current = new THREE.Vector3(child.position.x + 12, child.position.y + 14, child.position.z + 16);
-          targetLookAtRef.current = new THREE.Vector3(child.position.x, child.position.y, child.position.z);
-        } else {
-          child.scale.set(0.65, 0.65, 0.65);
-        }
-      });
+      // 2. Highlight target unit via single-allocation InstancedMesh matrix update
+      const activeUnitPos = applyIndustrialTraceHighlight(unitsGroupRef.current, selectedUnitId);
+      if (activeUnitPos) {
+        targetCamPosRef.current = new THREE.Vector3(activeUnitPos.x + 12, activeUnitPos.y + 14, activeUnitPos.z + 16);
+        targetLookAtRef.current = new THREE.Vector3(activeUnitPos.x, activeUnitPos.y, activeUnitPos.z);
+      }
 
       // 3. Highlight Noyyal River route downstream from outfall along active curve
       if (riverCurveRef.current) {
@@ -739,9 +736,7 @@ export default function Terrain3DViewer({
         }
       });
 
-      unitsGroupRef.current.children.forEach((child) => {
-        child.scale.set(1, 1, 1);
-      });
+      applyIndustrialTraceHighlight(unitsGroupRef.current, null);
     }
   }, [interactionMode, selectedNode]);
 
@@ -1064,9 +1059,10 @@ export default function Terrain3DViewer({
     dischargePathsGroupRef.current.add(industrialRes.dischargePathsGroup);
     const sourceTransport = buildSimulatedSourceTransport(industrialRes.outfallConnections);
     pollutionPlumeGroupRef.current.add(sourceTransport.group);
+    const sourceTransportInstancedMesh = sourceTransport.instancedMesh;
     const simulatedTransportParticles: SimulatedTransportParticle[] = sourceTransport.particles;
 
-    // 5a. Real TNPCB station metadata locations (single grounded marker per in-canvas station;
+    // 5a. Real TNPCB station metadata locations (batched <=3 InstancedMeshes;
     // out-of-canvas Orathapalayam excluded cleanly without clamping)
     const sensorRes = buildSensorLayer(
       { ...builderCtx, activeWaterwayCurve: hydroRes.riverCurve },
@@ -1087,13 +1083,11 @@ export default function Terrain3DViewer({
     sensorRes.sourceSensorLinks.forEach((link) => {
       if (link.downstream) downstreamCountByOutfall.set(link.outfallId, (downstreamCountByOutfall.get(link.outfallId) || 0) + 1);
     });
-    dischargePathsGroupRef.current.traverse((object) => {
-      if (object.userData?.type !== "outfall") return;
-      object.userData.data.downstreamSensorCount = downstreamCountByOutfall.get(object.userData.data.outfall.outfall_id) || 0;
+    industrialRes.outfallInstances.forEach((rec) => {
+      rec.downstreamSensorCount = downstreamCountByOutfall.get(rec.outfall.outfall_id) || 0;
     });
-    unitsGroupRef.current.traverse((object) => {
-      if (object.userData?.type !== "unit") return;
-      object.userData.data.downstreamSensorCount = downstreamCountByOutfall.get(object.userData.data.outfall.outfall_id) || 0;
+    industrialRes.unitInstances.forEach((rec) => {
+      rec.downstreamSensorCount = downstreamCountByOutfall.get(rec.outfall.outfall_id) || 0;
     });
 
     // 6. Utility Infrastructure Builder
@@ -1118,39 +1112,78 @@ export default function Terrain3DViewer({
     scene.add(floodMesh);
     floodMeshRef.current = floodMesh;
 
-    // 10. Groundwater FIRKA Zones - Grounded Flat Planar Fill with Perimeter-only Outline
+    // 10. Groundwater FIRKA Zones - Batched into 2 draw calls (1 InstancedMesh + 1 LineSegments)
     groundwaterGroupRef.current.clear();
-    GROUNDWATER_FIRKAS_GEO.forEach((firka) => {
-      const groundPos = sampleGroundedWorldPosition(firka.lat, firka.lon, builderCtx, 0.03);
-      if (!groundPos.available) return;
+    const firkaEntries = GROUNDWATER_FIRKAS_GEO.map((firka) => ({
+      firka,
+      groundPos: sampleGroundedWorldPosition(firka.lat, firka.lon, builderCtx, 0.03),
+    })).filter((entry) => entry.groundPos.available);
+
+    if (firkaEntries.length > 0) {
       const firkaRadius = 5.5;
       const fillGeo = new THREE.RingGeometry(0, firkaRadius, 64);
       fillGeo.rotateX(-Math.PI / 2);
+      const fillMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.06,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const firkaRecords = firkaEntries.map((e) => e.firka);
+      const firkaBatch = new THREE.InstancedMesh(fillGeo, fillMat, firkaEntries.length);
+      firkaBatch.name = "Groundwater_Firkas_Batch";
+      firkaBatch.frustumCulled = false;
+      firkaBatch.userData = {
+        type: "groundwater",
+        isInstancedGroundwater: true,
+        firkaRecords,
+      };
 
-      const firkaMesh = new THREE.Mesh(
-        fillGeo,
-        new THREE.MeshBasicMaterial({ color: firka.color, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false })
-      );
-      firkaMesh.position.copy(groundPos.position);
-
-      // Perimeter-only outline ring
-      const ringPts: THREE.Vector3[] = [];
+      const firkaDummy = new THREE.Object3D();
+      const firkaCol = new THREE.Color();
+      const outlinePositions: number[] = [];
       const numSegs = 64;
-      for (let s = 0; s <= numSegs; s++) {
-        const theta = (s / numSegs) * Math.PI * 2;
-        ringPts.push(new THREE.Vector3(firkaRadius * Math.cos(theta), 0.02, firkaRadius * Math.sin(theta)));
-      }
-      const outlineGeo = new THREE.BufferGeometry().setFromPoints(ringPts);
-      const hairlineOutline = new THREE.LineLoop(
-        outlineGeo,
-        new THREE.LineBasicMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.85 })
-      );
-      firkaMesh.add(hairlineOutline);
 
-      firkaMesh.userData = { type: "groundwater", data: firka };
-      interactiveObjectsRef.current.push(firkaMesh);
-      groundwaterGroupRef.current.add(firkaMesh);
-    });
+      firkaEntries.forEach(({ firka, groundPos }, idx) => {
+        firkaDummy.position.copy(groundPos.position);
+        firkaDummy.scale.set(1, 1, 1);
+        firkaDummy.updateMatrix();
+        firkaBatch.setMatrixAt(idx, firkaDummy.matrix);
+        firkaCol.setHex(firka.color);
+        firkaBatch.setColorAt(idx, firkaCol);
+
+        for (let s = 0; s < numSegs; s++) {
+          const t0 = (s / numSegs) * Math.PI * 2;
+          const t1 = ((s + 1) / numSegs) * Math.PI * 2;
+          outlinePositions.push(
+            groundPos.position.x + firkaRadius * Math.cos(t0),
+            groundPos.position.y + 0.02,
+            groundPos.position.z + firkaRadius * Math.sin(t0),
+            groundPos.position.x + firkaRadius * Math.cos(t1),
+            groundPos.position.y + 0.02,
+            groundPos.position.z + firkaRadius * Math.sin(t1),
+          );
+        }
+      });
+      firkaBatch.instanceMatrix.needsUpdate = true;
+      if (firkaBatch.instanceColor) firkaBatch.instanceColor.needsUpdate = true;
+      firkaBatch.computeBoundingSphere();
+
+      groundwaterGroupRef.current.add(firkaBatch);
+      interactiveObjectsRef.current.push(firkaBatch);
+
+      if (outlinePositions.length >= 6) {
+        const outlineGeo = new THREE.BufferGeometry();
+        outlineGeo.setAttribute("position", new THREE.Float32BufferAttribute(outlinePositions, 3));
+        const outlineLines = new THREE.LineSegments(
+          outlineGeo,
+          new THREE.LineBasicMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.85 }),
+        );
+        outlineLines.name = "Groundwater_Firkas_Outlines_Batch";
+        groundwaterGroupRef.current.add(outlineLines);
+      }
+    }
 
     // 11. Low-Zoom Simulated Industrial Cluster Marker (visible only when simulated units enabled & zoomed out)
     clusterGroupRef.current.clear();
@@ -1202,13 +1235,9 @@ export default function Terrain3DViewer({
     clickTargetsRef.current = partitionedTargets.clickTargets;
     hoverTargetsRef.current = partitionedTargets.hoverTargets;
 
-    // Pre-collect animated pulse ring meshes once so animate() never traverses sensorsGroup each frame.
-    const sensorPulseRings: THREE.Mesh[] = [];
-    sensorsGroupRef.current.traverse((child) => {
-      if (child.name === "Sensor_Pulse_Ring" && child instanceof THREE.Mesh) {
-        sensorPulseRings.push(child);
-      }
-    });
+    // Cached pulse ring InstancedMesh and anchor positions (no scene traversal per frame)
+    const sensorPulseRingBatch = sensorRes.pulseRingMesh;
+    const sensorPulseRingAnchors = sensorRes.pulseRingPositions;
 
     // Raycasting Click & Hover Listeners
     const raycaster = new THREE.Raycaster();
@@ -1248,62 +1277,76 @@ export default function Terrain3DViewer({
             raw: uData.data,
           });
         } else if (uData.type === "sensor") {
-          const station = uData.data;
-          selectNode({
-            id: station.station_id || station.sensor_id,
-            name: station.station_name || station.name,
-            type: "sensor",
-            designation: `${station.designation} · ${station.monitoring_agency || "TNPCB"}`,
-            latitude: station.latitude ?? station.lat,
-            longitude: station.longitude ?? station.lon,
-            elevationMeters: station.groundElevationMeters ?? undefined,
-            status: station.measurementsAvailable ? "OBSERVED" : "UNAVAILABLE",
-            isSimulated: false,
-            raw: station,
-          });
+          const station = resolveStationHit(hit.object, hit.instanceId);
+          if (station) {
+            selectNode({
+              id: station.station_id || station.sensor_id,
+              name: station.station_name || station.name,
+              type: "sensor",
+              designation: `${station.designation} · ${station.monitoring_agency || "TNPCB"}`,
+              latitude: station.latitude ?? station.lat,
+              longitude: station.longitude ?? station.lon,
+              elevationMeters: station.groundElevationMeters ?? undefined,
+              status: station.measurementsAvailable ? "OBSERVED" : "UNAVAILABLE",
+              isSimulated: false,
+              raw: station,
+            });
+          }
         } else if (uData.type === "unit") {
-          const { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount, groundElevationMeters } = uData.data;
-          selectNode({
-            id: unit.unit_id,
-            name: `${unit.name} (Simulated Demo)`,
-            type: "unit",
-            designation: `${unit.type} · Simulated Demonstration`,
-            latitude: unit.lat,
-            longitude: unit.lon,
-            elevationMeters: groundElevationMeters ?? undefined,
-            status: unit.status,
-            statusSymbol: unit.symbol,
-            reusePercent: unit.reuse,
-            flowRate: unit.flow,
-            confidence: unit.confidence,
-            isSimulated: true,
-            raw: { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount },
-          });
+          const unitData = resolveIndustrialUnitHit(hit.object, hit.instanceId);
+          if (unitData) {
+            const { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount, groundElevationMeters } = unitData;
+            selectNode({
+              id: unit.unit_id,
+              name: `${unit.name} (Simulated Demo)`,
+              type: "unit",
+              designation: `${unit.type} · Simulated Demonstration`,
+              latitude: unit.lat,
+              longitude: unit.lon,
+              elevationMeters: groundElevationMeters ?? undefined,
+              status: unit.status,
+              statusSymbol: unit.symbol,
+              reusePercent: unit.reuse,
+              flowRate: unit.flow,
+              confidence: unit.confidence,
+              isSimulated: true,
+              raw: { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount },
+            });
+          }
         } else if (uData.type === "outfall") {
-          const { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount } = uData.data;
-          selectNode({
-            id: outfall.outfall_id,
-            name: `${outfall.outfall_id} — Simulated Discharge Path`,
-            type: "outfall",
-            designation: connectionLabel || "SIMULATED DISCHARGE PATH",
-            status: "SIMULATED",
-            latitude: outfall.lat,
-            longitude: outfall.lon,
-            confidence: outfall.confidence,
-            isSimulated: true,
-            raw: { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount },
-          });
+          const outfallData = resolveOutfallHit(hit.object, hit.instanceId, hit.index);
+          if (outfallData) {
+            const { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount } = outfallData;
+            selectNode({
+              id: outfall.outfall_id,
+              name: `${outfall.outfall_id} — Simulated Discharge Path`,
+              type: "outfall",
+              designation: connectionLabel || "SIMULATED DISCHARGE PATH",
+              status: "SIMULATED",
+              latitude: outfall.lat,
+              longitude: outfall.lon,
+              confidence: outfall.confidence,
+              isSimulated: true,
+              raw: { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount },
+            });
+          }
         } else if (uData.type === "groundwater") {
-          selectNode({
-            id: uData.data.id,
-            name: uData.data.name,
-            type: "groundwater",
-            designation: `Extraction Ratio: ${uData.data.draftRatio}`,
-            status: uData.data.category.toUpperCase(),
-            latitude: uData.data.lat,
-            longitude: uData.data.lon,
-            raw: uData.data,
-          });
+          const firka =
+            Array.isArray(uData.firkaRecords) && typeof hit.instanceId === "number"
+              ? uData.firkaRecords[hit.instanceId]
+              : uData.data;
+          if (firka) {
+            selectNode({
+              id: firka.id,
+              name: firka.name,
+              type: "groundwater",
+              designation: `Extraction Ratio: ${firka.draftRatio}`,
+              status: firka.category.toUpperCase(),
+              latitude: firka.lat,
+              longitude: firka.lon,
+              raw: firka,
+            });
+          }
         } else if (uData.type === "steri_risk") {
           if (hit.point) {
             targetCamPosRef.current = new THREE.Vector3(hit.point.x + 10, hit.point.y + 12, hit.point.z + 14);
@@ -1517,12 +1560,14 @@ export default function Terrain3DViewer({
           let badgeType: SourceType = "SIMULATED";
 
           if (uData.type === "sensor") {
-            const st = uData.data;
-            name = st.station_name || st.name;
-            value = st.measurementsAvailable
-              ? `TNPCB Station · Readings present`
-              : `TNPCB Station Metadata · Measurements unavailable`;
-            badgeType = "HISTORICAL";
+            const st = resolveStationHit(hit.object, hit.instanceId);
+            if (st) {
+              name = st.station_name || st.name;
+              value = st.measurementsAvailable
+                ? `TNPCB Station · Readings present`
+                : `TNPCB Station Metadata · Measurements unavailable`;
+              badgeType = "HISTORICAL";
+            }
           } else if (uData.type === "hydrology") {
             const batchedHydro = uData.isBatchedHydrology
               ? resolveHydrologyHitByFaceIndex(hit.object, hit.faceIndex)
@@ -1538,21 +1583,33 @@ export default function Terrain3DViewer({
             value = uData.data.label;
             badgeType = "SIMULATED";
           } else if (uData.type === "unit") {
-            name = `${uData.data.unit.name} (Simulated Demo)`;
-            value = `Simulated Demo · ${uData.data.unit.reuse}% reuse · ${uData.data.unit.flow} L/s`;
-            badgeType = "SIMULATED";
+            const unitData = resolveIndustrialUnitHit(hit.object, hit.instanceId);
+            if (unitData) {
+              name = `${unitData.unit.name} (Simulated Demo)`;
+              value = `Simulated Demo · ${unitData.unit.reuse}% reuse · ${unitData.unit.flow} L/s`;
+              badgeType = "SIMULATED";
+            }
           } else if (uData.type === "outfall") {
-            name = `${uData.data.outfall.outfall_id} (Simulated Outfall)`;
-            value = "Simulated Discharge Path (Modelled placeholder)";
-            badgeType = "SIMULATED";
+            const outfallData = resolveOutfallHit(hit.object, hit.instanceId, hit.index);
+            if (outfallData) {
+              name = `${outfallData.outfall.outfall_id} (Simulated Outfall)`;
+              value = "Simulated Discharge Path (Modelled placeholder)";
+              badgeType = "SIMULATED";
+            }
           } else if (uData.type === "steri_risk") {
             name = uData.data.name;
             value = `STERI Score: ${uData.data.steriScore?.toFixed(3)} (${uData.data.riskCategory})`;
             badgeType = "MODELLED";
           } else if (uData.type === "groundwater") {
-            name = uData.data.name;
-            value = `Draft Ratio: ${uData.data.draftRatio} (${uData.data.category})`;
-            badgeType = "HISTORICAL";
+            const firka =
+              Array.isArray(uData.firkaRecords) && typeof hit.instanceId === "number"
+                ? uData.firkaRecords[hit.instanceId]
+                : uData.data;
+            if (firka) {
+              name = firka.name;
+              value = `Draft Ratio: ${firka.draftRatio} (${firka.category})`;
+              badgeType = "HISTORICAL";
+            }
           } else if (uData.type === "road") {
             const batchedMeta = uData.isBatchedRoad
               ? resolveRoadHitByFaceIndex(hit.object, hit.faceIndex)
@@ -1655,11 +1712,13 @@ export default function Terrain3DViewer({
       });
     }
 
-    // Pre-allocated scratch vectors to prevent per-frame heap allocations in animate()
+    // Pre-allocated scratch vectors & matrices to prevent per-frame heap allocations in animate()
     const flowPos = new THREE.Vector3();
     const flowTangent = new THREE.Vector3();
     const flowLookTarget = new THREE.Vector3();
     const transportPos = new THREE.Vector3();
+    const transportMatrix = new THREE.Matrix4();
+    const pulseDummy = new THREE.Object3D();
 
     let animId: number | null = null;
     let contextLost = false;
@@ -1711,33 +1770,38 @@ export default function Terrain3DViewer({
           arrow.lookAt(flowLookTarget);
         }
 
-        // SIMULATED SOURCE-TO-RIVER TRANSPORT VISUALIZATION
-        if (activeLayers.pollution) {
+        // SIMULATED SOURCE-TO-RIVER TRANSPORT VISUALIZATION (single InstancedMesh matrix update)
+        if (activeLayers.pollution && sourceTransportInstancedMesh && simulatedTransportParticles.length > 0) {
           for (let idx = 0; idx < simulatedTransportParticles.length; idx++) {
-            const { mesh, connection, phase } = simulatedTransportParticles[idx];
+            const { instanceIndex, connection, phase } = simulatedTransportParticles[idx];
             const cycle = (elapsedTime * 0.12 + phase) % 1;
             if (cycle < 0.2) {
-              mesh.position.lerpVectors(connection.outfallPosition, connection.waterwayPosition, cycle / 0.2);
+              transportPos.lerpVectors(connection.outfallPosition, connection.waterwayPosition, cycle / 0.2);
             } else {
               const t = Math.min(0.999, connection.waterwayT + ((cycle - 0.2) / 0.8) * (1 - connection.waterwayT));
               riverCurve.getPoint(t, transportPos);
-              mesh.position.copy(transportPos);
             }
-            mesh.position.y += 0.3;
+            transportPos.y += 0.3;
+            transportMatrix.makeTranslation(transportPos.x, transportPos.y, transportPos.z);
+            sourceTransportInstancedMesh.setMatrixAt(instanceIndex, transportMatrix);
           }
+          sourceTransportInstancedMesh.instanceMatrix.needsUpdate = true;
         }
       }
 
-      // Animate Pre-Collected Sensor Pulse Rings (no scene traversal per frame)
-      if (sensorPulseRings.length > 0) {
+      // Animate Instanced TNPCB Station Pulse Rings (zero heap allocations per frame)
+      if (!prefersReducedMotion && sensorPulseRingBatch && sensorPulseRingAnchors.length > 0) {
         const pulse = (elapsedTime * 1.5) % 1;
         const ringScale = 1 + pulse * 0.5;
         const ringOpacity = 0.5 * (1 - pulse);
-        for (let idx = 0; idx < sensorPulseRings.length; idx++) {
-          const ring = sensorPulseRings[idx];
-          ring.scale.set(ringScale, ringScale, 1);
-          (ring.material as THREE.MeshBasicMaterial).opacity = ringOpacity;
+        for (let idx = 0; idx < sensorPulseRingAnchors.length; idx++) {
+          pulseDummy.position.copy(sensorPulseRingAnchors[idx]);
+          pulseDummy.scale.set(ringScale, 1, ringScale);
+          pulseDummy.updateMatrix();
+          sensorPulseRingBatch.setMatrixAt(idx, pulseDummy.matrix);
         }
+        sensorPulseRingBatch.instanceMatrix.needsUpdate = true;
+        (sensorPulseRingBatch.material as THREE.MeshBasicMaterial).opacity = ringOpacity;
       }
 
       renderer.render(scene, camera);

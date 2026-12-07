@@ -23,9 +23,15 @@ export const DEFAULT_DRAINAGE_DISPLAY_WIDTH_METERS = 8;
 export const RIVER_SURFACE_ELEV_OFFSET = 0.042;
 
 export interface SimulatedTransportParticle {
-  mesh: THREE.Mesh;
+  instanceIndex: number;
   connection: IndustrialOutfallConnection;
   phase: number;
+}
+
+export interface SimulatedSourceTransportResult {
+  group: THREE.Group;
+  instancedMesh: THREE.InstancedMesh | null;
+  particles: SimulatedTransportParticle[];
 }
 
 export interface HydrologyFeatureMetadata {
@@ -713,30 +719,59 @@ export function buildHydrologyLayers(
  * Creates a simulated source-to-river transport visualization. It uses relative
  * synthetic source strength only; this is not a calibrated dispersion model.
  */
-export function buildSimulatedSourceTransport(connections: IndustrialOutfallConnection[]) {
+export function buildSimulatedSourceTransport(
+  connections: IndustrialOutfallConnection[],
+): SimulatedSourceTransportResult {
   const group = new THREE.Group();
   group.name = "Layer_Simulated_Pollution_Transport";
-  const particles: SimulatedTransportParticle[] = [];
-  const geometry = new THREE.SphereGeometry(0.18, 8, 8);
+  const specs: Array<{ connection: IndustrialOutfallConnection; phase: number }> = [];
 
   connections.forEach((connection) => {
     const count = connection.normalizedSourceStrength > 0.66 ? 3 : 2;
     for (let index = 0; index < count; index++) {
-      const material = new THREE.MeshBasicMaterial({
-        color: 0xdc2626,
-        transparent: true,
-        opacity: 0.45 + connection.normalizedSourceStrength * 0.45,
-      });
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.userData = {
-        type: "simulated_transport",
-        label: "SIMULATED SOURCE-TO-RIVER TRANSPORT VISUALIZATION",
-        relativeSourceStrength: connection.normalizedSourceStrength,
-      };
-      group.add(mesh);
-      particles.push({ mesh, connection, phase: index / count });
+      specs.push({ connection, phase: index / count });
     }
   });
 
-  return { group, particles };
+  if (specs.length === 0) {
+    return { group, instancedMesh: null, particles: [] };
+  }
+
+  const geometry = new THREE.SphereGeometry(0.18, 8, 8);
+  const material = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const instancedMesh = new THREE.InstancedMesh(geometry, material, specs.length);
+  instancedMesh.name = "Simulated_Pollution_Transport_Batch";
+  instancedMesh.frustumCulled = false;
+  instancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  instancedMesh.userData = {
+    type: "simulated_transport",
+    provenance: "SIMULATED_DEMONSTRATION",
+    label: "SIMULATED SOURCE-TO-RIVER TRANSPORT VISUALIZATION",
+  };
+
+  const dummy = new THREE.Object3D();
+  const lowColor = new THREE.Color(0xf97316);
+  const highColor = new THREE.Color(0xb91c1c);
+  const tempColor = new THREE.Color();
+  const particles: SimulatedTransportParticle[] = [];
+
+  for (let i = 0; i < specs.length; i++) {
+    const { connection, phase } = specs[i];
+    dummy.position.copy(connection.outfallPosition);
+    dummy.updateMatrix();
+    instancedMesh.setMatrixAt(i, dummy.matrix);
+
+    tempColor.copy(lowColor).lerp(highColor, Math.min(1, Math.max(0, connection.normalizedSourceStrength)));
+    instancedMesh.setColorAt(i, tempColor);
+    particles.push({ instanceIndex: i, connection, phase });
+  }
+  instancedMesh.instanceMatrix.needsUpdate = true;
+  if (instancedMesh.instanceColor) instancedMesh.instanceColor.needsUpdate = true;
+
+  group.add(instancedMesh);
+  return { group, instancedMesh, particles };
 }

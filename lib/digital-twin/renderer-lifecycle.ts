@@ -166,6 +166,13 @@ export function disposeObject3DResources(
     geometriesDisposed++;
   }
 
+  root.traverse((node) => {
+    if (node instanceof THREE.InstancedMesh && !alreadyDisposed.has(node)) {
+      node.dispose();
+      alreadyDisposed.add(node);
+    }
+  });
+
   if (clearChildren) {
     root.clear();
   }
