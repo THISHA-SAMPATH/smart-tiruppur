@@ -12,7 +12,14 @@ import {
 } from "@/lib/digital-twin/dem-grid";
 import { buildHydrologyLayers, buildSimulatedSourceTransport, parseGeoJSONToHydrologyDataset, resolveHydrologyHitByFaceIndex, SimulatedTransportParticle } from "@/lib/digital-twin/hydrology";
 import { buildRoadsLayer, parseGeoJSONToRoadDataset, resolveRoadHitByFaceIndex } from "@/lib/digital-twin/roads";
-import { buildUrbanLayer, parseGeoJSONToBuildingDataset } from "@/lib/digital-twin/urban";
+import {
+  applyBuildingViewModeScale,
+  buildUrbanLayer,
+  parseGeoJSONToBuildingDataset,
+  resolveBuildingHitByFaceIndex,
+  VIEW_MODE_25D_HEIGHT_SCALE,
+  VIEW_MODE_3D_HEIGHT_SCALE,
+} from "@/lib/digital-twin/urban";
 import { buildIndustrialLayer } from "@/lib/digital-twin/industrial";
 import { buildSensorLayer } from "@/lib/digital-twin/sensors";
 import { buildInfrastructureLayer } from "@/lib/digital-twin/infrastructure";
@@ -348,6 +355,8 @@ export default function Terrain3DViewer({
   autoRotateRef.current = autoRotate;
   const layersRef = useRef(layers);
   layersRef.current = layers;
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
 
   const [hoveredTooltip, setHoveredTooltip] = useState<{
     x: number;
@@ -449,9 +458,11 @@ export default function Terrain3DViewer({
     if (!cameraRef.current || !controlsRef.current || !buildingsGroupRef.current || !riverGroupRef.current) return;
 
     if (viewMode === "2.5D") {
-      buildingsGroupRef.current.scale.set(1.0, 0.25, 1.0);
+      applyBuildingViewModeScale(buildingsGroupRef.current, VIEW_MODE_25D_HEIGHT_SCALE);
+      buildingsGroupRef.current.scale.set(1.0, 1.0, 1.0);
       riverGroupRef.current.scale.set(1.0, 1.0, 1.0);
     } else {
+      applyBuildingViewModeScale(buildingsGroupRef.current, VIEW_MODE_3D_HEIGHT_SCALE);
       buildingsGroupRef.current.scale.set(1.0, 1.0, 1.0);
       riverGroupRef.current.scale.set(1.0, 1.0, 1.0);
     }
@@ -1031,9 +1042,12 @@ export default function Terrain3DViewer({
     roadsRes.tngisRoadsGroup.visible = Boolean(layersRef.current.roads);
     roadsRes.osmRoadsGroup.visible = Boolean(layersRef.current.urbanRoads);
 
-    // 4. Urban Buildings Layer Builder
-    const urbanRes = buildUrbanLayer(builderCtx);
+    // 4. Urban Buildings Layer Builder (Clipped, Height-Calibrated & Batched)
+    const initialBuildingScale =
+      viewModeRef.current === "2.5D" ? VIEW_MODE_25D_HEIGHT_SCALE : VIEW_MODE_3D_HEIGHT_SCALE;
+    const urbanRes = buildUrbanLayer(builderCtx, { heightScaleFactor: initialBuildingScale });
     buildingsGroupRef.current.clear();
+    buildingsGroupRef.current.scale.set(1.0, 1.0, 1.0);
     buildingsGroupRef.current.add(urbanRes.buildingsGroup);
 
     // Frame camera on defined Tiruppur Urban Center (11.1085°N, 77.3411°E)
@@ -1043,8 +1057,8 @@ export default function Terrain3DViewer({
       const targetY = cityCenter.y;
       const targetZ = cityCenter.z;
 
-      if (viewMode === "2.5D") {
-        buildingsGroupRef.current.scale.set(1.0, 0.25, 1.0);
+      if (viewModeRef.current === "2.5D") {
+        buildingsGroupRef.current.scale.set(1.0, 1.0, 1.0);
         riverGroupRef.current.scale.set(1.0, 1.0, 1.0);
         cameraRef.current.position.set(targetX, targetY + 14.0, targetZ + 12.0);
         controlsRef.current.target.set(targetX, targetY, targetZ);
@@ -1369,16 +1383,27 @@ export default function Terrain3DViewer({
             raw: hydroMeta,
           });
         } else if (uData.type === "building") {
-          const { lat, lon } = hit.point ? vector3DToGeo(hit.point.x, hit.point.z) : { lat: 11.1085, lon: 77.3411 };
+          const buildingMeta = resolveBuildingHitByFaceIndex(hit.object, hit.faceIndex);
+          const fallbackGeo = hit.point ? vector3DToGeo(hit.point.x, hit.point.z) : { lat: 11.1085, lon: 77.3411 };
+          const lat = buildingMeta?.centroidLat ?? fallbackGeo.lat;
+          const lon = buildingMeta?.centroidLon ?? fallbackGeo.lon;
+          const heightLabel = buildingMeta
+            ? `${buildingMeta.heightMeters.toFixed(1)} m (${buildingMeta.isHeightEstimated ? "est." : "OSM"})`
+            : undefined;
           selectNode({
-            id: uData.featureId || "osm_building",
-            name: uData.data.name || "OSM Building Footprint",
+            id: buildingMeta?.featureId || uData.featureId || "osm_building",
+            name: buildingMeta?.name || uData.data?.name || "OSM Building Footprint",
             type: "building",
-            designation: uData.data.building ? `Building type: ${uData.data.building}` : "OSM building footprint",
+            designation: buildingMeta
+              ? `${buildingMeta.typologyLabel}${heightLabel ? ` · ${heightLabel}` : ""}`
+              : uData.data?.building
+                ? `Building type: ${uData.data.building}`
+                : "OSM building footprint",
             status: "OPEN_DATA",
             latitude: lat,
             longitude: lon,
-            raw: uData.originalProperties,
+            elevationMeters: buildingMeta?.groundElevationMeters ?? undefined,
+            raw: buildingMeta || uData.originalProperties,
           });
         } else if (hit.object === terrainMeshRef.current && hit.point) {
           // Sample from the exact TerrainGrid backing the rendered mesh.
@@ -1544,8 +1569,13 @@ export default function Terrain3DViewer({
             value = `${structPrefix}${cls} · ${batchedMeta?.source || uData.source || "OpenData"} (${batchedMeta ? `${batchedMeta.displayWidthMeters.toFixed(1)}m vis.` : "GIS"})`;
             badgeType = "HISTORICAL";
           } else if (uData.type === "building") {
-            name = uData.roadName || uData.data?.name || "GIS Feature";
-            value = uData.roadClass || "OpenData GIS";
+            const buildingMeta = resolveBuildingHitByFaceIndex(hit.object, hit.faceIndex);
+            name =
+              buildingMeta?.name ||
+              (buildingMeta ? `OSM Building (${buildingMeta.featureId})` : uData.data?.name || "OSM Building Footprint");
+            value = buildingMeta
+              ? `${buildingMeta.typology} · ${buildingMeta.heightMeters.toFixed(1)} m (${buildingMeta.isHeightEstimated ? "est." : "OSM"} · ${buildingMeta.heightProvenance})`
+              : "OpenStreetMap Building Footprint";
             badgeType = "HISTORICAL";
           }
 

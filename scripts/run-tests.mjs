@@ -22,6 +22,7 @@ const OFFLINE_SUITES = [
   "tests/renderer-lifecycle.test.ts",
   "tests/roads-batching.test.ts",
   "tests/hydrology-clipping.test.ts",
+  "tests/urban-buildings.test.ts",
 ];
 
 const POSTGRES_SUITES = ["tests/postgres-integration.test.ts"];

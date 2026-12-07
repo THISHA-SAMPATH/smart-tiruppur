@@ -807,4 +807,82 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       await session.context.close();
     }
   });
+
+  test("7. Verifies calibrated batched OSM buildings in 2.5D and 3D modes, inspection provenance, and captures screenshots", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser);
+    try {
+      const { page, consoleErrors, pageErrors } = session;
+
+      const buildingsToggle = page.getByLabel("Urban Fabric (OSM Buildings)");
+      await expect(buildingsToggle).toBeChecked();
+      await buildingsToggle.click();
+      await expect(buildingsToggle).not.toBeChecked();
+      await buildingsToggle.click();
+      await expect(buildingsToggle).toBeChecked();
+
+      // Close layer panel and capture 2.5D urban core overview
+      await page.getByRole("button", { name: "Close Layer Panel" }).click();
+      await page.getByRole("button", { name: "Urban Core" }).click();
+      await page.waitForTimeout(900);
+      await page.screenshot({
+        path: path.join(SCREENSHOT_DIR, "terrain-qa-buildings-25d.png"),
+        fullPage: false,
+      });
+
+      // Switch to 3D mode and focus Urban Core
+      await page.getByRole("button", { name: "3D", exact: true }).click();
+      await page.getByRole("button", { name: "Urban Core" }).click();
+      await page.waitForTimeout(950);
+
+      const canvas = page.locator("canvas").first();
+      const box = await canvas.boundingBox();
+      expect(box).not.toBeNull();
+
+      // Scan central urban core cells until hover tooltip hits a batched OSM building, then inspect
+      let inspectedBuilding = false;
+      for (let xFrac = 0.36; xFrac <= 0.66 && !inspectedBuilding; xFrac += 0.03) {
+        for (let yFrac = 0.34; yFrac <= 0.68 && !inspectedBuilding; yFrac += 0.03) {
+          const px = box!.x + box!.width * xFrac;
+          const py = box!.y + box!.height * yFrac;
+          await page.mouse.move(px, py);
+          await page.waitForTimeout(35);
+          const bldgHover = page.getByText(/(RESIDENTIAL|COMMERCIAL|INDUSTRIAL|INSTITUTIONAL|RELIGIOUS) · \d+\.\d m \(/i);
+          if ((await bldgHover.count()) > 0) {
+            await expect(page.getByText("OpenData GIS")).toHaveCount(0);
+            await page.mouse.click(px, py);
+            await page.waitForTimeout(160);
+            const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+            if ((await inspector.count()) > 0) {
+              const text = await inspector.innerText();
+              if (text.includes("SOURCE / OSM ID") && text.includes("HEIGHT PROVENANCE")) {
+                inspectedBuilding = true;
+                expect(text).toMatch(/OpenStreetMap · (?:way|relation)\//i);
+                expect(text).toMatch(/TYPOLOGY/i);
+                expect(text).toMatch(/\d+\.\d m/i);
+                expect(text).toMatch(/visualization|not surveyed|not a surveyed|Copernicus GLO-30 DSM/i);
+                await page.screenshot({
+                  path: path.join(SCREENSHOT_DIR, "terrain-qa-buildings-3d.png"),
+                  fullPage: false,
+                });
+                await page.getByRole("button", { name: "Close Inspector" }).click();
+                break;
+              }
+              await page.getByRole("button", { name: "Close Inspector" }).click();
+            }
+          }
+        }
+      }
+      expect(inspectedBuilding).toBe(true);
+
+      const telemetry = await readTelemetry(page);
+      expect(telemetry.webglContextCreations).toBe(1);
+      expect(telemetry.activeRafCount).toBe(1);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
 });
