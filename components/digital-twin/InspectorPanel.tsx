@@ -80,6 +80,9 @@ export default function InspectorPanel({
   const sourceStrength = industrialSelection?.sourceStrength;
   const normalizedSourceStrength = industrialSelection?.normalizedSourceStrength;
   const sensorSelection = selectedNode.type === "sensor" ? selectedNode.raw : null;
+  const isSimulatedFacilityId =
+    typeof unit?.unit_id === "string" &&
+    (unit.unit_id.startsWith("sim_") || unit.ledgerLinked === false);
 
   const sourceType: SourceType =
     selectedNode.type === "terrain"
@@ -88,7 +91,7 @@ export default function InspectorPanel({
         : "MODELLED"
       : selectedNode.type === "steri_risk"
       ? "MODELLED"
-      : selectedNode.type === "road" || selectedNode.type === "building" || selectedNode.type === "hydrology"
+      : selectedNode.type === "road" || selectedNode.type === "building" || selectedNode.type === "hydrology" || selectedNode.type === "sensor"
       ? "HISTORICAL"
       : "SIMULATED";
 
@@ -103,13 +106,22 @@ export default function InspectorPanel({
       case "MODERATE":
       case "SEMI-CRITICAL":
       case "OVER-EXPLOITED":
+      case "SIMULATED":
         return { color: "#b45309", background: "#fef3c7" };
       case "SAFE":
       case "COMPLIANT":
       case "NORMAL":
+      case "OBSERVED":
+      case "REAL_DSM":
         return { color: "#15803d", background: "#dcfce7" };
+      case "UNAVAILABLE":
+      case "METADATA_ONLY":
+      case "OUT_OF_CANVAS":
+      case "OPEN_DATA":
+      case "REAL_GIS":
+        return { color: "#334155", background: "#f1f5f9" };
       default:
-        return { color: "#0f766e", background: "#ccfbf1" };
+        return { color: "#334155", background: "#f1f5f9" };
     }
   };
 
@@ -158,42 +170,61 @@ export default function InspectorPanel({
         {/* GOVERNANCE DECISION-ORIENTED SUMMARY                              */}
         {/* ------------------------------------------------------------------ */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span style={{ fontSize: "10px", fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.5px" }}>CURRENT STATE & RISK</span>
-          <span style={{ fontSize: "10px", fontWeight: 700, padding: "2px 6px", borderRadius: "4px", ...getStatusBadgeStyle(selectedNode.status || selectedNode.riskCategory) }}>
-            {selectedNode.status || selectedNode.riskCategory || "COMPLIANT"}
+          <span style={{ fontSize: "10px", fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+            {selectedNode.type === "sensor" ? "MONITORING AVAILABILITY" : "CURRENT STATE & PROVENANCE"}
+          </span>
+          <span style={{ fontSize: "10px", fontWeight: 700, padding: "2px 6px", borderRadius: "4px", ...getStatusBadgeStyle(selectedNode.status || selectedNode.riskCategory || "UNAVAILABLE") }}>
+            {selectedNode.status || selectedNode.riskCategory || "UNAVAILABLE"}
           </span>
         </div>
 
-        {/* 2-COLUMN GOVERNANCE METRICS */}
+        {/* 2-COLUMN SUMMARY METRICS (NO FABRICATED DEFAULTS) */}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", fontSize: "11px" }}>
           <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
-            <span style={{ color: "#64748b", fontSize: "9.5px", display: "block" }}>MAIN DRIVER</span>
-            <strong style={{ color: "#0f172a" }}>{selectedNode.dominantFactorLabel || selectedNode.designation || "Industrial Density"}</strong>
+            <span style={{ color: "#64748b", fontSize: "9.5px", display: "block" }}>
+              {selectedNode.dominantFactorLabel ? "MAIN DRIVER" : "CLASSIFICATION"}
+            </span>
+            <strong style={{ color: "#0f172a" }}>
+              {selectedNode.dominantFactorLabel || selectedNode.designation || "Not specified"}
+            </strong>
           </div>
           <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
-            <span style={{ color: "#64748b", fontSize: "9.5px", display: "block" }}>CONFIDENCE</span>
-            <strong style={{ color: "#0f172a" }}>{selectedNode.confidence ? `${(selectedNode.confidence * 100).toFixed(0)}%` : "92% (High)"}</strong>
+            <span style={{ color: "#64748b", fontSize: "9.5px", display: "block" }}>
+              {typeof selectedNode.confidence === "number" ? "CONFIDENCE" : "DATA BASIS"}
+            </span>
+            <strong style={{ color: "#0f172a" }}>
+              {typeof selectedNode.confidence === "number"
+                ? `${(selectedNode.confidence * 100).toFixed(0)}%${selectedNode.isSimulated ? " (Demo)" : ""}`
+                : selectedNode.type === "sensor"
+                  ? "Metadata Only"
+                  : selectedNode.isSimulated
+                    ? "Simulated Demo"
+                    : "Source Metadata"}
+            </strong>
           </div>
         </div>
 
         {/* ------------------------------------------------------------------ */}
-        {/* INDUSTRIAL SOURCE INSPECTOR                                        */}
+        {/* INDUSTRIAL SOURCE INSPECTOR (SIMULATED DEMONSTRATION ONLY)         */}
         {/* ------------------------------------------------------------------ */}
         {industrialSelection && (
           <>
+            <div style={{ padding: "6px 8px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "6px", fontSize: "10px", color: "#92400e", lineHeight: 1.4 }}>
+              <strong>Simulated Demonstration Only:</strong> Placeholder industrial facility and discharge geometry. Not an official factory registry, OCEMS feed, or observed outfall.
+            </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", fontSize: "11px", fontFamily: "JetBrains Mono, monospace" }}>
               <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
-                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>FACILITY TYPE</span>
-                <strong style={{ color: "#0f172a" }}>{unit?.type || selectedNode.designation || "Dyeing"}</strong>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>DEMO CATEGORY</span>
+                <strong style={{ color: "#0f172a" }}>{unit?.type || selectedNode.designation || "Unspecified"}</strong>
               </div>
               <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
-                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>DISCHARGE FLOW</span>
-                <strong style={{ color: "#0f172a" }}>{unit?.flow ?? "—"} L/s</strong>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>DEMO FLOW (SIM.)</span>
+                <strong style={{ color: "#0f172a" }}>{typeof unit?.flow === "number" ? `${unit.flow} L/s (sim.)` : "Unavailable"}</strong>
               </div>
-              <div style={{ gridColumn: "span 2", padding: "6px 8px", background: "#f0fdfa", border: "1px solid #ccfbf1", borderRadius: "6px" }}>
-                <span style={{ color: "#0d9488", fontSize: "9.5px", display: "block", fontFamily: "sans-serif", fontWeight: 700 }}>SOURCE STRENGTH INDEX</span>
-                <strong style={{ color: "#0d9488" }}>
-                  {sourceStrength ? `${sourceStrength.toFixed(0)} (${(normalizedSourceStrength! * 100).toFixed(0)}% Index)` : "—"}
+              <div style={{ gridColumn: "span 2", padding: "6px 8px", background: "#fff7ed", border: "1px solid #fed7aa", borderRadius: "6px" }}>
+                <span style={{ color: "#c2410c", fontSize: "9.5px", display: "block", fontFamily: "sans-serif", fontWeight: 700 }}>SYNTHETIC SOURCE INDEX</span>
+                <strong style={{ color: "#9a3412" }}>
+                  {sourceStrength ? `${sourceStrength.toFixed(0)} (${(normalizedSourceStrength! * 100).toFixed(0)}% Modelled Index)` : "Unavailable"}
                 </strong>
               </div>
             </div>
@@ -201,32 +232,64 @@ export default function InspectorPanel({
         )}
 
         {/* ------------------------------------------------------------------ */}
-        {/* SENSOR NODE INSPECTOR                                             */}
+        {/* SIMULATED CLUSTER INSPECTOR                                        */}
+        {/* ------------------------------------------------------------------ */}
+        {selectedNode.type === "cluster" && (
+          <div style={{ padding: "8px 10px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "6px", fontSize: "10.5px", color: "#92400e", lineHeight: 1.45 }}>
+            <strong>Simulated Facility Cluster ({selectedNode.raw?.count ?? 12} Demo Markers):</strong> Grouped demonstration overlay shown only at low zoom when simulated facilities are enabled. Zoom in or switch to Observed View to hide simulated nodes.
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------------ */}
+        {/* REAL TNPCB MONITORING STATION METADATA INSPECTOR                   */}
         {/* ------------------------------------------------------------------ */}
         {sensorSelection && (
-          <>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", fontSize: "11px", fontFamily: "JetBrains Mono, monospace" }}>
-              <div style={{ padding: "6px", background: "#f8fafc", borderRadius: "6px" }}>
-                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>pH</span>
-                <strong style={{ color: "#0f172a" }}>{sensorSelection.ph}</strong>
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div style={{ padding: "7px 8px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "6px", fontSize: "10.5px", color: "#92400e", lineHeight: 1.4 }}>
+              <strong>{sensorSelection.measurementAvailabilityMessage || "Measurements unavailable — no observed readings supplied in the current dataset."}</strong>{" "}
+              Station pin shows verified metadata location only.
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", fontSize: "10.5px", fontFamily: "JetBrains Mono, monospace" }}>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>STATION ID</span>
+                <strong style={{ color: "#0f172a" }}>{sensorSelection.station_id || selectedNode.id}</strong>
               </div>
-              <div style={{ padding: "6px", background: "#f8fafc", borderRadius: "6px" }}>
-                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>EC</span>
-                <strong style={{ color: "#0f172a" }}>{sensorSelection.ec} µS/cm</strong>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>PERIOD / AGENCY</span>
+                <strong style={{ color: "#0f172a" }}>{sensorSelection.period || "2023–2024"} · {sensorSelection.monitoring_agency || "TNPCB"}</strong>
               </div>
-              <div style={{ padding: "6px", background: "#f8fafc", borderRadius: "6px" }}>
-                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>TURBIDITY</span>
-                <strong style={{ color: "#0f172a" }}>{sensorSelection.turbidity} NTU</strong>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>COORDINATES</span>
+                <strong style={{ color: "#0f172a" }}>
+                  {(sensorSelection.latitude ?? selectedNode.latitude)?.toFixed(4)}°N, {(sensorSelection.longitude ?? selectedNode.longitude)?.toFixed(4)}°E
+                </strong>
               </div>
-              <div style={{ padding: "6px", background: "#f8fafc", borderRadius: "6px" }}>
-                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>FLOW</span>
-                <strong style={{ color: "#0f172a" }}>{sensorSelection.flow} L/s</strong>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>CANVAS COVERAGE</span>
+                <strong style={{ color: "#0f172a" }}>{sensorSelection.coverageStatus === "OUT_OF_CANVAS" ? "Out of Canvas" : "In Canvas"}</strong>
               </div>
             </div>
-            <div style={{ fontSize: "10.5px", color: "#0d9488", fontWeight: 600, marginTop: "2px" }}>
-              Relative Source Influence: {(sensorSelection.simulatedSourceInfluence * 100).toFixed(0)}%
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "5px", fontSize: "10px", fontFamily: "JetBrains Mono, monospace" }}>
+              {[
+                { label: "pH", val: sensorSelection.parameters?.ph, unit: "" },
+                { label: "EC", val: sensorSelection.parameters?.ec_us_cm, unit: " µS/cm" },
+                { label: "TDS", val: sensorSelection.parameters?.tds_mg_l, unit: " mg/L" },
+                { label: "DO", val: sensorSelection.parameters?.do_mg_l, unit: " mg/L" },
+                { label: "BOD", val: sensorSelection.parameters?.bod_mg_l, unit: " mg/L" },
+                { label: "TSS", val: sensorSelection.parameters?.tss_mg_l, unit: " mg/L" },
+              ].map((param) => (
+                <div key={param.label} style={{ padding: "5px 6px", background: "#f8fafc", borderRadius: "5px" }}>
+                  <span style={{ color: "#64748b", fontSize: "9px", display: "block", fontFamily: "sans-serif" }}>{param.label}</span>
+                  <strong style={{ color: param.val !== null && param.val !== undefined ? "#0f172a" : "#64748b" }}>
+                    {param.val !== null && param.val !== undefined ? `${param.val}${param.unit}` : "Unavailable"}
+                  </strong>
+                </div>
+              ))}
             </div>
-          </>
+            <div style={{ fontSize: "10px", color: "#475569" }}>
+              Source: {sensorSelection.source || "Tamil Nadu Environment Policy Note (2024) / CPCB NWMP"}
+            </div>
+          </div>
         )}
 
         {/* ------------------------------------------------------------------ */}
@@ -479,8 +542,10 @@ export default function InspectorPanel({
 
           {isDetailsOpen && (
             <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "8px" }}>
-              {sensorSelection && <AttributionList stationId={sensorSelection.sensor_id} />}
-              {industrialSelection && (
+              {sensorSelection && sensorSelection.measurementsAvailable === true && (
+                <AttributionList stationId={sensorSelection.station_id || sensorSelection.sensor_id} />
+              )}
+              {industrialSelection && !isSimulatedFacilityId && (
                 <button
                   type="button"
                   className="dt-btn"
@@ -489,6 +554,11 @@ export default function InspectorPanel({
                 >
                   🔒 View Ledger SHA-256 Hash
                 </button>
+              )}
+              {industrialSelection && isSimulatedFacilityId && (
+                <div style={{ padding: "6px 8px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "6px", fontSize: "10px", color: "#475569", lineHeight: 1.4 }}>
+                  Simulated demo ID ({unit?.unit_id}) is isolated from real/persistent factory ledger records.
+                </div>
               )}
               <DataProvenanceCard objectId={selectedNode.id} objectType={selectedNode.type} />
             </div>

@@ -29,10 +29,10 @@ export default function TelemetryBar({
       <div className="dt-telemetry-chip">
         <div>
           <div style={{ color: "var(--ink-soft)", fontSize: "10px", fontWeight: 700, display: "flex", gap: "4px", alignItems: "center" }}>
-            NOYYAL RIVER <SourceBadge type="SIMULATED" />
+            NOYYAL RIVER <SourceBadge type="HISTORICAL" />
           </div>
           <div style={{ fontWeight: 600, color: "var(--ink)", fontSize: "11.5px" }}>
-            Synthetic demo flow & plume
+            OSM centerline · Depth/flow unavailable
           </div>
         </div>
       </div>
@@ -40,10 +40,10 @@ export default function TelemetryBar({
       <div className="dt-telemetry-chip">
         <div>
           <div style={{ color: "var(--ink-soft)", fontSize: "10px", fontWeight: 700, display: "flex", gap: "4px", alignItems: "center" }}>
-            INDUSTRIAL SCENARIO <SourceBadge type="SIMULATED" />
+            DEMO FACILITIES <SourceBadge type="SIMULATED" />
           </div>
           <div style={{ fontWeight: 600, color: "var(--ink)", fontSize: "11.5px" }}>
-            <span className="dt-telemetry-num">{unitCount}</span> {unitCount === 1 ? "unit" : "units"} · <span className="dt-telemetry-num">{avgReuse}%</span> reuse
+            <span className="dt-telemetry-num">{unitCount}</span> simulated {unitCount === 1 ? "unit" : "units"} (demo overlay)
           </div>
         </div>
       </div>
@@ -62,10 +62,10 @@ export default function TelemetryBar({
       <div className="dt-telemetry-chip">
         <div>
           <div style={{ color: "var(--ink-soft)", fontSize: "10px", fontWeight: 700, display: "flex", gap: "4px", alignItems: "center" }}>
-            ALERT LEDGER <SourceBadge type="MODELLED" />
+            LIVE SENSOR FEED <SourceBadge type="HISTORICAL" />
           </div>
-          <div style={{ fontWeight: 600, color: ledgerValid ? "var(--teal)" : "var(--risk-5)", fontSize: "11.5px" }}>
-            <span className="dt-telemetry-num">{activeAlerts}</span> {activeAlerts === 1 ? "alert" : "alerts"}
+          <div style={{ fontWeight: 600, color: "var(--ink-soft)", fontSize: "11.5px" }}>
+            Unavailable (no live telemetry)
           </div>
         </div>
       </div>

@@ -21,7 +21,12 @@ import {
   VIEW_MODE_3D_HEIGHT_SCALE,
 } from "@/lib/digital-twin/urban";
 import { buildIndustrialLayer } from "@/lib/digital-twin/industrial";
-import { buildSensorLayer } from "@/lib/digital-twin/sensors";
+import {
+  buildSensorLayer,
+  parseTNPCBStationsJson,
+  sampleGroundedWorldPosition,
+  type TNPCBStationMetadata,
+} from "@/lib/digital-twin/sensors";
 import { buildInfrastructureLayer } from "@/lib/digital-twin/infrastructure";
 import { buildVegetationLayer } from "@/lib/digital-twin/vegetation";
 import SourceBadge, { SourceType } from "@/components/provenance/SourceBadge";
@@ -78,10 +83,26 @@ export interface LayerToggles {
 
 export type UnitStatusType = "COMPLIANT" | "WARNING" | "INVESTIGATE" | "OFFLINE";
 
+export interface TNPCBStationsCoverageSummary {
+  totalCount: number;
+  renderedCount: number;
+  outOfCanvasStations: TNPCBStationMetadata[];
+}
+
 export interface SelectedNodeInfo {
   id: string;
   name: string;
-  type: "sensor" | "unit" | "outfall" | "groundwater" | "terrain" | "steri_risk" | "road" | "building" | "hydrology";
+  type:
+    | "sensor"
+    | "unit"
+    | "outfall"
+    | "cluster"
+    | "groundwater"
+    | "terrain"
+    | "steri_risk"
+    | "road"
+    | "building"
+    | "hydrology";
   designation?: string;
   status?: UnitStatusType | string;
   statusSymbol?: string;
@@ -146,6 +167,7 @@ interface Terrain3DViewerProps {
   steriBaseline?: SteriCityOverview | null;
   terrainSourceMode?: "REAL_DEM" | "PROCEDURAL_FALLBACK";
   onTerrainSourceChange?: (summary: TerrainSourceSummary) => void;
+  onStationsCoverageChange?: (summary: TNPCBStationsCoverageSummary) => void;
   onSelectNode: (node: SelectedNodeInfo | null) => void;
   onExitTrace?: () => void;
 }
@@ -308,6 +330,7 @@ export default function Terrain3DViewer({
   steriBaseline,
   terrainSourceMode = "REAL_DEM",
   onTerrainSourceChange,
+  onStationsCoverageChange,
   onSelectNode,
   onExitTrace,
 }: Terrain3DViewerProps) {
@@ -349,6 +372,8 @@ export default function Terrain3DViewer({
   const hoveredMeshRef = useRef<THREE.Object3D | null>(null);
   const onTerrainSourceChangeRef = useRef(onTerrainSourceChange);
   onTerrainSourceChangeRef.current = onTerrainSourceChange;
+  const onStationsCoverageChangeRef = useRef(onStationsCoverageChange);
+  onStationsCoverageChangeRef.current = onStationsCoverageChange;
   const onSelectNodeRef = useRef(onSelectNode);
   onSelectNodeRef.current = onSelectNode;
   const autoRotateRef = useRef(autoRotate);
@@ -385,6 +410,7 @@ export default function Terrain3DViewer({
     roads: RoadGISDataset | null;
     urbanRoads: RoadGISDataset | null;
     buildings: BuildingGISDataset | null;
+    tnpcbStations: TNPCBStationMetadata[];
     terrainGrid: TerrainGrid | null;
   } | null>(null);
 
@@ -415,10 +441,11 @@ export default function Terrain3DViewer({
       loadGeoJSON("/geo/tiruppur-buildings.geojson"),
       loadGeoJSON("/geo/tiruppur-urban-buildings.geojson"),
       loadGeoJSON("/geo/tiruppur-buildings-expanded-urban-extent.geojson"),
+      loadGeoJSON("/geo/tnpcb-noyyal-stations.json"),
       terrainSourceMode === "PROCEDURAL_FALLBACK"
         ? Promise.resolve(null)
         : loadRealTiruppurTerrainGrid(),
-    ]).then(([hydroData, roadsData, urbanRoadsData, b1, b2, b3, terrainGrid]) => {
+    ]).then(([hydroData, roadsData, urbanRoadsData, b1, b2, b3, tnpcbData, terrainGrid]) => {
       if (!isMounted) return;
 
       const hydro = hydroData
@@ -434,24 +461,17 @@ export default function Terrain3DViewer({
       const buildings = buildingGeoJSONs.length > 0
         ? parseGeoJSONToBuildingDataset(...buildingGeoJSONs)
         : null;
+      const tnpcbStations = tnpcbData ? parseTNPCBStationsJson(tnpcbData) : [];
 
       setActiveTerrainGrid(terrainGrid);
       onTerrainSourceChangeRef.current?.(describeTerrainSource(terrainGrid));
-      setGisDatasets({ hydro, roads, urbanRoads, buildings, terrainGrid });
+      setGisDatasets({ hydro, roads, urbanRoads, buildings, tnpcbStations, terrainGrid });
     });
 
     return () => {
       isMounted = false;
     };
   }, [terrainSourceMode]);
-
-  // Smooth Camera Fly-To when focusPosition changes
-  useEffect(() => {
-    if (focusPosition && cameraRef.current && controlsRef.current) {
-      targetCamPosRef.current = new THREE.Vector3(focusPosition.x + 12, focusPosition.y + 14, focusPosition.z + 16);
-      targetLookAtRef.current = new THREE.Vector3(focusPosition.x, focusPosition.y, focusPosition.z);
-    }
-  }, [focusPosition]);
 
   // Handle View Mode Toggling (2.5D Restrained Slabs & Mapped River Corridor vs 3D Focused Extrusions)
   useEffect(() => {
@@ -481,6 +501,14 @@ export default function Terrain3DViewer({
       targetLookAtRef.current = new THREE.Vector3(targetX, targetY + 0.3, targetZ);
     }
   }, [viewMode, buildingsGisDataset, hydroGisDataset]);
+
+  // Smooth Camera Fly-To when focusPosition changes (placed after viewMode so search fly-to wins)
+  useEffect(() => {
+    if (focusPosition && cameraRef.current && controlsRef.current) {
+      targetCamPosRef.current = new THREE.Vector3(focusPosition.x + 12, focusPosition.y + 14, focusPosition.z + 16);
+      targetLookAtRef.current = new THREE.Vector3(focusPosition.x, focusPosition.y, focusPosition.z);
+    }
+  }, [focusPosition]);
 
   // Sync OrbitControls auto-rotation without recreating WebGLRenderer or scene geometry.
   useEffect(() => {
@@ -835,7 +863,7 @@ export default function Terrain3DViewer({
       controls.autoRotate = autoRotateRef.current;
       controls.maxPolarAngle = Math.PI / 2 - 0.12;
       controls.minDistance = 5;
-      controls.maxDistance = 45;
+      controls.maxDistance = 75;
       if (viewMode === "2.5D") {
         controls.target.set(targetX, targetY, targetZ);
       } else {
@@ -988,50 +1016,7 @@ export default function Terrain3DViewer({
       });
     }
 
-    // 2a. Real Station Points on the River (Small Ringed Dots - Item #2 & #8)
-    const RIVER_STATION_POINTS = [
-      { id: "station_mangalam", name: "Mangalam Telemetry Station", designation: "Upstream Entry Station", lat: 11.10651, lon: 77.26001, ph: 7.4, ec: 1420, turbidity: 18, sourceType: "SIMULATED" as const },
-      { id: "station_kasipalayam", name: "Kasipalayam Bridge Telemetry", designation: "Urban/Industrial Exit Station", lat: 11.11975, lon: 77.39716, ph: 6.8, ec: 2850, turbidity: 45, sourceType: "SIMULATED" as const },
-      { id: "station_orathapalayam", name: "Orathapalayam Reservoir Exit", designation: "Downstream Reservoir Station", lat: 11.11084, lon: 77.53981, ph: 7.8, ec: 3100, turbidity: 62, sourceType: "SIMULATED" as const },
-    ];
-
-    RIVER_STATION_POINTS.forEach((station) => {
-      const pos = geoTo3D(station.lat, station.lon, 0.55);
-      const ringGroup = new THREE.Group();
-      ringGroup.position.copy(pos);
-
-      // Outer white ring
-      const ringGeo = new THREE.RingGeometry(0.5, 0.7, 32);
-      ringGeo.rotateX(-Math.PI / 2);
-      const ringMesh = new THREE.Mesh(
-        ringGeo,
-        new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
-      );
-
-      // Inner teal dot core
-      const coreGeo = new THREE.CircleGeometry(0.4, 32);
-      coreGeo.rotateX(-Math.PI / 2);
-      const coreMesh = new THREE.Mesh(
-        coreGeo,
-        new THREE.MeshBasicMaterial({ color: 0x0d9488, side: THREE.DoubleSide })
-      );
-      coreMesh.position.y = 0.02;
-
-      ringGroup.add(ringMesh);
-      ringGroup.add(coreMesh);
-      ringGroup.userData = { type: "river_station", data: station };
-
-      // Invisible hit sphere for easy clicking/hovering
-      const hitMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(1.2, 8, 8),
-        new THREE.MeshBasicMaterial({ visible: false })
-      );
-      hitMesh.userData = { type: "river_station", data: station };
-      ringGroup.add(hitMesh);
-
-      riverGroupRef.current.add(ringGroup);
-      interactiveObjectsRef.current.push(hitMesh);
-    });
+    // 2a. Real TNPCB station metadata now renders once via buildSensorLayer() below.
 
     // 3. Roads Layer Builder (Batched & Clipped)
     const roadsRes = buildRoadsLayer(builderCtx);
@@ -1081,12 +1066,19 @@ export default function Terrain3DViewer({
     pollutionPlumeGroupRef.current.add(sourceTransport.group);
     const simulatedTransportParticles: SimulatedTransportParticle[] = sourceTransport.particles;
 
-    // 5a. Simulated sensor network snapped to the active Noyyal curve.
+    // 5a. Real TNPCB station metadata locations (single grounded marker per in-canvas station;
+    // out-of-canvas Orathapalayam excluded cleanly without clamping)
     const sensorRes = buildSensorLayer(
       { ...builderCtx, activeWaterwayCurve: hydroRes.riverCurve },
       industrialRes.outfallConnections,
       hydroRes.isGisLoaded,
+      { tnpcbStations: gisDatasets.tnpcbStations ?? [] },
     );
+    onStationsCoverageChangeRef.current?.({
+      totalCount: (gisDatasets.tnpcbStations ?? []).length,
+      renderedCount: sensorRes.renderedStations.length,
+      outOfCanvasStations: sensorRes.outOfCanvasStations,
+    });
     sensorsGroupRef.current.clear();
     sensorsGroupRef.current.add(sensorRes.sensorsGroup);
     sourceSensorInfluenceGroupRef.current.clear();
@@ -1126,10 +1118,11 @@ export default function Terrain3DViewer({
     scene.add(floodMesh);
     floodMeshRef.current = floodMesh;
 
-    // 10. Groundwater FIRKA Zones - Flat Planar Fill with Perimeter-only Outline (Item #3 & #6)
+    // 10. Groundwater FIRKA Zones - Grounded Flat Planar Fill with Perimeter-only Outline
     groundwaterGroupRef.current.clear();
     GROUNDWATER_FIRKAS_GEO.forEach((firka) => {
-      const pos = geoTo3D(firka.lat, firka.lon, 0.18);
+      const groundPos = sampleGroundedWorldPosition(firka.lat, firka.lon, builderCtx, 0.03);
+      if (!groundPos.available) return;
       const firkaRadius = 5.5;
       const fillGeo = new THREE.RingGeometry(0, firkaRadius, 64);
       fillGeo.rotateX(-Math.PI / 2);
@@ -1138,7 +1131,7 @@ export default function Terrain3DViewer({
         fillGeo,
         new THREE.MeshBasicMaterial({ color: firka.color, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false })
       );
-      firkaMesh.position.copy(pos);
+      firkaMesh.position.copy(groundPos.position);
 
       // Perimeter-only outline ring
       const ringPts: THREE.Vector3[] = [];
@@ -1159,36 +1152,50 @@ export default function Terrain3DViewer({
       groundwaterGroupRef.current.add(firkaMesh);
     });
 
-    // 11. Low-Zoom Marker Cluster Bubbles (Item #3)
-    // Renders high-level count bubbles that expand when zoomed in (camera.position.y <= 65)
+    // 11. Low-Zoom Simulated Industrial Cluster Marker (visible only when simulated units enabled & zoomed out)
     clusterGroupRef.current.clear();
-    const indClusterPos = geoTo3D(11.115, 77.342, 1.2);
-    const indClusterGroup = new THREE.Group();
-    indClusterGroup.position.copy(indClusterPos);
+    const indClusterGround = sampleGroundedWorldPosition(11.115, 77.342, builderCtx, 0.25);
+    if (indClusterGround.available) {
+      const indClusterGroup = new THREE.Group();
+      indClusterGroup.position.copy(indClusterGround.position);
 
-    const clusterBgMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.2, 2.2, 0.4, 32),
-      new THREE.MeshStandardMaterial({ color: 0x0d9488, emissive: 0x0f766e, emissiveIntensity: 0.5, roughness: 0.2 })
-    );
-    const clusterRingMesh = new THREE.Mesh(
-      new THREE.RingGeometry(2.4, 2.7, 32),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
-    );
-    clusterRingMesh.rotateX(-Math.PI / 2);
-    clusterRingMesh.position.y = 0.22;
-
-    indClusterGroup.add(clusterBgMesh);
-    indClusterGroup.add(clusterRingMesh);
-    indClusterGroup.userData = {
-      type: "cluster",
-      data: {
-        name: "Industrial Unit Cluster (12 Facilities)",
+      const clusterMeta = {
+        id: "sim_industrial_cluster",
+        name: "Simulated Industrial Cluster (12 Demo Units)",
         count: 12,
-        label: "12 Industrial Facilities · Click or zoom in to expand markers",
-      },
-    };
-    clusterGroupRef.current.add(indClusterGroup);
-    interactiveObjectsRef.current.push(clusterBgMesh);
+        lat: 11.115,
+        lon: 77.342,
+        label: "12 Simulated Demo Facilities · Click to inspect or zoom in",
+      };
+
+      const clusterBgMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.2, 2.2, 0.4, 32),
+        new THREE.MeshStandardMaterial({ color: 0x0d9488, emissive: 0x0f766e, emissiveIntensity: 0.5, roughness: 0.2 })
+      );
+      clusterBgMesh.name = "Simulated_Industrial_Cluster_Disc";
+      clusterBgMesh.userData = {
+        type: "cluster",
+        provenance: "SIMULATED_DEMONSTRATION",
+        isSimulated: true,
+        data: clusterMeta,
+      };
+      const clusterRingMesh = new THREE.Mesh(
+        new THREE.RingGeometry(2.4, 2.7, 32),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+      );
+      clusterRingMesh.rotateX(-Math.PI / 2);
+      clusterRingMesh.position.y = 0.22;
+
+      indClusterGroup.add(clusterBgMesh);
+      indClusterGroup.add(clusterRingMesh);
+      indClusterGroup.userData = {
+        type: "cluster",
+        provenance: "SIMULATED_DEMONSTRATION",
+        data: clusterMeta,
+      };
+      clusterGroupRef.current.add(indClusterGroup);
+      interactiveObjectsRef.current.push(clusterBgMesh);
+    }
 
     // Partition selectable targets so hover skips terrain & un-tooltipped geometry cleanly.
     const partitionedTargets = partitionSelectableTargets(interactiveObjectsRef.current, terrainMeshRef.current);
@@ -1224,69 +1231,66 @@ export default function Terrain3DViewer({
         const hit = intersects[0];
         const uData = hit.object.userData;
 
-        if (uData.type === "river_station") {
-          selectNode({
-            id: uData.data.id,
-            name: uData.data.name,
-            type: "sensor",
-            designation: uData.data.designation,
-            latitude: uData.data.lat,
-            longitude: uData.data.lon,
-            ph: uData.data.ph,
-            ec: uData.data.ec,
-            turbidity: uData.data.turbidity,
-            status: "COMPLIANT",
-            statusSymbol: "●",
-            raw: uData.data,
-          });
-        } else if (uData.type === "cluster") {
+        if (uData.type === "cluster") {
           if (hit.point) {
-            targetCamPosRef.current = new THREE.Vector3(hit.point.x, 35, hit.point.z + 18);
+            targetCamPosRef.current = new THREE.Vector3(hit.point.x, 24, hit.point.z + 14);
             targetLookAtRef.current = new THREE.Vector3(hit.point.x, 0, hit.point.z);
           }
-        } else if (uData.type === "sensor") {
           selectNode({
-            id: uData.data.sensor_id,
-            name: uData.data.name,
-            type: "sensor",
-            designation: uData.data.designation,
-            latitude: uData.data.lat,
-            longitude: uData.data.lon,
-            ph: uData.data.ph,
-            ec: uData.data.ec,
-            turbidity: uData.data.turbidity,
-            flowRate: uData.data.flow,
-            status: "COMPLIANT",
-            statusSymbol: "●",
+            id: uData.data?.id || "sim_industrial_cluster",
+            name: uData.data?.name || "Simulated Industrial Cluster (12 Demo Units)",
+            type: "cluster",
+            designation: "Simulated demonstration cluster (not a facility registry)",
+            status: "SIMULATED",
+            latitude: uData.data?.lat ?? 11.115,
+            longitude: uData.data?.lon ?? 77.342,
+            isSimulated: true,
             raw: uData.data,
           });
+        } else if (uData.type === "sensor") {
+          const station = uData.data;
+          selectNode({
+            id: station.station_id || station.sensor_id,
+            name: station.station_name || station.name,
+            type: "sensor",
+            designation: `${station.designation} · ${station.monitoring_agency || "TNPCB"}`,
+            latitude: station.latitude ?? station.lat,
+            longitude: station.longitude ?? station.lon,
+            elevationMeters: station.groundElevationMeters ?? undefined,
+            status: station.measurementsAvailable ? "OBSERVED" : "UNAVAILABLE",
+            isSimulated: false,
+            raw: station,
+          });
         } else if (uData.type === "unit") {
-          const { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount } = uData.data;
+          const { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount, groundElevationMeters } = uData.data;
           selectNode({
             id: unit.unit_id,
-            name: unit.name,
+            name: `${unit.name} (Simulated Demo)`,
             type: "unit",
-            designation: unit.type,
+            designation: `${unit.type} · Simulated Demonstration`,
             latitude: unit.lat,
             longitude: unit.lon,
+            elevationMeters: groundElevationMeters ?? undefined,
             status: unit.status,
             statusSymbol: unit.symbol,
             reusePercent: unit.reuse,
             flowRate: unit.flow,
             confidence: unit.confidence,
+            isSimulated: true,
             raw: { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount },
           });
         } else if (uData.type === "outfall") {
           const { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount } = uData.data;
           selectNode({
             id: outfall.outfall_id,
-            name: `${outfall.outfall_id} — simulated outfall`,
+            name: `${outfall.outfall_id} — Simulated Discharge Path`,
             type: "outfall",
             designation: connectionLabel || "SIMULATED DISCHARGE PATH",
             status: "SIMULATED",
             latitude: outfall.lat,
             longitude: outfall.lon,
             confidence: outfall.confidence,
+            isSimulated: true,
             raw: { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount },
           });
         } else if (uData.type === "groundwater") {
@@ -1513,13 +1517,12 @@ export default function Terrain3DViewer({
           let badgeType: SourceType = "SIMULATED";
 
           if (uData.type === "sensor") {
-            name = uData.data.name;
-            value = `pH ${uData.data.ph} · EC ${uData.data.ec} µS/cm`;
-            badgeType = "SIMULATED";
-          } else if (uData.type === "river_station") {
-            name = uData.data.name;
-            value = `River Station Point · pH ${uData.data.ph} · EC ${uData.data.ec} µS/cm`;
-            badgeType = "SIMULATED";
+            const st = uData.data;
+            name = st.station_name || st.name;
+            value = st.measurementsAvailable
+              ? `TNPCB Station · Readings present`
+              : `TNPCB Station Metadata · Measurements unavailable`;
+            badgeType = "HISTORICAL";
           } else if (uData.type === "hydrology") {
             const batchedHydro = uData.isBatchedHydrology
               ? resolveHydrologyHitByFaceIndex(hit.object, hit.faceIndex)
@@ -1535,8 +1538,12 @@ export default function Terrain3DViewer({
             value = uData.data.label;
             badgeType = "SIMULATED";
           } else if (uData.type === "unit") {
-            name = uData.data.unit.name;
-            value = `${uData.data.unit.reuse}% Reuse · ${uData.data.unit.flow} L/s`;
+            name = `${uData.data.unit.name} (Simulated Demo)`;
+            value = `Simulated Demo · ${uData.data.unit.reuse}% reuse · ${uData.data.unit.flow} L/s`;
+            badgeType = "SIMULATED";
+          } else if (uData.type === "outfall") {
+            name = `${uData.data.outfall.outfall_id} (Simulated Outfall)`;
+            value = "Simulated Discharge Path (Modelled placeholder)";
             badgeType = "SIMULATED";
           } else if (uData.type === "steri_risk") {
             name = uData.data.name;
@@ -1668,11 +1675,13 @@ export default function Terrain3DViewer({
       if (controlsRef.current && cameraRef.current) {
         controlsRef.current.autoRotate = autoRotateRef.current;
 
-        // Marker clustering at low zoom (Item #3)
-        const isZoomedOut = camera.position.y > 65;
-        if (clusterGroupRef.current) clusterGroupRef.current.visible = isZoomedOut;
+        // Marker clustering at low zoom (only active when simulated units layer is enabled)
+        const isZoomedOut = camera.position.y > 32;
+        if (clusterGroupRef.current) {
+          clusterGroupRef.current.visible = isZoomedOut && Boolean(activeLayers.units);
+        }
         if (unitsGroupRef.current) unitsGroupRef.current.visible = activeLayers.units && !isZoomedOut;
-        if (sensorsGroupRef.current) sensorsGroupRef.current.visible = activeLayers.sensors && !isZoomedOut;
+        if (sensorsGroupRef.current) sensorsGroupRef.current.visible = activeLayers.sensors;
 
         // Smooth Camera Fly-To Lerp
         if (targetCamPosRef.current && targetLookAtRef.current) {

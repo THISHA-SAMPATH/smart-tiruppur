@@ -7,6 +7,7 @@ import type {
   LightingPreset,
   SelectedNodeInfo,
   LayerToggles,
+  TNPCBStationsCoverageSummary,
   UserRoleOverlay,
 } from "@/components/Terrain3DViewer";
 import { geoTo3D } from "@/lib/geo/projection";
@@ -117,6 +118,7 @@ export default function Terrain3DPage() {
   const [steriUnavailable, setSteriUnavailable] = useState(false);
   const [compareWithBaseline, setCompareWithBaseline] = useState(false);
   const [terrainProvenance, setTerrainProvenance] = useState<TerrainSourceSummary | null>(null);
+  const [stationsCoverage, setStationsCoverage] = useState<TNPCBStationsCoverageSummary | null>(null);
 
   // Focus Position for Camera Lerp
   const [focusPosition, setFocusPosition] = useState<{ x: number; y: number; z: number } | null>(null);
@@ -127,7 +129,7 @@ export default function Terrain3DPage() {
   // Interaction Analysis Mode: EXPLORE | TRACE | RISK
   const [interactionMode, setInteractionMode] = useState<"EXPLORE" | "TRACE" | "RISK">("EXPLORE");
 
-  // Layer Toggles State (Physical City dominant by default in Explore mode)
+  // Layer Toggles State (Observed & mapped GIS layers ON by default; simulated/procedural demo layers OFF)
   const [layers, setLayers] = useState<LayerToggles>({
     terrain: true,
     contours: true,
@@ -136,10 +138,10 @@ export default function Terrain3DPage() {
     roads: true,
     urbanRoads: true,
     buildings: true,
-    units: true,
+    units: false,
     dischargePaths: false,
-    infrastructure: true,
-    vegetation: true,
+    infrastructure: false,
+    vegetation: false,
     sensors: true,
     groundwater: false,
     floodRisk: false,
@@ -150,7 +152,7 @@ export default function Terrain3DPage() {
 
   // Dynamic KPI Data
   const [unitCount, setUnitCount] = useState<number>(12);
-  const [activeAlerts, setActiveAlerts] = useState<number>(1);
+  const [activeAlerts, setActiveAlerts] = useState<number>(0);
   const [avgReuse, setAvgReuse] = useState<number>(91);
   const [criticalZones, setCriticalZones] = useState<number>(3);
 
@@ -238,10 +240,10 @@ export default function Terrain3DPage() {
           roads: true,
           urbanRoads: true,
           buildings: true,
-          units: true,
+          units: false,
           dischargePaths: false,
-          infrastructure: true,
-          vegetation: true,
+          infrastructure: false,
+          vegetation: false,
           sensors: true,
           groundwater: false,
           floodRisk: false,
@@ -262,6 +264,7 @@ export default function Terrain3DPage() {
         setActiveRailTab("analysis");
         setLayers((prev) => ({
           ...prev,
+          units: true,
           dischargePaths: true,
           pollution: true,
           sensors: true,
@@ -329,7 +332,27 @@ export default function Terrain3DPage() {
     setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const handleSearchResult = (item: { lat: number; lon: number; name: string }) => {
+  const handleToggleSimulationLayers = (enabled: boolean) => {
+    setLayers((prev) => ({
+      ...prev,
+      units: enabled,
+      dischargePaths: enabled,
+      pollution: enabled,
+      sourceSensorInfluence: enabled,
+      infrastructure: enabled,
+      vegetation: enabled,
+      groundwater: enabled,
+      steriRisk: enabled,
+      floodRisk: enabled,
+    }));
+  };
+
+  const handleSearchResult = (item: { lat: number; lon: number; name: string; type?: string }) => {
+    if (item.type === "unit" || item.type === "incident") {
+      setLayers((prev) => ({ ...prev, units: true }));
+    } else if (item.type === "groundwater") {
+      setLayers((prev) => ({ ...prev, groundwater: true }));
+    }
     const pos = geoTo3D(item.lat, item.lon, 0);
     setFocusPosition({ x: pos.x, y: pos.y, z: pos.z });
     setViewMode("3D");
@@ -356,16 +379,16 @@ export default function Terrain3DPage() {
     setUserRole(role);
     switch (role) {
       case "REGULATOR":
-        setLayers({ terrain: true, contours: true, river: true, units: true, sensors: true, groundwater: false, floodRisk: false, pollution: true });
+        setLayers({ terrain: true, contours: true, river: true, units: false, sensors: true, groundwater: false, floodRisk: false, pollution: false });
         break;
       case "GROUNDWATER_OFFICER":
         setLayers({ terrain: true, contours: true, river: true, units: false, sensors: true, groundwater: true, floodRisk: false, pollution: false });
         break;
       case "INDUSTRY":
-        setLayers({ terrain: true, contours: false, river: true, units: true, sensors: true, groundwater: false, floodRisk: false, pollution: false });
+        setLayers({ terrain: true, contours: false, river: true, units: false, sensors: true, groundwater: false, floodRisk: false, pollution: false });
         break;
       case "CITIZEN":
-        setLayers({ terrain: true, contours: false, river: true, units: true, sensors: true, groundwater: true, floodRisk: true, pollution: false });
+        setLayers({ terrain: true, contours: false, river: true, units: false, sensors: true, groundwater: false, floodRisk: false, pollution: false });
         break;
     }
   };
@@ -374,22 +397,22 @@ export default function Terrain3DPage() {
     setActiveAnalysisMode(modeKey);
     switch (modeKey) {
       case "baseline":
-        setLayers({ terrain: true, contours: true, river: true, units: true, sensors: true, groundwater: false, floodRisk: false, pollution: false });
+        setLayers({ terrain: true, contours: true, river: true, drainage: true, roads: true, urbanRoads: true, buildings: true, units: false, dischargePaths: false, infrastructure: false, vegetation: false, sensors: true, groundwater: false, floodRisk: false, pollution: false, sourceSensorInfluence: false, steriRisk: false });
         break;
       case "steri":
-        setLayers({ terrain: true, contours: true, river: true, units: true, sensors: true, groundwater: true, floodRisk: true, pollution: true, steriRisk: true });
+        setLayers({ terrain: true, contours: true, river: true, units: false, sensors: true, groundwater: true, floodRisk: true, pollution: true, steriRisk: true });
         break;
       case "water":
-        setLayers({ terrain: true, contours: true, river: true, units: true, sensors: true, groundwater: false, floodRisk: false, pollution: true });
+        setLayers({ terrain: true, contours: true, river: true, units: true, dischargePaths: true, sensors: true, groundwater: false, floodRisk: false, pollution: true });
         break;
       case "groundwater":
         setLayers({ terrain: true, contours: true, river: true, units: false, sensors: true, groundwater: true, floodRisk: false, pollution: false });
         break;
       case "flood":
-        setLayers({ terrain: true, contours: true, river: true, units: true, sensors: true, groundwater: false, floodRisk: true, pollution: false });
+        setLayers({ terrain: true, contours: true, river: true, units: false, sensors: true, groundwater: false, floodRisk: true, pollution: false });
         break;
       case "compliance":
-        setLayers({ terrain: true, contours: true, river: true, units: true, sensors: true, groundwater: true, floodRisk: false, pollution: true });
+        setLayers({ terrain: true, contours: true, river: true, units: true, dischargePaths: true, sensors: true, groundwater: true, floodRisk: false, pollution: true });
         break;
     }
   };
@@ -434,23 +457,33 @@ export default function Terrain3DPage() {
         <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "11px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
             <span style={{ color: "#64748b" }}>STERI</span>
-            <strong style={{ color: "#0f172a" }}>{steriOverview?.citywideScore ? steriOverview.citywideScore.toFixed(3) : "0.542"}</strong>
+            <strong style={{ color: "#0f172a" }}>
+              {steriOverview?.citywideScore !== undefined ? steriOverview.citywideScore.toFixed(3) : steriUnavailable ? "Unavailable" : "Loading..."}
+            </strong>
             <SourceBadge type="MODELLED" />
           </div>
           <span style={{ color: "#cbd5e1" }}>·</span>
           <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-            <strong style={{ color: "#b91c1c" }}>{steriOverview?.units.filter((u) => u.riskCategory === "HIGH" || u.riskCategory === "VERY HIGH" || u.riskCategory === "CRITICAL").length ?? 3}/6 high-risk</strong>
+            <strong style={{ color: "#b91c1c" }}>
+              {steriOverview?.units
+                ? `${steriOverview.units.filter((u) => u.riskCategory === "HIGH" || u.riskCategory === "VERY HIGH" || u.riskCategory === "CRITICAL").length}/${steriOverview.units.length} modelled high-risk`
+                : "Risk sectors unavailable"}
+            </strong>
             <SourceBadge type="MODELLED" />
           </div>
           <span style={{ color: "#cbd5e1" }}>·</span>
           <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-            <strong style={{ color: "#0f172a" }}>{unitCount} facilities</strong>
+            <strong style={{ color: "#0f172a" }}>
+              {unitCount} demo units ({layers.units ? "visible" : "hidden"})
+            </strong>
             <SourceBadge type="SIMULATED" />
           </div>
           <span style={{ color: "#cbd5e1" }}>·</span>
           <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-            <strong style={{ color: "#0d9488" }}>3 sensors</strong>
-            <SourceBadge type="SIMULATED" />
+            <strong style={{ color: "#0d9488" }}>
+              {stationsCoverage ? `${stationsCoverage.renderedCount}/${stationsCoverage.totalCount}` : "2/3"} TNPCB stations (metadata)
+            </strong>
+            <SourceBadge type="HISTORICAL" />
           </div>
         </div>
       </header>
@@ -626,6 +659,7 @@ export default function Terrain3DPage() {
             steriOverview={steriOverview}
             steriBaseline={compareWithBaseline ? steriBaseline : null}
             onTerrainSourceChange={setTerrainProvenance}
+            onStationsCoverageChange={setStationsCoverage}
             onSelectNode={setSelectedNode}
             onExitTrace={() => {
               handleSelectTask("EXPLORE");
@@ -691,12 +725,14 @@ export default function Terrain3DPage() {
                 lighting={lighting}
                 activeAnalysisMode={activeAnalysisMode}
                 onToggleLayer={toggleLayer}
+                onToggleSimulationLayers={handleToggleSimulationLayers}
                 onSelectAnalysisMode={handleAnalysisModeChange}
                 onChangeLighting={setLighting}
                 compareWithBaseline={compareWithBaseline}
                 onChangeCompareWithBaseline={setCompareWithBaseline}
                 steriDataUnavailable={steriUnavailable}
                 terrainProvenance={terrainProvenance}
+                stationsCoverage={stationsCoverage}
                 onClose={() => setActiveRailTab(null)}
               />
 
