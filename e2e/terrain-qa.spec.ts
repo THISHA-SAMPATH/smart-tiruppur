@@ -1028,4 +1028,134 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       await session.context.close();
     }
   });
+
+  test("9. Verifies Phase 3A.3E.3 batched overlays render cleanly when enabled, preserve default quarantine, and support instanced selection", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser);
+    try {
+      const { page, consoleErrors, pageErrors } = session;
+
+      // 1. Default view keeps simulated overlays off and observed/metadata layers on
+      const demoMasterToggle = page.getByLabel("Show Simulated Demo Layers");
+      const unitsToggle = page.getByLabel("Industrial Facilities (12 Demo Units)");
+      const stationsToggle = page.getByLabel("TNPCB Stations (Metadata Only)");
+      const vegetationToggle = page.getByLabel("Vegetation & Canopy (Procedural)");
+      const groundwaterToggle = page.getByLabel("FIRKA Groundwater (Modelled)");
+
+      await expect(demoMasterToggle).not.toBeChecked();
+      await expect(unitsToggle).not.toBeChecked();
+      await expect(vegetationToggle).not.toBeChecked();
+      await expect(groundwaterToggle).not.toBeChecked();
+      await expect(stationsToggle).toBeChecked();
+
+      await page.waitForTimeout(300);
+      await page.screenshot({
+        path: path.join(SCREENSHOT_DIR, "terrain-qa-observed-default.png"),
+        fullPage: false,
+      });
+
+      // 2. Enable all simulated/modelled batched overlays and verify clean render
+      await demoMasterToggle.click();
+      await expect(demoMasterToggle).toBeChecked();
+      await expect(unitsToggle).toBeChecked();
+      await expect(page.getByLabel("Discharge Paths (Simulated)")).toBeChecked();
+      await expect(page.getByLabel("Pollution Transport (Simulated)")).toBeChecked();
+      await expect(page.getByLabel("Source → Sensor Influence (Sim.)")).toBeChecked();
+      await expect(page.getByLabel("Utility Infrastructure (Procedural)")).toBeChecked();
+      await expect(vegetationToggle).toBeChecked();
+      await expect(groundwaterToggle).toBeChecked();
+
+      await page.getByRole("button", { name: "Close Layer Panel" }).click();
+      await page.waitForTimeout(450);
+      await page.screenshot({
+        path: path.join(SCREENSHOT_DIR, "terrain-qa-simulated-overlays.png"),
+        fullPage: false,
+      });
+
+      // 3. Select instanced simulated unit (sim_unit_007) -> verify instance selection + TRACE scale
+      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      await searchBox.fill("Unit 007");
+      await page.getByText("Angeripalayam Processing 007").first().click();
+      await page.waitForTimeout(1150);
+
+      const canvas = page.locator("canvas").first();
+      const box = await canvas.boundingBox();
+      expect(box).not.toBeNull();
+
+      let inspectedSimUnit = false;
+      for (let dx = -45; dx <= 45 && !inspectedSimUnit; dx += 15) {
+        for (let dy = -45; dy <= 45 && !inspectedSimUnit; dy += 15) {
+          const px = box!.x + box!.width * 0.5 + dx;
+          const py = box!.y + box!.height * 0.5 + dy;
+          await page.mouse.move(px, py);
+          await page.waitForTimeout(30);
+          if ((await page.getByText(/Simulated Demo/i).count()) > 0) {
+            await page.mouse.click(px, py);
+            await page.waitForTimeout(200);
+            const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+            if ((await inspector.count()) > 0) {
+              const text = await inspector.innerText();
+              if (text.includes("Simulated Demonstration Only")) {
+                inspectedSimUnit = true;
+                await page.getByRole("button", { name: /Technical Details & Provenance/i }).click();
+                await expect(inspector).toContainText(/sim_unit_007/);
+                await page.screenshot({
+                  path: path.join(SCREENSHOT_DIR, "terrain-qa-sim-unit-selected.png"),
+                  fullPage: false,
+                });
+                await page.getByRole("button", { name: "Close Inspector" }).click();
+              } else {
+                await page.getByRole("button", { name: "Close Inspector" }).click();
+              }
+            }
+          }
+        }
+      }
+      expect(inspectedSimUnit).toBe(true);
+
+      // 4. Inspect batched TNPCB station (tnpcb_noyyal_002) -> verify unavailable readings preserved
+      await searchBox.fill("Kasipalayam Bridge");
+      await page.getByText("Noyyal River at Kasipalayam Bridge").first().click();
+      await page.waitForTimeout(1150);
+
+      let inspectedStation = false;
+      for (let dx = -45; dx <= 45 && !inspectedStation; dx += 15) {
+        for (let dy = -45; dy <= 45 && !inspectedStation; dy += 15) {
+          const px = box!.x + box!.width * 0.5 + dx;
+          const py = box!.y + box!.height * 0.5 + dy;
+          await page.mouse.move(px, py);
+          await page.waitForTimeout(30);
+          if ((await page.getByText(/TNPCB Station Metadata/i).count()) > 0) {
+            await page.mouse.click(px, py);
+            await page.waitForTimeout(180);
+            const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+            if ((await inspector.count()) > 0) {
+              const text = await inspector.innerText();
+              if (text.includes("tnpcb_noyyal_002")) {
+                inspectedStation = true;
+                expect(text).toMatch(/Measurements unavailable — no observed readings supplied in the current dataset/i);
+                await page.screenshot({
+                  path: path.join(SCREENSHOT_DIR, "terrain-qa-tnpcb-station.png"),
+                  fullPage: false,
+                });
+                await page.getByRole("button", { name: "Close Inspector" }).click();
+              } else {
+                await page.getByRole("button", { name: "Close Inspector" }).click();
+              }
+            }
+          }
+        }
+      }
+      expect(inspectedStation).toBe(true);
+
+      const telemetry = await readTelemetry(page);
+      expect(telemetry.webglContextCreations).toBe(1);
+      expect(telemetry.activeRafCount).toBe(1);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
 });

@@ -97,26 +97,40 @@ test("Phase 3A.3E.2: TNPCB station metadata preserves real attribution, null rea
     bounds,
   });
 
-  // Exactly 2 in-canvas stations rendered, 1 marker each, Orathapalayam retained in outOfCanvasStations
+  // Exactly 2 in-canvas stations batched into 3 InstancedMeshes (1 interactive beacon batch of count 2),
+  // with Orathapalayam retained in outOfCanvasStations
   assert.equal(sensorRes.renderedStations.length, 2);
-  assert.equal(sensorRes.sensorsGroup.children.length, 2);
-  assert.equal(ctx.interactiveObjects.length - prevInteractiveLen, 2);
+  assert.equal(sensorRes.sensorsGroup.children.length, 3);
+  assert.equal(ctx.interactiveObjects.length - prevInteractiveLen, 1);
+  const beaconBatch = sensorRes.sensorsGroup.getObjectByName(
+    "TNPCB_Station_Beacons_Batch",
+  ) as THREE.InstancedMesh;
+  assert.ok(beaconBatch?.isInstancedMesh);
+  assert.equal(beaconBatch.count, 2);
   assert.equal(sensorRes.outOfCanvasStations.length, 1);
   assert.equal(sensorRes.outOfCanvasStations[0].station_id, "tnpcb_noyyal_003");
   assert.equal(sensorRes.outOfCanvasStations[0].longitude, 77.53981);
 
-  // Verify grounded terrain Y matches sampleGroundedWorldPosition (not old +0.55 float)
+  // Verify grounded terrain Y via InstancedMesh base matrix (TNPCB_Station_Bases_Batch sits at gPos.y + 0.03)
+  const baseBatch = sensorRes.sensorsGroup.getObjectByName(
+    "TNPCB_Station_Bases_Batch",
+  ) as THREE.InstancedMesh;
+  assert.ok(baseBatch?.isInstancedMesh);
+  const stationMat = new THREE.Matrix4();
+  const stationPos = new THREE.Vector3();
   for (let i = 0; i < sensorRes.renderedStations.length; i++) {
     const st = sensorRes.renderedStations[i];
-    const obj = sensorRes.sensorsGroup.children[i];
+    baseBatch.getMatrixAt(i, stationMat);
+    stationPos.setFromMatrixPosition(stationMat);
+    const groundYAtStation = stationPos.y - 0.03;
     const expected = sampleGroundedWorldPosition(st.latitude, st.longitude, ctx, 0.025);
     assert.equal(expected.available, true);
-    assert.ok(Math.abs(obj.position.y - expected.position.y) < 1e-6);
+    assert.ok(Math.abs(groundYAtStation - expected.position.y) < 1e-6);
     const demWorldY = elevationMetersToWorldY(
       sampleTerrainGridMeters(st.latitude, st.longitude, dem)!,
       DEFAULT_VERTICAL_EXAGGERATION,
     );
-    assert.ok(obj.position.y >= demWorldY + 0.024);
+    assert.ok(groundYAtStation >= demWorldY + 0.024);
   }
 });
 
@@ -173,16 +187,25 @@ test("Phase 3A.3E.2: Industrial, infrastructure, vegetation, and stations ground
 
   const indRes = buildIndustrialLayer(ctx);
   assert.equal(indRes.renderedCount, 12);
-  for (let i = 0; i < indRes.unitsGroup.children.length; i++) {
+  const padsBatch = indRes.unitsGroup.getObjectByName(
+    "Simulated_Units_Pads_Batch",
+  ) as THREE.InstancedMesh;
+  assert.ok(padsBatch?.isInstancedMesh);
+  const unitMat = new THREE.Matrix4();
+  const unitPos = new THREE.Vector3();
+  for (let i = 0; i < indRes.renderedCount; i++) {
     const u = INDUSTRIAL_UNITS_GEO[i];
+    padsBatch.getMatrixAt(i, unitMat);
+    unitPos.setFromMatrixPosition(unitMat);
+    const groundYAtUnit = unitPos.y - 0.02;
     const expected = sampleGroundedWorldPosition(u.lat, u.lon, ctx, 0.02);
     assert.equal(expected.available, true);
-    assert.ok(Math.abs(indRes.unitsGroup.children[i].position.y - expected.position.y) < 1e-6);
+    assert.ok(Math.abs(groundYAtUnit - expected.position.y) < 1e-6);
     const demWorldY = elevationMetersToWorldY(
       sampleTerrainGridMeters(u.lat, u.lon, dem)!,
       DEFAULT_VERTICAL_EXAGGERATION,
     );
-    assert.ok(indRes.unitsGroup.children[i].position.y >= demWorldY + 0.019);
+    assert.ok(groundYAtUnit >= demWorldY + 0.019);
   }
 
   const infraRes = buildInfrastructureLayer(ctx);

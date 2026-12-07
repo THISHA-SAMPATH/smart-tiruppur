@@ -98,10 +98,33 @@ export interface IndustrialOutfallConnection {
   connectionLabel: "SIMULATED DISCHARGE PATH";
 }
 
+export interface IndustrialUnitInstanceData {
+  unit: IndustrialUnitGeo;
+  outfall: IndustrialOutfall;
+  sourceStrength: number;
+  normalizedSourceStrength: number;
+  connectionLabel: "SIMULATED DISCHARGE PATH";
+  groundElevationMeters: number | null;
+  downstreamSensorCount?: number;
+  position: THREE.Vector3;
+}
+
+export interface IndustrialOutfallInstanceData {
+  unit: IndustrialUnitGeo;
+  outfall: IndustrialOutfall;
+  sourceStrength: number;
+  normalizedSourceStrength: number;
+  connectionLabel: "SIMULATED DISCHARGE PATH";
+  groundElevationMeters: number | null;
+  downstreamSensorCount?: number;
+}
+
 export interface IndustrialBuilderResult {
   unitsGroup: THREE.Group;
   dischargePathsGroup: THREE.Group;
   outfallConnections: IndustrialOutfallConnection[];
+  unitInstances: IndustrialUnitInstanceData[];
+  outfallInstances: IndustrialOutfallInstanceData[];
   renderedCount: number;
   skippedOutOfBoundsOrNoDataCount: number;
 }
@@ -109,6 +132,8 @@ export interface IndustrialBuilderResult {
 export interface BuildIndustrialLayerOptions {
   bounds?: GeographicBounds;
 }
+
+const traceScaleDummy = new THREE.Object3D();
 
 function nearestPointOnCurve(curve: THREE.CatmullRomCurve3, point: THREE.Vector3) {
   const steps = 512;
@@ -129,8 +154,81 @@ function nearestPointOnCurve(curve: THREE.CatmullRomCurve3, point: THREE.Vector3
 }
 
 /**
- * Builds explicitly labelled simulated demonstration facilities and hypothetical discharge paths,
- * grounded onto Copernicus DEM / rendered terrain surface inside canvas bounds.
+ * Resolves a raycast hit against a batched/instanced industrial unit mesh back to its exact facility data.
+ */
+export function resolveIndustrialUnitHit(
+  object: THREE.Object3D,
+  instanceId?: number,
+): IndustrialUnitInstanceData | null {
+  const records = object.userData?.unitRecords as IndustrialUnitInstanceData[] | undefined;
+  if (Array.isArray(records) && typeof instanceId === "number") {
+    return records[instanceId] ?? null;
+  }
+  return (object.userData?.data as IndustrialUnitInstanceData | undefined) ?? null;
+}
+
+/**
+ * Resolves a raycast hit against an instanced outfall disc or batched discharge LineSegments back to its outfall data.
+ */
+export function resolveOutfallHit(
+  object: THREE.Object3D,
+  instanceId?: number,
+  vertexIndex?: number,
+): IndustrialOutfallInstanceData | null {
+  const records = object.userData?.outfallRecords as IndustrialOutfallInstanceData[] | undefined;
+  if (Array.isArray(records)) {
+    if (typeof instanceId === "number") {
+      return records[instanceId] ?? null;
+    }
+    if (typeof vertexIndex === "number" && vertexIndex >= 0) {
+      return records[Math.floor(vertexIndex / 2)] ?? null;
+    }
+  }
+  return (object.userData?.data as IndustrialOutfallInstanceData | undefined) ?? null;
+}
+
+/**
+ * Updates per-instance scales of the 5 instanced industrial unit meshes around each unit's ground anchor
+ * without rebuilding geometries during TRACE mode entry/exit. Returns the highlighted unit world position.
+ */
+export function applyIndustrialTraceHighlight(
+  unitsRoot: THREE.Object3D | null | undefined,
+  selectedUnitId: string | null,
+): THREE.Vector3 | null {
+  if (!unitsRoot) return null;
+
+  let activeUnitPos: THREE.Vector3 | null = null;
+  unitsRoot.traverse((child) => {
+    if (!(child instanceof THREE.InstancedMesh)) return;
+    const records = child.userData?.unitRecords as IndustrialUnitInstanceData[] | undefined;
+    const localOffset = child.userData?.partOffset as [number, number, number] | undefined;
+    if (!Array.isArray(records) || !localOffset) return;
+
+    for (let i = 0; i < records.length; i++) {
+      const rec = records[i];
+      const scale = selectedUnitId ? (rec.unit.unit_id === selectedUnitId ? 1.4 : 0.65) : 1.0;
+      if (selectedUnitId && rec.unit.unit_id === selectedUnitId && activeUnitPos === null) {
+        activeUnitPos = rec.position.clone();
+      }
+      traceScaleDummy.position.set(
+        rec.position.x + localOffset[0] * scale,
+        rec.position.y + localOffset[1] * scale,
+        rec.position.z + localOffset[2] * scale,
+      );
+      traceScaleDummy.scale.set(scale, scale, scale);
+      traceScaleDummy.updateMatrix();
+      child.setMatrixAt(i, traceScaleDummy.matrix);
+    }
+    child.instanceMatrix.needsUpdate = true;
+    child.computeBoundingSphere();
+  });
+
+  return activeUnitPos;
+}
+
+/**
+ * Builds instanced simulated demonstration facilities (5 draw calls) and batched outfall/discharge
+ * geometry (<=2 draw calls), grounded onto Copernicus DEM / rendered terrain surface inside canvas bounds.
  */
 export function buildIndustrialLayer(
   ctx: LayerBuilderContext,
@@ -146,51 +244,12 @@ export function buildIndustrialLayer(
   const strengths = INDUSTRIAL_OUTFALLS.map((outfall) => outfall.flow_rate * outfall.concentration);
   const maxStrength = Math.max(...strengths, 1);
 
-  // Shared geometries & base materials across all simulated industrial facility assemblies
-  const padGeo = new THREE.CylinderGeometry(0.65, 0.65, 0.04, 24);
-  const padMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 });
-  const buildingGeo = new THREE.BoxGeometry(1.2, 0.65, 0.9);
-  const buildingMat = new THREE.MeshStandardMaterial({
-    color: 0xd1d5db,
-    roughness: 0.6,
-    metalness: 0.05,
-  });
-  const roofGeo = new THREE.BoxGeometry(1.1, 0.2, 0.7);
-  const roofMat = new THREE.MeshStandardMaterial({
-    color: 0x9ca3af,
-    roughness: 0.5,
-    metalness: 0.05,
-  });
-  const stackGeo = new THREE.CylinderGeometry(0.08, 0.1, 0.9, 12);
-  const stackMat = new THREE.MeshStandardMaterial({
-    color: 0x94a3b8,
-    roughness: 0.5,
-    metalness: 0.2,
-  });
-  const dotGeo = new THREE.CylinderGeometry(0.25, 0.25, 0.1, 24);
-  const outfallGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.08, 16);
-  const outfallMat = new THREE.MeshStandardMaterial({ color: 0xfdba74, roughness: 0.3 });
-  const lineMat = new THREE.LineBasicMaterial({
-    color: 0x0d9488,
-    transparent: true,
-    opacity: 0.5,
-  });
+  const unitInstances: IndustrialUnitInstanceData[] = [];
+  const outfallInstances: IndustrialOutfallInstanceData[] = [];
+  const outfallPositions: THREE.Vector3[] = [];
+  const lineOutfallRecords: IndustrialOutfallInstanceData[] = [];
+  const dischargeLinePositions: number[] = [];
 
-  const statusMatCache = new Map<number, THREE.MeshStandardMaterial>();
-  const getStatusMaterial = (hex: number) => {
-    const cached = statusMatCache.get(hex);
-    if (cached) return cached;
-    const mat = new THREE.MeshStandardMaterial({
-      color: hex,
-      roughness: 0.3,
-      emissive: hex,
-      emissiveIntensity: 0.2,
-    });
-    statusMatCache.set(hex, mat);
-    return mat;
-  };
-
-  let renderedCount = 0;
   let skippedOutOfBoundsOrNoDataCount = 0;
 
   INDUSTRIAL_UNITS_GEO.forEach((unit, index) => {
@@ -210,58 +269,19 @@ export function buildIndustrialLayer(
       return;
     }
 
-    renderedCount++;
-    const group = new THREE.Group();
-    group.position.copy(facilityGround.position);
-
-    const statusColor =
-      unit.status === "INVESTIGATE"
-        ? 0xb91c1c
-        : unit.status === "WARNING"
-          ? 0xfdba74
-          : 0x0d9488;
-
-    const padMesh = new THREE.Mesh(padGeo, padMat);
-    padMesh.position.y = 0.02;
-    group.add(padMesh);
-
-    const mainBuilding = new THREE.Mesh(buildingGeo, buildingMat);
-    mainBuilding.position.y = 0.35;
-    mainBuilding.castShadow = true;
-    mainBuilding.receiveShadow = true;
-    group.add(mainBuilding);
-
-    const roofMesh = new THREE.Mesh(roofGeo, roofMat);
-    roofMesh.position.y = 0.75;
-    roofMesh.castShadow = true;
-    group.add(roofMesh);
-
-    const stackMesh = new THREE.Mesh(stackGeo, stackMat);
-    stackMesh.position.set(0.38, 0.65, 0.2);
-    stackMesh.castShadow = true;
-    group.add(stackMesh);
-
-    const innerDot = new THREE.Mesh(dotGeo, getStatusMaterial(statusColor));
-    innerDot.position.y = 0.88;
-    innerDot.userData = {
-      type: "unit",
-      provenance: "SIMULATED_DEMONSTRATION",
-      isSimulated: true,
-      data: {
-        unit,
-        outfall: INDUSTRIAL_OUTFALLS[index],
-        sourceStrength: strengths[index],
-        normalizedSourceStrength: strengths[index] / maxStrength,
-        connectionLabel: "SIMULATED DISCHARGE PATH",
-        groundElevationMeters:
-          facilityGround.elevationMeters !== null
-            ? Number(facilityGround.elevationMeters.toFixed(1))
-            : null,
-      },
+    const unitRecord: IndustrialUnitInstanceData = {
+      unit,
+      outfall: INDUSTRIAL_OUTFALLS[index],
+      sourceStrength: strengths[index],
+      normalizedSourceStrength: strengths[index] / maxStrength,
+      connectionLabel: "SIMULATED DISCHARGE PATH",
+      groundElevationMeters:
+        facilityGround.elevationMeters !== null
+          ? Number(facilityGround.elevationMeters.toFixed(1))
+          : null,
+      position: facilityGround.position.clone(),
     };
-    group.add(innerDot);
-    ctx.interactiveObjects.push(innerDot);
-    unitsGroup.add(group);
+    unitInstances.push(unitRecord);
 
     const outfall = INDUSTRIAL_OUTFALLS[index];
     if (!isPointWithinBounds(outfall.lat, outfall.lon, bounds)) {
@@ -277,26 +297,19 @@ export function buildIndustrialLayer(
       return;
     }
 
-    const outfallMarker = new THREE.Mesh(outfallGeo, outfallMat);
-    outfallMarker.position.copy(outfallGround.position);
-    outfallMarker.userData = {
-      type: "outfall",
-      provenance: "SIMULATED_DEMONSTRATION",
-      isSimulated: true,
-      data: {
-        unit,
-        outfall,
-        sourceStrength: strengths[index],
-        normalizedSourceStrength: strengths[index] / maxStrength,
-        connectionLabel: "SIMULATED DISCHARGE PATH",
-        groundElevationMeters:
-          outfallGround.elevationMeters !== null
-            ? Number(outfallGround.elevationMeters.toFixed(1))
-            : null,
-      },
+    const outfallRecord: IndustrialOutfallInstanceData = {
+      unit,
+      outfall,
+      sourceStrength: strengths[index],
+      normalizedSourceStrength: strengths[index] / maxStrength,
+      connectionLabel: "SIMULATED DISCHARGE PATH",
+      groundElevationMeters:
+        outfallGround.elevationMeters !== null
+          ? Number(outfallGround.elevationMeters.toFixed(1))
+          : null,
     };
-    dischargePathsGroup.add(outfallMarker);
-    ctx.interactiveObjects.push(outfallMarker);
+    outfallInstances.push(outfallRecord);
+    outfallPositions.push(outfallGround.position.clone());
 
     if (ctx.activeWaterwayCurve) {
       const nearest = nearestPointOnCurve(ctx.activeWaterwayCurve, outfallGround.position);
@@ -312,53 +325,177 @@ export function buildIndustrialLayer(
       };
       connections.push(connection);
 
-      const geometry = new THREE.BufferGeometry().setFromPoints([
-        outfallGround.position,
-        nearest.position,
-      ]);
-      const path = new THREE.Line(geometry, lineMat);
-      path.userData = {
-        type: "outfall",
-        provenance: "SIMULATED_DEMONSTRATION",
-        isSimulated: true,
-        data: {
-          unit,
-          outfall,
-          sourceStrength: connection.sourceStrength,
-          normalizedSourceStrength: connection.normalizedSourceStrength,
-          connectionLabel: connection.connectionLabel,
-        },
-      };
-      dischargePathsGroup.add(path);
-      ctx.interactiveObjects.push(path);
+      dischargeLinePositions.push(
+        outfallGround.position.x,
+        outfallGround.position.y,
+        outfallGround.position.z,
+        nearest.position.x,
+        nearest.position.y,
+        nearest.position.z,
+      );
+      lineOutfallRecords.push(outfallRecord);
     }
   });
 
-  if (renderedCount === 0) {
-    padGeo.dispose();
-    padMat.dispose();
-    buildingGeo.dispose();
-    buildingMat.dispose();
-    roofGeo.dispose();
-    roofMat.dispose();
-    stackGeo.dispose();
-    stackMat.dispose();
-    dotGeo.dispose();
-    outfallGeo.dispose();
-    outfallMat.dispose();
-    lineMat.dispose();
-    for (const mat of statusMatCache.values()) {
-      mat.dispose();
+  // 1. Emit 5 InstancedMesh draw calls for simulated facility assemblies
+  if (unitInstances.length > 0) {
+    const count = unitInstances.length;
+    const dummy = new THREE.Object3D();
+
+    const makeUnitBatch = (
+      name: string,
+      geometry: THREE.BufferGeometry,
+      material: THREE.Material,
+      partOffset: [number, number, number],
+      options: { castShadow?: boolean; receiveShadow?: boolean; interactive?: boolean } = {},
+    ) => {
+      const mesh = new THREE.InstancedMesh(geometry, material, count);
+      mesh.name = name;
+      mesh.castShadow = Boolean(options.castShadow);
+      mesh.receiveShadow = Boolean(options.receiveShadow);
+      mesh.frustumCulled = false;
+      mesh.userData = {
+        ...(options.interactive ? { type: "unit" } : { type: "unit_visual" }),
+        provenance: "SIMULATED_DEMONSTRATION",
+        isSimulated: true,
+        isInstancedUnits: true,
+        partOffset,
+        unitRecords: unitInstances,
+      };
+      for (let i = 0; i < count; i++) {
+        const pos = unitInstances[i].position;
+        dummy.position.set(
+          pos.x + partOffset[0],
+          pos.y + partOffset[1],
+          pos.z + partOffset[2],
+        );
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingBox();
+      mesh.computeBoundingSphere();
+      unitsGroup.add(mesh);
+      if (options.interactive) {
+        ctx.interactiveObjects.push(mesh);
+      }
+      return mesh;
+    };
+
+    makeUnitBatch(
+      "Simulated_Units_Pads_Batch",
+      new THREE.CylinderGeometry(0.65, 0.65, 0.04, 24),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 }),
+      [0, 0.02, 0],
+    );
+    makeUnitBatch(
+      "Simulated_Units_Bodies_Batch",
+      new THREE.BoxGeometry(1.2, 0.65, 0.9),
+      new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.6, metalness: 0.05 }),
+      [0, 0.35, 0],
+      { castShadow: true, receiveShadow: true, interactive: true },
+    );
+    makeUnitBatch(
+      "Simulated_Units_Roofs_Batch",
+      new THREE.BoxGeometry(1.1, 0.2, 0.7),
+      new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.5, metalness: 0.05 }),
+      [0, 0.75, 0],
+      { castShadow: true },
+    );
+    makeUnitBatch(
+      "Simulated_Units_Stacks_Batch",
+      new THREE.CylinderGeometry(0.08, 0.1, 0.9, 12),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5, metalness: 0.2 }),
+      [0.38, 0.65, 0.2],
+      { castShadow: true },
+    );
+
+    const statusDotsMesh = makeUnitBatch(
+      "Simulated_Units_Status_Dots_Batch",
+      new THREE.CylinderGeometry(0.25, 0.25, 0.1, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.3,
+        emissive: 0x0f172a,
+        emissiveIntensity: 0.12,
+      }),
+      [0, 0.88, 0],
+      { interactive: true },
+    );
+    const col = new THREE.Color();
+    for (let i = 0; i < count; i++) {
+      const status = unitInstances[i].unit.status;
+      const hex =
+        status === "INVESTIGATE"
+          ? 0xb91c1c
+          : status === "WARNING"
+            ? 0xfdba74
+            : 0x0d9488;
+      col.setHex(hex);
+      statusDotsMesh.setColorAt(i, col);
     }
-  } else if (connections.length === 0) {
-    lineMat.dispose();
+    if (statusDotsMesh.instanceColor) statusDotsMesh.instanceColor.needsUpdate = true;
+  }
+
+  // 2. Emit 1 InstancedMesh for outfall markers + 1 LineSegments batch for discharge paths
+  if (outfallInstances.length > 0) {
+    const dummy = new THREE.Object3D();
+    const outfallMesh = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.3, 0.3, 0.08, 16),
+      new THREE.MeshStandardMaterial({ color: 0xfdba74, roughness: 0.3 }),
+      outfallInstances.length,
+    );
+    outfallMesh.name = "Simulated_Outfalls_Batch";
+    outfallMesh.frustumCulled = false;
+    outfallMesh.userData = {
+      type: "outfall",
+      provenance: "SIMULATED_DEMONSTRATION",
+      isSimulated: true,
+      isInstancedOutfalls: true,
+      outfallRecords: outfallInstances,
+    };
+    for (let i = 0; i < outfallInstances.length; i++) {
+      dummy.position.copy(outfallPositions[i]);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      outfallMesh.setMatrixAt(i, dummy.matrix);
+    }
+    outfallMesh.instanceMatrix.needsUpdate = true;
+    outfallMesh.computeBoundingBox();
+    outfallMesh.computeBoundingSphere();
+    dischargePathsGroup.add(outfallMesh);
+    ctx.interactiveObjects.push(outfallMesh);
+  }
+
+  if (dischargeLinePositions.length >= 6) {
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute("position", new THREE.Float32BufferAttribute(dischargeLinePositions, 3));
+    const lineMat = new THREE.LineBasicMaterial({
+      color: 0x0d9488,
+      transparent: true,
+      opacity: 0.5,
+    });
+    const lineSegments = new THREE.LineSegments(lineGeo, lineMat);
+    lineSegments.name = "Simulated_Discharge_Lines_Batch";
+    lineSegments.userData = {
+      type: "outfall",
+      provenance: "SIMULATED_DEMONSTRATION",
+      isSimulated: true,
+      isBatchedDischargeLines: true,
+      outfallRecords: lineOutfallRecords,
+    };
+    dischargePathsGroup.add(lineSegments);
+    ctx.interactiveObjects.push(lineSegments);
   }
 
   return {
     unitsGroup,
     dischargePathsGroup,
     outfallConnections: connections,
-    renderedCount,
+    unitInstances,
+    outfallInstances,
+    renderedCount: unitInstances.length,
     skippedOutOfBoundsOrNoDataCount,
   };
 }

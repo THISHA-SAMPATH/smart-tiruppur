@@ -141,6 +141,8 @@ export interface SourceSensorLink {
 export interface SensorLayerResult {
   sensorsGroup: THREE.Group;
   sourceSensorInfluenceGroup: THREE.Group;
+  pulseRingMesh: THREE.InstancedMesh | null;
+  pulseRingPositions: THREE.Vector3[];
   sensors: SensorRenderData[];
   renderedStations: SensorRenderData[];
   outOfCanvasStations: TNPCBStationMetadata[];
@@ -340,9 +342,23 @@ function nearestPointOnCurve(curve: THREE.CatmullRomCurve3, point: THREE.Vector3
 }
 
 /**
- * Renders real TNPCB station metadata locations (single grounded marker per in-canvas station)
- * without fabricating pH/EC/turbidity/DO/BOD/TSS/flow measurements, and excludes out-of-canvas
- * stations (e.g. Orathapalayam Dam) without clamping them onto the terrain border.
+ * Resolves a raycast hit on the instanced TNPCB station beacon mesh back to its exact station metadata.
+ */
+export function resolveStationHit(
+  object: THREE.Object3D,
+  instanceId?: number,
+): SensorRenderData | null {
+  const records = object.userData?.stationRecords as SensorRenderData[] | undefined;
+  if (Array.isArray(records) && typeof instanceId === "number") {
+    return records[instanceId] ?? null;
+  }
+  return (object.userData?.data as SensorRenderData | undefined) ?? null;
+}
+
+/**
+ * Renders real TNPCB station metadata locations batched into <=3 InstancedMesh draw calls
+ * and batches simulated source-to-station curves into 1 LineSegments draw call (<=2 target),
+ * preserving null/unavailable parameters and excluding out-of-canvas Orathapalayam without clamping.
  */
 export function buildSensorLayer(
   ctx: LayerBuilderContext,
@@ -364,26 +380,8 @@ export function buildSensorLayer(
   const outOfCanvasStations: TNPCBStationMetadata[] = [];
   const unavailableDemStations: TNPCBStationMetadata[] = [];
   const sourceSensorLinks: SourceSensorLink[] = [];
-
-  // Shared GPU geometries & materials across rendered stations
-  const baseGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.06, 24);
-  const baseMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 });
-  const beaconGeo = new THREE.CylinderGeometry(0.2, 0.26, 0.45, 16);
-  const beaconMat = new THREE.MeshStandardMaterial({
-    color: 0x0d9488,
-    emissive: 0x0f766e,
-    emissiveIntensity: 0.35,
-    roughness: 0.25,
-  });
-  const pulseRingGeo = new THREE.RingGeometry(0.55, 0.72, 32);
-  pulseRingGeo.rotateX(-Math.PI / 2);
-  const pulseRingMat = new THREE.MeshBasicMaterial({
-    color: 0x0d9488,
-    transparent: true,
-    opacity: 0.45,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
+  const influencePositions: number[] = [];
+  const influenceColors: number[] = [];
 
   const inCanvasWithCurve = inputStations
     .map((station) => {
@@ -418,9 +416,13 @@ export function buildSensorLayer(
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
-  // Build simulated source->station curves strictly as clearly labeled simulation overlays
+  // Batch simulated source->station curves into 1 vertex-colored LineSegments draw call
   if (curve && outfallConnections.length > 0 && inCanvasWithCurve.length > 0) {
     const curveLength = Math.max(curve.getLength(), 0.001);
+    const lowCol = new THREE.Color(0xc4b5fd);
+    const highCol = new THREE.Color(0x9333ea);
+    const c = new THREE.Color();
+
     inCanvasWithCurve.forEach((entry) => {
       if (!entry.nearest) return;
       const stationChainage = entry.nearest.t * curveLength;
@@ -443,97 +445,153 @@ export function buildSensorLayer(
         sourceSensorLinks.push(link);
         if (!downstream) return;
 
-        const routePoints: THREE.Vector3[] = [];
-        for (let step = 0; step <= 32; step++) {
-          routePoints.push(
-            curve.getPoint(
-              connection.waterwayT + (entry.nearest!.t - connection.waterwayT) * (step / 32),
-            ),
+        c.copy(lowCol).lerp(highCol, Math.min(1, Math.max(0, influence)));
+        const steps = 32;
+        let prevPt = curve.getPoint(connection.waterwayT);
+        for (let step = 1; step <= steps; step++) {
+          const nextPt = curve.getPoint(
+            connection.waterwayT + (entry.nearest!.t - connection.waterwayT) * (step / steps),
           );
+          influencePositions.push(prevPt.x, prevPt.y, prevPt.z, nextPt.x, nextPt.y, nextPt.z);
+          influenceColors.push(c.r, c.g, c.b, c.r, c.g, c.b);
+          prevPt = nextPt;
         }
-        const path = new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints(routePoints),
-          new THREE.LineBasicMaterial({
-            color: 0xa855f7,
-            transparent: true,
-            opacity: 0.15 + influence * 0.55,
-          }),
-        );
-        path.userData = {
-          type: "source_sensor_influence",
-          provenance: "SIMULATED_DEMONSTRATION",
-          label: "Simulated scenario source influence (not measured transport)",
-          data: link,
-        };
-        sourceSensorInfluenceGroup.add(path);
       });
     });
+
+    if (influencePositions.length >= 6) {
+      const influenceGeo = new THREE.BufferGeometry();
+      influenceGeo.setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(influencePositions, 3),
+      );
+      influenceGeo.setAttribute(
+        "color",
+        new THREE.Float32BufferAttribute(influenceColors, 3),
+      );
+      const influenceMat = new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.65,
+      });
+      const influenceLines = new THREE.LineSegments(influenceGeo, influenceMat);
+      influenceLines.name = "Simulated_Source_Influence_Batch";
+      influenceLines.userData = {
+        type: "source_sensor_influence",
+        provenance: "SIMULATED_DEMONSTRATION",
+        label: "Simulated scenario source influence (not measured transport)",
+        links: sourceSensorLinks,
+      };
+      sourceSensorInfluenceGroup.add(influenceLines);
+    }
   }
 
-  for (const entry of inCanvasWithCurve) {
-    const renderData: SensorRenderData = {
-      ...entry.station,
-      sensor_id: entry.station.station_id,
-      name: entry.station.station_name,
-      lat: entry.station.latitude,
-      lon: entry.station.longitude,
-      groundElevationMeters:
-        entry.grounded.elevationMeters !== null
-          ? Number(entry.grounded.elevationMeters.toFixed(1))
-          : null,
-      distanceToRiverWorld: entry.nearest ? Number(entry.nearest.distance.toFixed(3)) : null,
-      riverGeometrySource: !curve
-        ? "UNAVAILABLE"
-        : isGisRiverLoaded
-          ? "OPEN_DATA_GIS"
-          : "SIMULATED_FALLBACK",
-      simulatedSourceInfluence: null,
-      upstreamSimulatedSourceCount: null,
-    };
-    renderedStations.push(renderData);
+  const pulseRingPositions: THREE.Vector3[] = [];
+  let pulseRingMesh: THREE.InstancedMesh | null = null;
 
-    const group = new THREE.Group();
-    group.name = `TNPCB_Station_${entry.station.station_id}`;
-    group.position.copy(entry.grounded.position);
+  if (inCanvasWithCurve.length > 0) {
+    const count = inCanvasWithCurve.length;
+    for (const entry of inCanvasWithCurve) {
+      renderedStations.push({
+        ...entry.station,
+        sensor_id: entry.station.station_id,
+        name: entry.station.station_name,
+        lat: entry.station.latitude,
+        lon: entry.station.longitude,
+        groundElevationMeters:
+          entry.grounded.elevationMeters !== null
+            ? Number(entry.grounded.elevationMeters.toFixed(1))
+            : null,
+        distanceToRiverWorld: entry.nearest ? Number(entry.nearest.distance.toFixed(3)) : null,
+        riverGeometrySource: !curve
+          ? "UNAVAILABLE"
+          : isGisRiverLoaded
+            ? "OPEN_DATA_GIS"
+            : "SIMULATED_FALLBACK",
+        simulatedSourceInfluence: null,
+        upstreamSimulatedSourceCount: null,
+      });
+    }
 
-    const baseMesh = new THREE.Mesh(baseGeo, baseMat);
-    baseMesh.position.y = 0.03;
-    group.add(baseMesh);
+    const dummy = new THREE.Object3D();
 
-    const beaconMesh = new THREE.Mesh(beaconGeo, beaconMat);
-    beaconMesh.position.y = 0.255;
-    beaconMesh.name = `TNPCB_Marker_${entry.station.station_id}`;
-    beaconMesh.userData = {
+    const baseGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.06, 24);
+    const baseMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 });
+    const baseBatch = new THREE.InstancedMesh(baseGeo, baseMat, count);
+    baseBatch.name = "TNPCB_Station_Bases_Batch";
+    baseBatch.frustumCulled = false;
+
+    const beaconGeo = new THREE.CylinderGeometry(0.2, 0.26, 0.45, 16);
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0x0d9488,
+      emissive: 0x0f766e,
+      emissiveIntensity: 0.35,
+      roughness: 0.25,
+    });
+    const beaconBatch = new THREE.InstancedMesh(beaconGeo, beaconMat, count);
+    beaconBatch.name = "TNPCB_Station_Beacons_Batch";
+    beaconBatch.frustumCulled = false;
+    beaconBatch.userData = {
       type: "sensor",
       sourceType: "OPEN_DATA",
       provenance: "STATION_METADATA_ONLY",
       isSimulated: false,
-      data: renderData,
+      isInstancedStations: true,
+      stationRecords: renderedStations,
     };
-    group.add(beaconMesh);
 
-    const pulseRing = new THREE.Mesh(pulseRingGeo, pulseRingMat);
-    pulseRing.name = "Sensor_Pulse_Ring";
-    pulseRing.position.y = 0.02;
-    group.add(pulseRing);
+    const pulseRingGeo = new THREE.RingGeometry(0.55, 0.72, 32);
+    pulseRingGeo.rotateX(-Math.PI / 2);
+    const pulseRingMat = new THREE.MeshBasicMaterial({
+      color: 0x0d9488,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    pulseRingMesh = new THREE.InstancedMesh(pulseRingGeo, pulseRingMat, count);
+    pulseRingMesh.name = "Sensor_Pulse_Ring_Batch";
+    pulseRingMesh.frustumCulled = false;
+    pulseRingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
-    sensorsGroup.add(group);
-    ctx.interactiveObjects.push(beaconMesh);
-  }
+    for (let i = 0; i < count; i++) {
+      const gPos = inCanvasWithCurve[i].grounded.position;
 
-  // Dispose unused shared templates if zero in-canvas stations rendered
-  if (inCanvasWithCurve.length === 0) {
-    baseGeo.dispose();
-    baseMat.dispose();
-    beaconGeo.dispose();
-    beaconMat.dispose();
-    pulseRingGeo.dispose();
-    pulseRingMat.dispose();
+      dummy.position.set(gPos.x, gPos.y + 0.03, gPos.z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      baseBatch.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(gPos.x, gPos.y + 0.255, gPos.z);
+      dummy.updateMatrix();
+      beaconBatch.setMatrixAt(i, dummy.matrix);
+
+      const pulseAnchor = new THREE.Vector3(gPos.x, gPos.y + 0.02, gPos.z);
+      pulseRingPositions.push(pulseAnchor);
+      dummy.position.copy(pulseAnchor);
+      dummy.updateMatrix();
+      pulseRingMesh.setMatrixAt(i, dummy.matrix);
+    }
+
+    baseBatch.instanceMatrix.needsUpdate = true;
+    beaconBatch.instanceMatrix.needsUpdate = true;
+    pulseRingMesh.instanceMatrix.needsUpdate = true;
+    baseBatch.computeBoundingSphere();
+    beaconBatch.computeBoundingBox();
+    beaconBatch.computeBoundingSphere();
+    pulseRingMesh.computeBoundingSphere();
+
+    sensorsGroup.add(baseBatch);
+    sensorsGroup.add(beaconBatch);
+    sensorsGroup.add(pulseRingMesh);
+    ctx.interactiveObjects.push(beaconBatch);
   }
 
   return {
     sensorsGroup,
     sourceSensorInfluenceGroup,
+    pulseRingMesh,
+    pulseRingPositions,
     sensors: renderedStations,
     renderedStations,
     outOfCanvasStations,
