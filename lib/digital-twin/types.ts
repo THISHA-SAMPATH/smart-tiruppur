@@ -161,12 +161,21 @@ export interface RoadGISDataset {
 // ---------------------------------------------------------------------------
 // OPEN DATA BUILDING FOOTPRINT GIS INTERFACES
 // ---------------------------------------------------------------------------
+export type BuildingHeightProvenance =
+  | "osm_height"
+  | "osm_levels_estimate"
+  | "typology_estimate"
+  | "generic_fallback";
+
 export interface BuildingFeatureProperties {
   featureId?: string | number;
   name?: string;
   building?: string;
   height?: string | number;
   levels?: string | number;
+  heightMeters?: number;
+  heightProvenance?: BuildingHeightProvenance;
+  heightAssumptionNote?: string;
   source: "OpenStreetMap";
   sourceType: "OPEN_DATA";
   originalProperties: Record<string, any>;

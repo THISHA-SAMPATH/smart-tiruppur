@@ -352,6 +352,54 @@ export default function InspectorPanel({
         )}
 
         {/* ------------------------------------------------------------------ */}
+        {/* BUILDING FOOTPRINT & HEIGHT PROVENANCE INSPECTOR                   */}
+        {/* ------------------------------------------------------------------ */}
+        {selectedNode.type === "building" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", fontSize: "11px", fontFamily: "JetBrains Mono, monospace" }}>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>SOURCE / OSM ID</span>
+                <strong style={{ color: "#0f172a" }}>
+                  {selectedNode.raw?.source || "OpenStreetMap"} · {selectedNode.raw?.featureId || selectedNode.id}
+                </strong>
+              </div>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>TYPOLOGY</span>
+                <strong style={{ color: "#0f172a" }}>
+                  {selectedNode.raw?.typology || "RESIDENTIAL"}
+                  {selectedNode.raw?.building ? ` (${selectedNode.raw.building})` : ""}
+                </strong>
+              </div>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>
+                  {selectedNode.raw?.isHeightEstimated === false ? "OSM TAGGED HEIGHT" : "HEIGHT (VIS. EST.)"}
+                </span>
+                <strong style={{ color: "#0f172a" }}>
+                  {typeof selectedNode.raw?.heightMeters === "number"
+                    ? `${selectedNode.raw.heightMeters.toFixed(1)} m${selectedNode.raw?.levels ? ` (${selectedNode.raw.levels}L)` : ""}`
+                    : "5.0 m (est.)"}
+                </strong>
+              </div>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>HEIGHT PROVENANCE</span>
+                <strong style={{ color: "#0f172a", fontSize: "10px" }}>
+                  {selectedNode.raw?.heightProvenanceLabel || selectedNode.raw?.heightProvenance || "Visualization Estimate"}
+                </strong>
+              </div>
+            </div>
+            <div style={{ padding: "6px 8px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "6px", fontSize: "10px", color: "#475569", lineHeight: 1.4 }}>
+              {selectedNode.raw?.heightAssumptionNote ||
+                "Estimated visualization height only — not a surveyed building elevation."}{" "}
+              {selectedNode.raw?.demAlignmentNote ||
+                "Grounded against Copernicus GLO-30 DSM (surface elevation, not bare-earth DTM)."}
+              {typeof selectedNode.raw?.groundElevationMeters === "number"
+                ? ` DSM anchor: ${selectedNode.raw.groundElevationMeters.toFixed(1)} m ASL.`
+                : ""}
+            </div>
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------------ */}
         {/* HYDROLOGY WATERWAY & CENTERLINE PROVENANCE INSPECTOR               */}
         {/* ------------------------------------------------------------------ */}
         {selectedNode.type === "hydrology" && (
