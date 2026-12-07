@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState } from "react";
-import Link from "next/link";
 
 interface UnitTableItem {
   id: string;
@@ -13,18 +12,18 @@ interface UnitTableItem {
 }
 
 const TABLE_UNITS: UnitTableItem[] = [
-  { id: "unit_001", name: "Arulpuram CETP Dyeing Unit 001", type: "Dyeing & Bleaching", status: "COMPLIANT", reuse: 92, flow: 145 },
-  { id: "unit_002", name: "Veerapandi Dyeing Unit 002", type: "Textile Processing", status: "COMPLIANT", reuse: 89, flow: 110 },
-  { id: "unit_003", name: "Mangalam Road Unit 003", type: "ZLD Dyeing Unit", status: "WARNING", reuse: 84, flow: 160 },
-  { id: "unit_004", name: "Kasipalayam Dyeing Unit 004", type: "Garment Washing", status: "COMPLIANT", reuse: 94, flow: 98 },
-  { id: "unit_005", name: "Rayapuram Processing Unit 005", type: "Yarn Dyeing", status: "COMPLIANT", reuse: 91, flow: 125 },
-  { id: "unit_006", name: "Tiruppur North CETP Unit 006", type: "CETP Member Facility", status: "COMPLIANT", reuse: 95, flow: 210 },
-  { id: "unit_007", name: "Angeripalayam Processing 007", type: "Fabric Processing", status: "INVESTIGATE", reuse: 76, flow: 185 },
-  { id: "unit_008", name: "Murugampalayam Dyeing 008", type: "Textile Finishing", status: "COMPLIANT", reuse: 88, flow: 105 },
-  { id: "unit_009", name: "Nallur Industrial Cluster 009", type: "Dyeing Unit", status: "COMPLIANT", reuse: 90, flow: 130 },
-  { id: "unit_010", name: "Palayakkarai Hub Unit 010", type: "Textile Processing", status: "WARNING", reuse: 81, flow: 140 },
-  { id: "unit_011", name: "Uthukuli Road Unit 011", type: "Bleaching & Dyeing", status: "COMPLIANT", reuse: 93, flow: 115 },
-  { id: "unit_012", name: "Vijayapuram Processing 012", type: "ZLD Facility", status: "COMPLIANT", reuse: 96, flow: 175 },
+  { id: "sim_unit_001", name: "Arulpuram CETP Dyeing Unit 001 (Demo)", type: "Dyeing & Bleaching", status: "COMPLIANT", reuse: 92, flow: 145 },
+  { id: "sim_unit_002", name: "Veerapandi Dyeing Unit 002 (Demo)", type: "Textile Processing", status: "COMPLIANT", reuse: 89, flow: 110 },
+  { id: "sim_unit_003", name: "Mangalam Road Unit 003 (Demo)", type: "ZLD Dyeing Unit", status: "WARNING", reuse: 84, flow: 160 },
+  { id: "sim_unit_004", name: "Kasipalayam Dyeing Unit 004 (Demo)", type: "Garment Washing", status: "COMPLIANT", reuse: 94, flow: 98 },
+  { id: "sim_unit_005", name: "Rayapuram Processing Unit 005 (Demo)", type: "Yarn Dyeing", status: "COMPLIANT", reuse: 91, flow: 125 },
+  { id: "sim_unit_006", name: "Tiruppur North CETP Unit 006 (Demo)", type: "CETP Member Facility", status: "COMPLIANT", reuse: 95, flow: 210 },
+  { id: "sim_unit_007", name: "Angeripalayam Processing 007 (Demo)", type: "Fabric Processing", status: "INVESTIGATE", reuse: 76, flow: 185 },
+  { id: "sim_unit_008", name: "Murugampalayam Dyeing 008 (Demo)", type: "Textile Finishing", status: "COMPLIANT", reuse: 88, flow: 105 },
+  { id: "sim_unit_009", name: "Nallur Industrial Cluster 009 (Demo)", type: "Dyeing Unit", status: "COMPLIANT", reuse: 90, flow: 130 },
+  { id: "sim_unit_010", name: "Palayakkarai Hub Unit 010 (Demo)", type: "Textile Processing", status: "WARNING", reuse: 81, flow: 140 },
+  { id: "sim_unit_011", name: "Uthukuli Road Unit 011 (Demo)", type: "Bleaching & Dyeing", status: "COMPLIANT", reuse: 93, flow: 115 },
+  { id: "sim_unit_012", name: "Vijayapuram Processing 012 (Demo)", type: "ZLD Facility", status: "COMPLIANT", reuse: 96, flow: 175 },
 ];
 
 export default function AccessibleTableViewer() {
@@ -89,21 +88,19 @@ export default function AccessibleTableViewer() {
                 <td style={{ padding: "12px 16px", color: "var(--teal)", fontWeight: 700, fontFamily: "JetBrains Mono, monospace" }}>{unit.reuse}%</td>
                 <td style={{ padding: "12px 16px", fontFamily: "JetBrains Mono, monospace" }}>{unit.flow} L/s</td>
                 <td style={{ padding: "12px 16px" }}>
-                  <Link
-                    href={`/units/${unit.id}`}
+                  <span
                     style={{
-                      background: "var(--indigo-soft)",
-                      color: "var(--indigo)",
-                      border: "1px solid var(--hairline)",
+                      background: "#fffbeb",
+                      color: "#92400e",
+                      border: "1px solid #fde68a",
                       padding: "4px 10px",
                       borderRadius: "var(--radius-sm)",
-                      fontSize: "12px",
-                      textDecoration: "none",
+                      fontSize: "11px",
                       fontWeight: 600,
                     }}
                   >
-                    View DPP →
-                  </Link>
+                    Simulated Demo (No Ledger)
+                  </span>
                 </td>
               </tr>
             ))}

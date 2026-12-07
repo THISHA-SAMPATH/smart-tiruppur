@@ -8,7 +8,9 @@
         "name": "Arulpuram CETP Industrial Zone",
         "landuse": "industrial",
         "industrial_type": "dyeing_cluster",
-        "source": "OpenStreetMap",
+        "source": "Simulated Demonstration Polygons (Synthetic Bounding Boxes)",
+        "sourceType": "SIMULATED_DEMONSTRATION",
+        "provenanceNote": "Placeholder axis-aligned bounding rectangles representing approximate industrial zones; not surveyed boundaries or authentic OpenStreetMap geometries.",
         "location": "Arulpuram, Tiruppur"
       },
       "geometry": {
@@ -46,7 +48,9 @@
         "name": "Veerapandi CETP & Processing Area",
         "landuse": "industrial",
         "industrial_type": "textile_bleaching",
-        "source": "OpenStreetMap",
+        "source": "Simulated Demonstration Polygons (Synthetic Bounding Boxes)",
+        "sourceType": "SIMULATED_DEMONSTRATION",
+        "provenanceNote": "Placeholder axis-aligned bounding rectangles representing approximate industrial zones; not surveyed boundaries or authentic OpenStreetMap geometries.",
         "location": "Veerapandi, Tiruppur"
       },
       "geometry": {
@@ -84,7 +88,9 @@
         "name": "Chinnakarai Industrial Sector",
         "landuse": "industrial",
         "industrial_type": "dyeing_and_printing",
-        "source": "OpenStreetMap",
+        "source": "Simulated Demonstration Polygons (Synthetic Bounding Boxes)",
+        "sourceType": "SIMULATED_DEMONSTRATION",
+        "provenanceNote": "Placeholder axis-aligned bounding rectangles representing approximate industrial zones; not surveyed boundaries or authentic OpenStreetMap geometries.",
         "location": "Chinnakarai, Tiruppur"
       },
       "geometry": {
@@ -122,7 +128,9 @@
         "name": "Kasipalayam Industrial Area",
         "landuse": "industrial",
         "industrial_type": "knitwear_processing",
-        "source": "OpenStreetMap",
+        "source": "Simulated Demonstration Polygons (Synthetic Bounding Boxes)",
+        "sourceType": "SIMULATED_DEMONSTRATION",
+        "provenanceNote": "Placeholder axis-aligned bounding rectangles representing approximate industrial zones; not surveyed boundaries or authentic OpenStreetMap geometries.",
         "location": "Kasipalayam, Tiruppur"
       },
       "geometry": {
@@ -160,7 +168,9 @@
         "name": "Angeripalayam CETP Sector",
         "landuse": "industrial",
         "industrial_type": "textile_processing",
-        "source": "OpenStreetMap",
+        "source": "Simulated Demonstration Polygons (Synthetic Bounding Boxes)",
+        "sourceType": "SIMULATED_DEMONSTRATION",
+        "provenanceNote": "Placeholder axis-aligned bounding rectangles representing approximate industrial zones; not surveyed boundaries or authentic OpenStreetMap geometries.",
         "location": "Angeripalayam, Tiruppur"
       },
       "geometry": {
@@ -198,7 +208,9 @@
         "name": "SIDCO Industrial Estate Mudalipalayam",
         "landuse": "industrial",
         "industrial_type": "industrial_estate",
-        "source": "OpenStreetMap",
+        "source": "Simulated Demonstration Polygons (Synthetic Bounding Boxes)",
+        "sourceType": "SIMULATED_DEMONSTRATION",
+        "provenanceNote": "Placeholder axis-aligned bounding rectangles representing approximate industrial zones; not surveyed boundaries or authentic OpenStreetMap geometries.",
         "location": "Mudalipalayam, Tiruppur"
       },
       "geometry": {
@@ -236,7 +248,9 @@
         "name": "Netaji Apparel Park Zone",
         "landuse": "industrial",
         "industrial_type": "apparel_park",
-        "source": "OpenStreetMap",
+        "source": "Simulated Demonstration Polygons (Synthetic Bounding Boxes)",
+        "sourceType": "SIMULATED_DEMONSTRATION",
+        "provenanceNote": "Placeholder axis-aligned bounding rectangles representing approximate industrial zones; not surveyed boundaries or authentic OpenStreetMap geometries.",
         "location": "New Tiruppur"
       },
       "geometry": {

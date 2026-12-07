@@ -885,4 +885,147 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       await session.context.close();
     }
   });
+
+  test("8. Verifies Phase 3A.3E.2 TNPCB station metadata, unavailable readings, simulation quarantine, and sim unit isolation", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser);
+    try {
+      const { page, consoleErrors, pageErrors } = session;
+
+      // 1. Default view quarantines simulated layers and keeps real TNPCB station metadata active
+      const unitsToggle = page.getByLabel("Industrial Facilities (12 Demo Units)");
+      const stationsToggle = page.getByLabel("TNPCB Stations (Metadata Only)");
+      await expect(unitsToggle).not.toBeChecked();
+      await expect(stationsToggle).toBeChecked();
+
+      // 2. Out-of-canvas station notice (Orathapalayam Dam) is visible cleanly in LayerPanel
+      await expect(page.getByText(/TNPCB Coverage \(2\/3 plotted\)/i)).toBeVisible();
+      await expect(page.getByText(/Orathapalayam Dam/i)).toBeVisible();
+      await expect(page.getByText(/2\/3 TNPCB stations \(metadata\)/i)).toBeVisible();
+
+      // 3. Search & inspect Kasipalayam TNPCB station -> confirms single marker, null parameters, no COMPLIANT/92% fallbacks
+      await page.getByRole("button", { name: "Close Layer Panel" }).click();
+      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      await searchBox.fill("Kasipalayam Bridge");
+      await page.getByText("Noyyal River at Kasipalayam Bridge").first().click();
+      await page.waitForTimeout(1150);
+
+      // Scan centered TNPCB marker after camera flies to station in 3D view
+      const canvas = page.locator("canvas").first();
+      const box = await canvas.boundingBox();
+      expect(box).not.toBeNull();
+      let inspectedStation = false;
+      for (let dx = -45; dx <= 45 && !inspectedStation; dx += 15) {
+        for (let dy = -45; dy <= 45 && !inspectedStation; dy += 15) {
+          const px = box!.x + box!.width * 0.5 + dx;
+          const py = box!.y + box!.height * 0.5 + dy;
+          await page.mouse.move(px, py);
+          await page.waitForTimeout(30);
+          if ((await page.getByText(/TNPCB Station Metadata/i).count()) > 0) {
+            await page.mouse.click(px, py);
+            await page.waitForTimeout(160);
+            const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+            if ((await inspector.count()) > 0) {
+              const text = await inspector.innerText();
+              if (text.includes("tnpcb_noyyal_002")) {
+                inspectedStation = true;
+                expect(text).toMatch(/Measurements unavailable — no observed readings supplied in the current dataset/i);
+                expect(text).toMatch(/Unavailable/);
+                expect(text).not.toMatch(/COMPLIANT|92% \(High\)/);
+                await page.screenshot({
+                  path: path.join(SCREENSHOT_DIR, "terrain-qa-tnpcb-station.png"),
+                  fullPage: false,
+                });
+                await page.getByRole("button", { name: "Close Inspector" }).click();
+              } else {
+                await page.getByRole("button", { name: "Close Inspector" }).click();
+              }
+            }
+          }
+        }
+      }
+      expect(inspectedStation).toBe(true);
+
+      // 4. Re-enable Demo Units -> inspect sim_unit_007 -> no ledger link & clear demo banner
+      await page.getByRole("button", { name: "View Layers" }).click();
+      await expect(unitsToggle).not.toBeChecked();
+      await unitsToggle.click();
+      await expect(unitsToggle).toBeChecked();
+      await page.getByRole("button", { name: "Close Layer Panel" }).click();
+      await searchBox.fill("Unit 007");
+      await page.getByText("Angeripalayam Processing 007").first().click();
+      await page.waitForTimeout(1150);
+
+      let inspectedSimUnit = false;
+      for (let dx = -45; dx <= 45 && !inspectedSimUnit; dx += 15) {
+        for (let dy = -45; dy <= 45 && !inspectedSimUnit; dy += 15) {
+          const px = box!.x + box!.width * 0.5 + dx;
+          const py = box!.y + box!.height * 0.5 + dy;
+          await page.mouse.move(px, py);
+          await page.waitForTimeout(30);
+          if ((await page.getByText(/Simulated Demo/i).count()) > 0) {
+            await page.mouse.click(px, py);
+            await page.waitForTimeout(160);
+            const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+            if ((await inspector.count()) > 0) {
+              const text = await inspector.innerText();
+              if (text.includes("Simulated Demonstration Only")) {
+                inspectedSimUnit = true;
+                await page.getByRole("button", { name: /Technical Details & Provenance/i }).click();
+                await expect(inspector).toContainText(/sim_unit_007/);
+                await expect(inspector.getByText(/View Ledger SHA-256 Hash/i)).toHaveCount(0);
+                await page.getByRole("button", { name: "Close Inspector" }).click();
+              } else {
+                await page.getByRole("button", { name: "Close Inspector" }).click();
+              }
+            }
+          }
+        }
+      }
+      expect(inspectedSimUnit).toBe(true);
+
+      // 5. Zoom out from City Overview to high altitude (camera.position.y > 32) and verify low-zoom cluster selection
+      await page.getByRole("button", { name: "City Overview" }).click();
+      await page.waitForTimeout(900);
+      await page.mouse.move(box!.x + box!.width * 0.5, box!.y + box!.height * 0.5);
+      for (let s = 0; s < 18; s++) {
+        await page.mouse.wheel(0, 900);
+        await page.waitForTimeout(45);
+      }
+      await page.waitForTimeout(350);
+      let inspectedCluster = false;
+      for (let dx = -60; dx <= 60 && !inspectedCluster; dx += 15) {
+        for (let dy = -60; dy <= 60 && !inspectedCluster; dy += 15) {
+          const px = box!.x + box!.width * 0.5 + dx;
+          const py = box!.y + box!.height * 0.5 + dy;
+          await page.mouse.move(px, py);
+          await page.waitForTimeout(30);
+          if ((await page.getByText(/Simulated Industrial Cluster/i).count()) > 0) {
+            await page.mouse.click(px, py);
+            await page.waitForTimeout(160);
+            const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+            if ((await inspector.count()) > 0) {
+              const text = await inspector.innerText();
+              if (text.includes("Simulated Facility Cluster")) {
+                inspectedCluster = true;
+                await page.getByRole("button", { name: "Close Inspector" }).click();
+              } else {
+                await page.getByRole("button", { name: "Close Inspector" }).click();
+              }
+            }
+          }
+        }
+      }
+      expect(inspectedCluster).toBe(true);
+
+      const telemetry = await readTelemetry(page);
+      expect(telemetry.webglContextCreations).toBe(1);
+      expect(telemetry.activeRafCount).toBe(1);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
 });

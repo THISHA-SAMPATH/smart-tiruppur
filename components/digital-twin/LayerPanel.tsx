@@ -1,7 +1,11 @@
 "use client";
 
 import React from "react";
-import type { LayerToggles, LightingPreset } from "../Terrain3DViewer";
+import type {
+  LayerToggles,
+  LightingPreset,
+  TNPCBStationsCoverageSummary,
+} from "../Terrain3DViewer";
 import type { TerrainSourceSummary } from "@/lib/digital-twin/dem-grid";
 import SourceBadge from "@/components/provenance/SourceBadge";
 
@@ -10,31 +14,69 @@ interface LayerPanelProps {
   lighting: LightingPreset;
   activeAnalysisMode: string;
   onToggleLayer: (key: keyof LayerToggles) => void;
+  onToggleSimulationLayers?: (enabled: boolean) => void;
   onSelectAnalysisMode: (mode: "baseline" | "steri" | "water" | "groundwater" | "flood" | "compliance") => void;
   onChangeLighting: (mode: LightingPreset) => void;
   compareWithBaseline: boolean;
   onChangeCompareWithBaseline: (enabled: boolean) => void;
   steriDataUnavailable: boolean;
   terrainProvenance?: TerrainSourceSummary | null;
+  stationsCoverage?: TNPCBStationsCoverageSummary | null;
   onClose?: () => void;
 }
+
+const OBSERVED_AND_MAPPED_ITEMS: Array<{ key: keyof LayerToggles; label: string }> = [
+  { key: "terrain", label: "3D DEM Topography" },
+  { key: "river", label: "Noyyal River Flow" },
+  { key: "drainage", label: "Drainage Channels (GIS Network)" },
+  { key: "roads", label: "Regional Highways (TNGIS)" },
+  { key: "urbanRoads", label: "Urban Street Network (OSM)" },
+  { key: "buildings", label: "Urban Fabric (OSM Buildings)" },
+  { key: "sensors", label: "TNPCB Stations (Metadata Only)" },
+  { key: "contours", label: "GIS Contour Lines" },
+];
+
+const SIMULATED_AND_MODELLED_ITEMS: Array<{ key: keyof LayerToggles; label: string }> = [
+  { key: "units", label: "Industrial Facilities (12 Demo Units)" },
+  { key: "dischargePaths", label: "Discharge Paths (Simulated)" },
+  { key: "pollution", label: "Pollution Transport (Simulated)" },
+  { key: "sourceSensorInfluence", label: "Source → Sensor Influence (Sim.)" },
+  { key: "infrastructure", label: "Utility Infrastructure (Procedural)" },
+  { key: "vegetation", label: "Vegetation & Canopy (Procedural)" },
+  { key: "groundwater", label: "FIRKA Groundwater (Modelled)" },
+  { key: "steriRisk", label: "Environmental Risk (STERI 3D)" },
+  { key: "floodRisk", label: "Monsoon Flood Risk (Modelled)" },
+  { key: "citizenIssues", label: "Citizen Issues & Hotspots" },
+];
 
 export default function LayerPanel({
   layers,
   lighting,
   activeAnalysisMode,
   onToggleLayer,
+  onToggleSimulationLayers,
   onSelectAnalysisMode,
   onChangeLighting,
   compareWithBaseline,
   onChangeCompareWithBaseline,
   steriDataUnavailable,
   terrainProvenance,
+  stationsCoverage,
   onClose,
 }: LayerPanelProps) {
+  const anySimulationEnabled =
+    Boolean(layers.units) ||
+    Boolean(layers.dischargePaths) ||
+    Boolean(layers.pollution) ||
+    Boolean(layers.sourceSensorInfluence) ||
+    Boolean(layers.infrastructure) ||
+    Boolean(layers.vegetation) ||
+    Boolean(layers.groundwater) ||
+    Boolean(layers.steriRisk) ||
+    Boolean(layers.floodRisk);
+
   return (
     <div className="dt-panel-left" role="region" aria-label="Layers and Analysis Panel">
-      {/* PANEL HEADER WITH CLOSE BUTTON */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
         <h2 style={{ fontSize: "13px", fontWeight: 700, margin: 0, color: "var(--ink)" }}>
           Layers & Analysis
@@ -63,19 +105,28 @@ export default function LayerPanel({
         <div className="dt-section-title">Data Status & Provenance</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", fontSize: "11px", marginTop: "6px" }}>
           <div style={{ color: "var(--ink)", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
-            <SourceBadge type="MEASURED" /> GIS Geometry
+            <SourceBadge type="HISTORICAL" /> GIS & Stations
           </div>
           <div style={{ color: "var(--ink)", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
-            <SourceBadge type="SIMULATED" /> Inputs
+            <SourceBadge type="SIMULATED" /> Demo Overlays
           </div>
           <div style={{ color: "var(--ink)", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
-            <SourceBadge type="MODELLED" /> STERI
+            <SourceBadge type="MODELLED" /> STERI Risk
           </div>
           <div style={{ color: "var(--ink)", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
             <SourceBadge type={terrainProvenance?.sourceType === "REAL" ? "MEASURED" : "MODELLED"} />
             <span>{terrainProvenance?.sourceType === "REAL" ? "GLO-30 DSM" : "Synthetic Terrain"}</span>
           </div>
         </div>
+        {stationsCoverage && stationsCoverage.outOfCanvasStations.length > 0 && (
+          <div style={{ marginTop: "7px", padding: "6px", borderRadius: "4px", background: "#fffbeb", border: "1px solid #fde68a", fontSize: "10px", color: "#92400e", lineHeight: 1.35 }}>
+            <strong>TNPCB Coverage ({stationsCoverage.renderedCount}/{stationsCoverage.totalCount} plotted):</strong>{" "}
+            {stationsCoverage.outOfCanvasStations
+              .map((s) => `${s.station_name} (${s.latitude.toFixed(4)}°N, ${s.longitude.toFixed(4)}°E)`)
+              .join(", ")}{" "}
+            {stationsCoverage.outOfCanvasStations.length === 1 ? "lies" : "lie"} outside the 140×140 canvas (not clamped). Readings unavailable.
+          </div>
+        )}
       </div>
 
       {/* ANALYSIS MODES */}
@@ -83,12 +134,12 @@ export default function LayerPanel({
         <div className="dt-section-title">Analysis Modes</div>
         <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "6px" }}>
           {[
-            { id: "baseline", label: "Environmental Baseline 🌐" },
-            { id: "steri", label: "STERI Spatial Risk Index 🧪" },
-            { id: "water", label: "Water Quality & Plume 🌊" },
-            { id: "groundwater", label: "FIRKA Groundwater 💧" },
-            { id: "flood", label: "Monsoon Flood Risk 🌧️" },
-            { id: "compliance", label: "Industrial ZLD Compliance 🏭" },
+            { id: "baseline", label: "Observed & Mapped GIS Baseline 🌐" },
+            { id: "steri", label: "STERI Spatial Risk (Modelled) 🧪" },
+            { id: "water", label: "Simulated Plume Scenario 🌊" },
+            { id: "groundwater", label: "FIRKA Groundwater (Modelled) 💧" },
+            { id: "flood", label: "Monsoon Flood Estimate (Modelled) 🌧️" },
+            { id: "compliance", label: "Simulated Industrial Overlay 🏭" },
           ].map((mode) => (
             <button
               key={mode.id}
@@ -105,36 +156,51 @@ export default function LayerPanel({
 
       <div style={{ height: "1px", background: "var(--hairline)" }} />
 
-      {/* VIEW LAYERS */}
+      {/* REAL / MAPPED VIEW LAYERS */}
       <div>
-        <div className="dt-section-title">View Layers</div>
+        <div className="dt-section-title">Observed & Mapped GIS Layers</div>
         <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "12px", marginTop: "6px" }}>
-          {[
-            { key: "terrain", label: "3D DEM Topography" },
-            { key: "river", label: "Noyyal River Flow" },
-            { key: "drainage", label: "Drainage Channels (GIS Network)" },
-            { key: "roads", label: "Regional Highways (TNGIS)" },
-            { key: "urbanRoads", label: "Urban Street Network (OSM)" },
-            { key: "buildings", label: "Urban Fabric (OSM Buildings)" },
-            { key: "units", label: "Industrial Facilities (12 Units)" },
-            { key: "dischargePaths", label: "Simulated Discharge Paths" },
-            { key: "infrastructure", label: "Utility Infrastructure" },
-            { key: "vegetation", label: "Vegetation & Canopy" },
-            { key: "sensors", label: "Monitoring Stations" },
-            { key: "groundwater", label: "FIRKA Groundwater Stress" },
-            { key: "steriRisk", label: "Environmental Risk (STERI 3D)" },
-            { key: "citizenIssues", label: "Citizen Issues & Hotspots 👥" },
-            { key: "contours", label: "GIS Contour Lines" },
-            { key: "floodRisk", label: "Monsoon Flood Risk Zone" },
-            { key: "pollution", label: "Pollution Transport (Simulated)" },
-            { key: "sourceSensorInfluence", label: "Source → Sensor Influence" },
-          ].map((item) => (
+          {OBSERVED_AND_MAPPED_ITEMS.map((item) => (
             <label key={item.key} style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", color: "var(--ink)" }}>
               <input
                 type="checkbox"
-                checked={Boolean(layers[item.key as keyof LayerToggles])}
-                onChange={() => onToggleLayer(item.key as keyof LayerToggles)}
+                checked={Boolean(layers[item.key])}
+                onChange={() => onToggleLayer(item.key)}
                 style={{ accentColor: "var(--teal)", cursor: "pointer" }}
+              />
+              {item.label}
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ height: "1px", background: "var(--hairline)" }} />
+
+      {/* SIMULATED & MODELLED LAYERS (OFF BY DEFAULT IN BASELINE) */}
+      <div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div className="dt-section-title">Simulated & Modelled Overlays</div>
+          <SourceBadge type="SIMULATED" />
+        </div>
+        {onToggleSimulationLayers && (
+          <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", color: "#92400e", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "5px", padding: "5px 7px", fontSize: "11px", fontWeight: 700, marginTop: "6px" }}>
+            <input
+              type="checkbox"
+              checked={anySimulationEnabled}
+              onChange={(e) => onToggleSimulationLayers(e.target.checked)}
+              style={{ accentColor: "#d97706", cursor: "pointer" }}
+            />
+            Show Simulated Demo Layers
+          </label>
+        )}
+        <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "12px", marginTop: "6px" }}>
+          {SIMULATED_AND_MODELLED_ITEMS.map((item) => (
+            <label key={item.key} style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", color: "var(--ink)" }}>
+              <input
+                type="checkbox"
+                checked={Boolean(layers[item.key])}
+                onChange={() => onToggleLayer(item.key)}
+                style={{ accentColor: "#d97706", cursor: "pointer" }}
               />
               {item.label}
             </label>
@@ -148,11 +214,10 @@ export default function LayerPanel({
             />
             Compare STERI with Baseline
           </label>
-          {/* RISK RAMP LEGEND (Item #1) */}
           <div style={{ marginTop: "8px", padding: "8px", background: "var(--paper)", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
             <div style={{ fontSize: "10px", fontWeight: 700, color: "var(--ink-soft)", marginBottom: "4px", display: "flex", justifyContent: "space-between" }}>
               <span>NOYYAL RIVER RISK RAMP</span>
-              <span>WQI Index</span>
+              <span>Modelled Overlay</span>
             </div>
             <div
               style={{
@@ -171,11 +236,11 @@ export default function LayerPanel({
             <div style={{ marginTop: "6px", paddingTop: "6px", borderTop: "1px dashed var(--hairline)", fontSize: "9.5px", color: "var(--ink-soft)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
                 <span style={{ display: "inline-block", width: "6px", height: "6px", borderRadius: "50%", background: "var(--teal)", border: "1.5px solid #ffffff", boxShadow: "0 0 0 1px var(--teal)" }} />
-                <span>Station Points</span>
+                <span>TNPCB Locations</span>
               </span>
               <span style={{ fontWeight: 600, display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                <span>Stretch: Interpolated</span>
-                <SourceBadge type="MODELLED" />
+                <span>Readings: Unavailable</span>
+                <SourceBadge type="HISTORICAL" />
               </span>
             </div>
           </div>

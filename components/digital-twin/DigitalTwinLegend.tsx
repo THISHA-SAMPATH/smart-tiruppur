@@ -122,18 +122,18 @@ export default function DigitalTwinLegend({
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <span style={{ width: "10px", height: "10px", borderRadius: "2px", background: "#e2e8f0", border: "1px solid #cbd5e1" }} />
-                <span>Buildings</span>
+                <span>Buildings (OSM · est. height)</span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#d1d5db", border: "1.5px solid #9ca3af" }} />
-                <span>Industrial facilities</span>
+                <span>Industrial Units (Simulated Demo)</span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#ffffff", border: "2px solid #0d9488" }} />
-                <span>Sensors</span>
+                <span>TNPCB Stations (Metadata Only)</span>
               </div>
               <div style={{ fontSize: "9.5px", color: "var(--ink-soft)", fontStyle: "italic", marginTop: "2px" }}>
-                Heights illustrative
+                Heights estimated; station readings unavailable
               </div>
             </div>
           )}
@@ -142,8 +142,8 @@ export default function DigitalTwinLegend({
 
           {/* Persistent Data Tag */}
           <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "9.5px", color: "var(--ink-soft)" }}>
-            <SourceBadge type="SIMULATED" />
-            <span>Simulated demonstration dataset</span>
+            <SourceBadge type="HISTORICAL" />
+            <span>OSM / TNPCB metadata · Demo layers hidden</span>
           </div>
         </div>
       )}
