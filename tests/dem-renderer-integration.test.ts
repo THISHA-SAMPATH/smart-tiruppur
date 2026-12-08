@@ -415,11 +415,21 @@ describe("Phase 3A.2C: Real Copernicus DEM Renderer Integration", () => {
     assert.match(realCardProv.source, /Copernicus DEM GLO-30 Digital Surface Model/i);
     assert.match(realCardProv.source, /not bare-earth DTM/i);
 
+    const noDataCardProv = provenanceServiceMod.getObjectProvenance(
+      "terrain_nodata_11.1_77.35",
+      "terrain",
+    );
+    assert.equal(noDataCardProv.sourceType, "UNAVAILABLE");
+    assert.equal(noDataCardProv.dataStatus, noDataCardProv.canonical?.outputProvenance);
+    assert.equal(noDataCardProv.canonical?.outputProvenance, "UNAVAILABLE");
+
     const fallbackCardProv = provenanceServiceMod.getObjectProvenance(
       "terrain_fallback_11.1085_77.3411",
       "terrain",
     );
-    assert.equal(fallbackCardProv.dataStatus, "MODELLED");
+    assert.equal(fallbackCardProv.sourceType, "SIMULATED");
+    assert.equal(fallbackCardProv.dataStatus, fallbackCardProv.canonical?.outputProvenance);
+    assert.equal(fallbackCardProv.canonical?.outputProvenance, "SIMULATED");
     assert.match(fallbackCardProv.source, /Synthetic procedural terrain fallback/i);
   });
 });

@@ -19,6 +19,8 @@ import {
   type SafeUpstreamFetchResult,
 } from "./upstream-proxy";
 import type { ServerServiceResult } from "./ledger-proxy";
+import { buildCanonicalProvenance } from "./provenance/adapters";
+import type { CanonicalProvenance } from "./provenance/types";
 
 export const GROUNDWATER_ALLOWED_ROLES = [
   "ADMIN",
@@ -72,6 +74,60 @@ function asNonEmptyString(value: unknown, maxLen = 128): string | null {
 function asFiniteNumber(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   return value;
+}
+
+function hasKnownUpstreamProvenance(raw: Record<string, unknown>): boolean {
+  if (raw.provenance === undefined) return false;
+  if (!isPlainRecord(raw.provenance)) return false;
+  return (
+    raw.provenance.source === "external_groundwater_service" ||
+    raw.provenance.source === "local_cgwb_baseline"
+  );
+}
+
+function buildZoneCanonicalProvenance(knownSource: boolean): CanonicalProvenance {
+  return buildCanonicalProvenance({
+    outputProvenance: knownSource ? "OPEN_DATA" : "UNAVAILABLE",
+    inputProvenance: knownSource ? "OPEN_DATA_GEOMETRY" : "UNAVAILABLE",
+    measurementAvailability: knownSource ? "METADATA_ONLY" : "UNAVAILABLE",
+    sources: knownSource
+      ? [
+          {
+            name: "Upstream groundwater zone metadata",
+            hasTelemetryReadings: false,
+            caveats: [EXTERNAL_GROUNDWATER_PROVENANCE.limitation],
+          },
+        ]
+      : [],
+    uncertainty: { supported: false, basis: "UNAVAILABLE" },
+    timestamp: null,
+  });
+}
+
+function buildAssessmentCanonicalProvenance(knownSource: boolean): CanonicalProvenance {
+  return buildCanonicalProvenance({
+    outputProvenance: knownSource ? "MODELLED" : "UNAVAILABLE",
+    inputProvenance: knownSource ? "HISTORICAL_ASSESSMENT" : "UNAVAILABLE",
+    measurementAvailability: "UNAVAILABLE",
+    sources: knownSource
+      ? [
+          {
+            name: "CGWB 2024 FIRKA groundwater baseline and upstream assessment",
+            hasTelemetryReadings: false,
+            caveats: [EXTERNAL_GROUNDWATER_PROVENANCE.limitation],
+          },
+        ]
+      : [],
+    methodology: knownSource
+      ? {
+          name: "Upstream groundwater extraction stress assessment",
+          isValidatedAgainstObservations: null,
+          limitations: [EXTERNAL_GROUNDWATER_PROVENANCE.limitation],
+        }
+      : null,
+    uncertainty: { supported: false, basis: "UNAVAILABLE" },
+    timestamp: null,
+  });
 }
 
 export function resolveUpstreamGroundwaterBaseUrl(): string | null {
@@ -143,6 +199,7 @@ export function validateGroundwaterZone(raw: unknown): GroundwaterZone | null {
     name,
     assessment_year,
     num_piezometers,
+    canonicalProvenance: buildZoneCanonicalProvenance(hasKnownUpstreamProvenance(raw)),
   };
 }
 
@@ -264,6 +321,7 @@ export function validateGroundwaterAssessment(
     cgwb_baseline,
     simulation,
     provenance: EXTERNAL_GROUNDWATER_PROVENANCE,
+    canonicalProvenance: buildAssessmentCanonicalProvenance(hasKnownUpstreamProvenance(raw)),
   };
 }
 

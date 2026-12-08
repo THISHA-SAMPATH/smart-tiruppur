@@ -193,6 +193,7 @@ export interface GroundwaterZone {
   name: string;
   assessment_year: number;
   num_piezometers: number;
+  canonicalProvenance?: import("./provenance/types").CanonicalProvenance;
 }
 
 export interface CgwbBaseline {
@@ -225,4 +226,5 @@ export interface GroundwaterAssessment extends GroundwaterZone {
   cgwb_baseline: CgwbBaseline;
   simulation: GroundwaterSimulation;
   provenance?: GroundwaterProvenance;
+  canonicalProvenance?: import("./provenance/types").CanonicalProvenance;
 }

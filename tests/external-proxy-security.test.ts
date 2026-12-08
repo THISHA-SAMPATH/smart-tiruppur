@@ -551,6 +551,12 @@ describe("Phase 2D.2A — External Ledger & Groundwater Security Boundary Suite"
 
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = String(input);
+      if (/\/zones(?:\?|$)/.test(url)) {
+        return Response.json(
+          [{ zone_id: "tiruppur_south", name: "Tiruppur South", assessment_year: 2024, num_piezometers: 3, provenance: { source: "external_groundwater_service" } }],
+          { status: 200 },
+        );
+      }
       const match = /\/zones\/([^/]+)\/assess/.exec(url);
       const zoneId = match?.[1] || "tiruppur_south";
       return Response.json(
@@ -559,6 +565,7 @@ describe("Phase 2D.2A — External Ledger & Groundwater Security Boundary Suite"
           name: zoneId.toUpperCase(),
           assessment_year: 2024,
           num_piezometers: 3,
+          provenance: { source: "external_groundwater_service" },
           cgwb_baseline: {
             annual_extractable_resource_ham: 2985.45,
             total_extraction_ham: 3355.65,
@@ -601,6 +608,53 @@ describe("Phase 2D.2A — External Ledger & Groundwater Security Boundary Suite"
     assert.equal(batchJson.provenance.has_live_observation_timestamps, false);
     assert.equal(batchJson.provenance.has_station_provenance, false);
     assert.match(batchJson.provenance.limitation, /without per-reading sensor timestamps/i);
+    const southCanonical = (batchJson.assessments.tiruppur_south as { canonicalProvenance?: { outputProvenance: string; inputProvenance: string; measurementAvailability: string; timestamp: string | null; uncertainty: { confidence: number | null }; sources: Array<{ authority: string | null; hasTelemetryReadings: boolean }> } }).canonicalProvenance!;
+    assert.equal(southCanonical.outputProvenance, "MODELLED");
+    assert.equal(southCanonical.inputProvenance, "HISTORICAL_ASSESSMENT");
+    assert.equal(southCanonical.measurementAvailability, "UNAVAILABLE");
+    assert.equal(southCanonical.timestamp, null);
+    assert.equal(southCanonical.uncertainty.confidence, null);
+    assert.equal(southCanonical.sources[0].authority, null);
+    assert.equal(southCanonical.sources[0].hasTelemetryReadings, false);
+
+    const zonesRes = await gwZonesRoute.GET(makeRequest("/api/groundwater/zones", { token: gwTok }));
+    assert.equal(zonesRes.status, 200);
+    const zonesJson = (await zonesRes.json()) as Array<{ zone_id: string; canonicalProvenance?: { outputProvenance: string; measurementAvailability: string; timestamp: string | null } }>;
+    assert.equal(zonesJson[0].zone_id, "tiruppur_south");
+    assert.equal(zonesJson[0].canonicalProvenance?.outputProvenance, "OPEN_DATA");
+    assert.equal(zonesJson[0].canonicalProvenance?.measurementAvailability, "METADATA_ONLY");
+    assert.equal(zonesJson[0].canonicalProvenance?.timestamp, null);
+
+    // An upstream response without provenance fails closed; an explicit but unknown token does too.
+    globalThis.fetch = (async () => Response.json({
+      zone_id: "tiruppur_south", name: "Tiruppur South", assessment_year: 2024, num_piezometers: 3,
+      cgwb_baseline: { annual_extractable_resource_ham: 100, total_extraction_ham: 120, stage_percent: 120, category: "Over Exploited" },
+      simulation: { status: "assessed", estimated_extraction_ham: 120, resource_ham: 100, estimated_stage_percent: 120, confidence: 0.8, risk: "Over Exploited", observations: [null], valid_observations: 0, total_observations: 1 },
+    }, { status: 200 })) as typeof fetch;
+    const singleRes = await gwAssessRoute.GET(makeRequest("/api/groundwater/assess?zoneId=tiruppur_south", { token: gwTok }));
+    assert.equal(singleRes.status, 200);
+    const singleJson = await singleRes.json() as { canonicalProvenance?: { outputProvenance: string; measurementAvailability: string; timestamp: string | null }; simulation: { confidence: number }; provenance: { has_station_provenance: boolean } };
+    assert.equal(singleJson.canonicalProvenance?.outputProvenance, "UNAVAILABLE");
+    assert.equal(singleJson.canonicalProvenance?.measurementAvailability, "UNAVAILABLE");
+    assert.equal(singleJson.canonicalProvenance?.timestamp, null);
+    assert.equal(singleJson.simulation.confidence, 0.8);
+    assert.equal(singleJson.provenance.has_station_provenance, false);
+
+    globalThis.fetch = (async () => Response.json({
+      zone_id: "tiruppur_south", name: "Tiruppur South", assessment_year: 2024, num_piezometers: 3,
+      provenance: { source: "unrecognized_upstream_source" },
+      cgwb_baseline: { annual_extractable_resource_ham: 100, total_extraction_ham: 120, stage_percent: 120, category: "Over Exploited" },
+      simulation: { status: "assessed", estimated_extraction_ham: 120, resource_ham: 100, estimated_stage_percent: 120, confidence: 0.8, risk: "Over Exploited", observations: [null], valid_observations: 0, total_observations: 1 },
+    }, { status: 200 })) as typeof fetch;
+    const unknownRes = await gwAssessRoute.GET(makeRequest("/api/groundwater/assess?zoneId=tiruppur_south", { token: gwTok }));
+    assert.equal(unknownRes.status, 200);
+    const unknownJson = await unknownRes.json() as { canonicalProvenance?: { outputProvenance: string; inputProvenance: string; measurementAvailability: string; sources: unknown[] }; simulation: { confidence: number }; provenance: { source: string } };
+    assert.equal(unknownJson.canonicalProvenance?.outputProvenance, "UNAVAILABLE");
+    assert.equal(unknownJson.canonicalProvenance?.inputProvenance, "UNAVAILABLE");
+    assert.equal(unknownJson.canonicalProvenance?.measurementAvailability, "UNAVAILABLE");
+    assert.deepEqual(unknownJson.canonicalProvenance?.sources, []);
+    assert.equal(unknownJson.simulation.confidence, 0.8);
+    assert.equal(unknownJson.provenance.source, "external_groundwater_service");
   });
 
   it("7. Isolates client localStorage caches across users, clears on logout, and skips cache after 401/403", async () => {
