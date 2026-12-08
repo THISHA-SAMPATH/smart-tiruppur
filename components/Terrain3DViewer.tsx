@@ -1917,26 +1917,7 @@ export default function Terrain3DViewer({
       )}
       {/* Active Task Focus Caption Bar */}
       {interactionMode === "TRACE" && (
-        <div
-          style={{
-            position: "absolute",
-            top: "110px",
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: 100,
-            background: "rgba(255, 255, 255, 0.95)",
-            border: "1px solid #0d9488",
-            borderRadius: "8px",
-            padding: "8px 16px",
-            boxShadow: "0 4px 12px rgba(13, 148, 136, 0.15)",
-            backdropFilter: "blur(8px)",
-            display: "flex",
-            alignItems: "center",
-            gap: "14px",
-            fontSize: "11px",
-            color: "#0f172a",
-          }}
-        >
+        <div className="dt-trace-caption">
           <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
             <span style={{ fontWeight: 800, color: "#0d9488", letterSpacing: "0.5px" }}>TRACE POLLUTION</span>
             <SourceBadge type="SIMULATED" />
@@ -1976,6 +1957,7 @@ export default function Terrain3DViewer({
       {/* Hover Tooltip Overlay */}
       {hoveredTooltip && (
         <div
+          data-testid="dt-hover-tooltip"
           style={{
             position: "absolute",
             top: hoveredTooltip.y + 12,
@@ -2006,27 +1988,7 @@ export default function Terrain3DViewer({
       )}
 
       {/* Floating Camera Presets Bar (Item #7) */}
-      <div
-        style={{
-          position: "absolute",
-          top: "68px",
-          left: "50%",
-          transform: "translateX(-50%)",
-          zIndex: 20,
-          maxWidth: "calc(100vw - 136px)",
-          flexWrap: "wrap",
-          background: "rgba(255, 255, 255, 0.92)",
-          border: "1px solid #cbd5e1",
-          borderRadius: "8px",
-          padding: "4px 8px",
-          boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)",
-          backdropFilter: "blur(12px)",
-          display: "flex",
-          alignItems: "center",
-          gap: "6px",
-          fontSize: "11px",
-        }}
-      >
+      <div className="dt-camera-presets">
         <span style={{ fontWeight: 700, color: "#64748b", fontSize: "10px", textTransform: "uppercase", paddingRight: "4px" }}>
           Camera Presets:
         </span>
@@ -2082,23 +2044,7 @@ export default function Terrain3DViewer({
       </div>
 
       {/* Compact Minimap Overlay (Item #8) */}
-      <div
-        style={{
-          position: "absolute",
-          bottom: "68px",
-          left: "404px",
-          zIndex: 22,
-          background: "rgba(255, 255, 255, 0.94)",
-          border: "1px solid #cbd5e1",
-          borderRadius: "8px",
-          padding: "6px",
-          boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)",
-          backdropFilter: "blur(6px)",
-          display: "flex",
-          flexDirection: "column",
-          gap: "4px",
-        }}
-      >
+      <div className="dt-minimap">
         <div style={{ fontSize: "9.5px", fontWeight: 700, color: "#475569", letterSpacing: "0.5px" }}>
           SUB-BASIN MINIMAP
         </div>
@@ -2118,26 +2064,7 @@ export default function Terrain3DViewer({
       </div>
 
       {/* Map Orientation, Area Label & Graphic Scale Bar Overlay Box */}
-      <div
-        style={{
-          position: "absolute",
-          bottom: "68px",
-          right: "16px",
-          zIndex: 22,
-          background: "rgba(255, 255, 255, 0.94)",
-          border: "1px solid #cbd5e1",
-          borderRadius: "8px",
-          padding: "8px 12px",
-          boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)",
-          backdropFilter: "blur(6px)",
-          display: "flex",
-          flexDirection: "column",
-          gap: "6px",
-          fontSize: "11px",
-          color: "#0f172a",
-          pointerEvents: "auto",
-        }}
-      >
+      <div className="dt-scale-box">
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
           <div
             style={{

@@ -136,18 +136,6 @@ export default function InspectorPanel({
       role="region"
       aria-label="Entity Inspector Panel"
       tabIndex={-1}
-      style={{
-        width: "340px",
-        maxHeight: "calc(100vh - 240px)",
-        overflowY: "auto",
-        background: "rgba(255, 255, 255, 0.92)",
-        backdropFilter: "blur(16px)",
-        WebkitBackdropFilter: "blur(16px)",
-        border: "1px solid rgba(226, 232, 240, 0.8)",
-        borderRadius: "12px",
-        boxShadow: "0 4px 16px rgba(0, 0, 0, 0.04)",
-        padding: "14px",
-      }}
     >
       {/* 1. TITLE & PROVENANCE BADGE HEADER */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", paddingBottom: "10px", borderBottom: "1px solid #f1f5f9" }}>

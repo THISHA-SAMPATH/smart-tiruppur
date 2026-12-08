@@ -57,8 +57,8 @@ export default function DigitalTwinSearch({
   };
 
   return (
-    <div style={{ position: "relative", width: "100%", maxWidth: "300px" }}>
-      <div style={{ display: "flex", gap: "6px" }}>
+    <div className="dt-search-wrap">
+      <div style={{ display: "flex", gap: "6px", minWidth: 0 }}>
         <input
           type="text"
           placeholder="Search (Unit 007, Kasipalayam...)"
@@ -71,6 +71,7 @@ export default function DigitalTwinSearch({
           onFocus={() => setIsOpen(true)}
           style={{
             flex: 1,
+            minWidth: 0,
             background: "var(--paper-raised)",
             color: "var(--ink)",
             border: "1px solid var(--hairline)",

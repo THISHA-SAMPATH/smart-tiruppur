@@ -368,35 +368,20 @@ export default function Terrain3DPage() {
   return (
     <div className="twin-page dt-container">
       {/* -------------------------------------------------------------------- */}
-      {/* 1. SLIM 52PX MAIN NAVIGATION HEADER                                  */}
+      {/* 1. RESPONSIVE NAVIGATION HEADER                                      */}
       {/* -------------------------------------------------------------------- */}
-      <header
-        style={{
-          height: "52px",
-          background: "rgba(255, 255, 255, 0.90)",
-          backdropFilter: "blur(12px)",
-          WebkitBackdropFilter: "blur(12px)",
-          borderBottom: "1px solid rgba(226, 232, 240, 0.8)",
-          padding: "0 16px",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          zIndex: 10,
-          flexShrink: 0,
-          boxShadow: "0 1px 4px rgba(0,0,0,0.02)",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-          <span style={{ background: "#0f766e", color: "#ffffff", padding: "2px 6px", borderRadius: "4px", fontSize: "10px", fontWeight: 700, letterSpacing: "0.5px" }}>
+      <header className="dt-header">
+        <div className="dt-header-brand">
+          <span style={{ background: "#0f766e", color: "#ffffff", padding: "2px 6px", borderRadius: "4px", fontSize: "10px", fontWeight: 700, letterSpacing: "0.5px", whiteSpace: "nowrap" }}>
             DECISION SUPPORT
           </span>
-          <h1 style={{ fontSize: "14px", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+          <h1 style={{ fontSize: "14px", fontWeight: 800, color: "#0f172a", margin: 0, whiteSpace: "nowrap" }}>
             Tiruppur Digital Twin
           </h1>
         </div>
 
         {/* Compact inline status summary chips */}
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "11px" }}>
+        <div className="dt-header-chips">
           <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
             <span style={{ color: "#64748b" }}>STERI</span>
             <strong style={{ color: "#0f172a" }}>
@@ -434,8 +419,8 @@ export default function Terrain3DPage() {
       {/* 2. FULL VIEWPORT CANVAS WORKSPACE (flex: 1 below 52px header)        */}
       {/* -------------------------------------------------------------------- */}
       <div style={{ minHeight: 0, width: "100%", position: "relative", overflow: "hidden", flex: 1, display: "flex", flexDirection: "column" }}>
-        {/* SINGLE COMPACT FLOATING TOOLBAR WITH SEGMENTED PILLS */}
-        <div className="dt-toolbar" role="toolbar" aria-label="Digital Twin Controls Toolbar" style={{ margin: "10px 14px", position: "absolute", top: 0, left: 0, right: 0, zIndex: 30 }}>
+        {/* SINGLE COMPACT RESPONSIVE TOOLBAR WITH SEGMENTED PILLS */}
+        <div className="dt-toolbar" role="toolbar" aria-label="Digital Twin Controls Toolbar">
           <DigitalTwinSearch onSelectResult={handleSearchResult} onLocateMe={handleLocateMe} />
 
           {/* Compact Guided Tasks Pills */}
@@ -538,7 +523,7 @@ export default function Terrain3DPage() {
           </div>
 
           {/* Clean Camera Fit & Role Controls */}
-          <div style={{ display: "flex", gap: "6px", alignItems: "center", marginLeft: "auto" }}>
+          <div className="dt-toolbar-actions">
             <button type="button" className="dt-btn" style={{ padding: "4px 8px", fontSize: "10.5px", borderRadius: "6px" }} onClick={handleLocateMe} title="Fit Tiruppur Urban Center">
               📍 Fit Tiruppur
             </button>
@@ -692,10 +677,29 @@ export default function Terrain3DPage() {
                 onClose={() => setActiveRailTab(null)}
               />
 
-              {/* FLOATING SUB-PANELS ACCORDING TO ACTIVE RAIL TAB (positioned beside dt-panel-left so Close Layer Panel is never occluded) */}
+              {/* FLOATING SUB-PANELS ACCORDING TO ACTIVE RAIL TAB */}
               {((mode === "SCENARIO" && activeRailTab === "scenario") || activeRailTab === "provenance") && (
-                <div style={{ position: "absolute", top: "68px", left: "398px", zIndex: 26, width: "320px", maxHeight: "calc(100vh - 240px)", display: "flex", flexDirection: "column", gap: "10px", pointerEvents: "none" }}>
-                  <div style={{ pointerEvents: "auto", maxHeight: "100%", overflowY: "auto" }}>
+                <div className="dt-subpanel">
+                  <div className="dt-subpanel-mobile-bar">
+                    <span>{activeRailTab === "provenance" ? "Data & Model Provenance" : "Scenario Simulator"}</span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveRailTab(null)}
+                      aria-label="Close Subpanel"
+                      style={{
+                        background: "transparent",
+                        border: "none",
+                        cursor: "pointer",
+                        color: "var(--muted)",
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        padding: "2px 6px",
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div className="dt-subpanel-scroll">
                     {mode === "SCENARIO" && activeRailTab === "scenario" && (
                       <ScenarioModePanel
                         rainfall={rainfall}

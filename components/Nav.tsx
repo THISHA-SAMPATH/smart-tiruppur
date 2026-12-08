@@ -358,7 +358,7 @@ export default function Nav() {
       )}
 
       {/* Right Controls: User Profile & Compact Role Badge */}
-      <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+      <div className="nav-right-controls" style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
         {!loading && !user && pathname !== "/login" && (
           <Link href="/login" className="btn btn-ghost" style={{ padding: "6px 14px", fontSize: "13px" }}>
             Sign In
@@ -369,6 +369,7 @@ export default function Nav() {
           <div ref={userMenuContainerRef} style={{ position: "relative" }}>
             <button
               ref={userMenuButtonRef}
+              className="nav-user-btn"
               type="button"
               aria-expanded={userMenuOpen}
               aria-haspopup="true"
@@ -392,7 +393,7 @@ export default function Nav() {
                 <span className="badge-dot" />
                 {formatRoleLabel(user.role)}
               </span>
-              <span style={{ fontSize: "13px", fontWeight: 600, color: "var(--ink)" }}>
+              <span className="nav-user-name" style={{ fontSize: "13px", fontWeight: 600, color: "var(--ink)" }}>
                 {user.name.split(" ")[0]} ▾
               </span>
             </button>
