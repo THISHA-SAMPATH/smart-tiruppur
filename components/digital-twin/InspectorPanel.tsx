@@ -5,6 +5,8 @@ import type { SelectedNodeInfo } from "../Terrain3DViewer";
 import DataProvenanceCard from "@/components/provenance/DataProvenanceCard";
 import SourceBadge, { SourceType } from "@/components/provenance/SourceBadge";
 import AttributionList from "./AttributionList";
+import type { CanonicalProvenance } from "@/lib/provenance/types";
+import { buildCanonicalProvenance } from "@/lib/provenance/adapters";
 
 import { isTraceableEntityType } from "@/lib/digital-twin/integrity-controls";
 
@@ -102,16 +104,143 @@ export default function InspectorPanel({
     typeof unit?.unit_id === "string" &&
     (unit.unit_id.startsWith("sim_") || unit.ledgerLinked === false);
 
-  const sourceType: SourceType =
-    selectedNode.type === "terrain"
-      ? selectedNode.status === "REAL_DSM"
-        ? "MEASURED"
-        : "MODELLED"
-      : selectedNode.type === "steri_risk" || selectedNode.type === "groundwater"
-      ? "MODELLED"
-      : selectedNode.type === "road" || selectedNode.type === "building" || selectedNode.type === "hydrology" || selectedNode.type === "sensor"
-      ? "HISTORICAL"
-      : "SIMULATED";
+  const fallbackCanonical: CanonicalProvenance = (() => {
+    if (selectedNode.type === "terrain") {
+      if (selectedNode.status === "REAL_DSM") {
+        return buildCanonicalProvenance({
+          outputProvenance: "OPEN_DATA",
+          inputProvenance: "OPEN_DATA_GEOMETRY",
+          measurementAvailability: "AVAILABLE",
+          sources: [
+            {
+              name: "Copernicus DEM GLO-30 Digital Surface Model",
+              authority: "ESA / Copernicus",
+              spatialResolutionMeters: 92,
+              hasTelemetryReadings: false,
+              caveats: ["Radar DSM surface elevation; not bare-earth DTM or surveyed benchmark."],
+            },
+          ],
+          uncertainty: { supported: false, basis: "UNAVAILABLE" },
+        });
+      }
+      if (selectedNode.status === "UNAVAILABLE") {
+        return buildCanonicalProvenance({
+          outputProvenance: "UNAVAILABLE",
+          inputProvenance: "UNAVAILABLE",
+          measurementAvailability: "UNAVAILABLE",
+          sources: [{ name: "Copernicus GLO-30 DSM (NoData / outside grid bounds)", authority: "ESA / Copernicus", hasTelemetryReadings: false }],
+          uncertainty: { supported: false, basis: "UNAVAILABLE" },
+        });
+      }
+      return buildCanonicalProvenance({
+        outputProvenance: "SIMULATED",
+        inputProvenance: "SYNTHETIC_DEMO",
+        measurementAvailability: "UNAVAILABLE",
+        sources: [{ name: "Synthetic Procedural Terrain Fallback", hasTelemetryReadings: false }],
+        uncertainty: { supported: false, basis: "UNVALIDATED_SYNTHETIC" },
+      });
+    }
+
+    if (selectedNode.type === "steri_risk") {
+      const outProv = selectedNode.outputProvenance === "UNAVAILABLE" ? "UNAVAILABLE" : "MODELLED";
+      const inProv = selectedNode.hasSyntheticInputs
+        ? "SYNTHETIC_DEMO"
+        : selectedNode.hasMeasuredSensorInputs
+          ? "VERIFIED_OBSERVATIONS"
+          : "UNAVAILABLE";
+      const confSupported =
+        typeof selectedNode.confidence === "number" &&
+        selectedNode.hasMeasuredSensorInputs === true &&
+        !selectedNode.hasSyntheticInputs;
+      return buildCanonicalProvenance({
+        outputProvenance: outProv,
+        inputProvenance: inProv,
+        measurementAvailability: selectedNode.hasMeasuredSensorInputs ? "AVAILABLE" : "UNAVAILABLE",
+        sources: [{ name: selectedNode.name, datasetStage: "steri_sector", hasTelemetryReadings: Boolean(selectedNode.hasMeasuredSensorInputs) }],
+        methodology: {
+          name: "Smart Tiruppur Environmental Risk Index (STERI)",
+          version: "v1.4-Provenance-Aware",
+          isValidatedAgainstObservations: false,
+        },
+        uncertainty: {
+          supported: confSupported,
+          confidence: confSupported ? selectedNode.confidence : null,
+          basis: confSupported ? "OBSERVED_VARIANCE" : selectedNode.hasSyntheticInputs ? "UNVALIDATED_SYNTHETIC" : "UNAVAILABLE",
+        },
+        timestamp: typeof selectedNode.timestamp === "string" ? selectedNode.timestamp : null,
+      });
+    }
+
+    if (selectedNode.type === "groundwater") {
+      return buildCanonicalProvenance({
+        outputProvenance: "MODELLED",
+        inputProvenance: "HISTORICAL_ASSESSMENT",
+        measurementAvailability: "UNAVAILABLE",
+        sources: [{ name: selectedNode.name, authority: "CGWB", hasTelemetryReadings: false }],
+        methodology: { name: "CGWB FIRKA Groundwater Stress Assessment", isValidatedAgainstObservations: false },
+        uncertainty: { supported: false, basis: "UNAVAILABLE" },
+      });
+    }
+
+    if (selectedNode.type === "sensor") {
+      const hasObs = sensorSelection?.measurementsAvailable === true;
+      return buildCanonicalProvenance({
+        outputProvenance: hasObs ? "MEASURED" : "OPEN_DATA",
+        inputProvenance: hasObs ? "VERIFIED_OBSERVATIONS" : "OPEN_DATA_GEOMETRY",
+        measurementAvailability: hasObs ? "AVAILABLE" : "METADATA_ONLY",
+        sources: [
+          {
+            name: selectedNode.name,
+            authority: sensorSelection?.monitoring_agency || null,
+            hasTelemetryReadings: hasObs,
+          },
+        ],
+        uncertainty: { supported: false, basis: "UNAVAILABLE" },
+      });
+    }
+
+    if (selectedNode.type === "building") {
+      const isOsmTaggedHeight = selectedNode.raw?.isHeightEstimated === false;
+      return buildCanonicalProvenance({
+        outputProvenance: isOsmTaggedHeight ? "OPEN_DATA" : "ESTIMATED",
+        inputProvenance: "OPEN_DATA_GEOMETRY",
+        measurementAvailability: "METADATA_ONLY",
+        sources: [
+          {
+            name: selectedNode.raw?.source || "OpenStreetMap",
+            authority: "OpenStreetMap",
+            datasetStage: selectedNode.raw?.heightProvenance || "building_footprint",
+            hasTelemetryReadings: false,
+          },
+        ],
+        methodology: selectedNode.raw?.heightProvenanceLabel
+          ? { name: selectedNode.raw.heightProvenanceLabel, isValidatedAgainstObservations: false }
+          : null,
+        uncertainty: { supported: false, basis: "UNAVAILABLE" },
+      });
+    }
+
+    if (selectedNode.type === "road" || selectedNode.type === "hydrology") {
+      return buildCanonicalProvenance({
+        outputProvenance: "OPEN_DATA",
+        inputProvenance: "OPEN_DATA_GEOMETRY",
+        measurementAvailability: "METADATA_ONLY",
+        sources: [{ name: selectedNode.raw?.source || selectedNode.name, hasTelemetryReadings: false }],
+        uncertainty: { supported: false, basis: "UNAVAILABLE" },
+      });
+    }
+
+    return buildCanonicalProvenance({
+      outputProvenance: "SIMULATED",
+      inputProvenance: "SYNTHETIC_DEMO",
+      measurementAvailability: "UNAVAILABLE",
+      sources: [{ name: selectedNode.name, hasTelemetryReadings: false }],
+      uncertainty: { supported: false, basis: "UNVALIDATED_SYNTHETIC" },
+    });
+  })();
+
+  const resolvedCanonical: CanonicalProvenance = selectedNode.canonicalProvenance ?? fallbackCanonical;
+  const sourceType: SourceType = resolvedCanonical.outputProvenance;
 
   const getStatusBadgeStyle = (status?: string) => {
     switch (status) {
@@ -196,24 +325,22 @@ export default function InspectorPanel({
           </div>
           <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
             <span style={{ color: "#64748b", fontSize: "9.5px", display: "block" }}>
-              {typeof selectedNode.confidence === "number" ? "CONFIDENCE" : "DATA BASIS"}
+              {resolvedCanonical.uncertainty.available && resolvedCanonical.uncertainty.confidence !== null
+                ? "CONFIDENCE"
+                : "INPUT BASIS · AVAILABILITY"}
             </span>
             <strong style={{ color: "#0f172a" }}>
-              {selectedNode.type === "steri_risk"
-                ? typeof selectedNode.confidence === "number"
-                  ? `${(selectedNode.confidence * 100).toFixed(0)}% (Measured Obs.)`
-                  : selectedNode.hasSyntheticInputs
-                    ? "Modelled (Synthetic Inputs)"
+              {resolvedCanonical.uncertainty.available && resolvedCanonical.uncertainty.confidence !== null
+                ? `${Math.round(resolvedCanonical.uncertainty.confidence * 100)}% (Measured Obs.)`
+                : selectedNode.type === "steri_risk"
+                  ? selectedNode.hasSyntheticInputs
+                    ? "Modelled (Synthetic Inputs) · UNAVAILABLE"
                     : selectedNode.outputProvenance === "UNAVAILABLE"
                       ? "Unavailable (No Telemetry)"
-                      : "Modelled (Unvalidated)"
-                : typeof selectedNode.confidence === "number"
-                  ? `${(selectedNode.confidence * 100).toFixed(0)}%${selectedNode.isSimulated ? " (Demo)" : ""}`
-                  : selectedNode.type === "sensor"
-                    ? "Metadata Only"
-                    : selectedNode.isSimulated
-                      ? "Simulated Demo"
-                      : "Source Metadata"}
+                      : `${resolvedCanonical.inputProvenance} · ${resolvedCanonical.measurementAvailability}`
+                  : selectedNode.type === "sensor" && resolvedCanonical.measurementAvailability === "METADATA_ONLY"
+                    ? "Metadata Only · UNAVAILABLE"
+                    : `${resolvedCanonical.inputProvenance} · ${resolvedCanonical.measurementAvailability}`}
             </strong>
           </div>
         </div>
@@ -634,7 +761,11 @@ export default function InspectorPanel({
                   Simulated demo ID ({unit?.unit_id}) is isolated from real/persistent factory ledger records.
                 </div>
               )}
-              <DataProvenanceCard objectId={selectedNode.id} objectType={selectedNode.type} />
+              <DataProvenanceCard
+                objectId={selectedNode.id}
+                objectType={selectedNode.type}
+                canonicalProvenance={resolvedCanonical}
+              />
             </div>
           )}
         </div>

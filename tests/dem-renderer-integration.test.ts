@@ -394,13 +394,15 @@ describe("Phase 3A.2C: Real Copernicus DEM Renderer Integration", () => {
     const realGrid = parseValidatedTerrainGrid(rawJson);
     const realSummary = describeTerrainSource(realGrid);
     assert.equal(realSummary.sourceType, "REAL");
-    assert.equal(realSummary.badgeType, "MEASURED");
+    assert.equal(realSummary.badgeType, "OPEN_DATA");
+    assert.equal(realSummary.canonicalProvenance?.outputProvenance, "OPEN_DATA");
     assert.match(realSummary.surfaceModelLabel, /Digital Surface Model/i);
     assert.match(realSummary.limitation, /not a bare-earth DTM/i);
 
     const fallbackSummary = describeTerrainSource(createProceduralTerrainGrid(4, 4));
     assert.equal(fallbackSummary.sourceType, "PROCEDURAL_FALLBACK");
-    assert.equal(fallbackSummary.badgeType, "MODELLED");
+    assert.equal(fallbackSummary.badgeType, "SIMULATED");
+    assert.equal(fallbackSummary.canonicalProvenance?.outputProvenance, "SIMULATED");
     assert.match(fallbackSummary.shortLabel, /Synthetic Procedural Fallback/i);
     assert.match(fallbackSummary.limitation, /not Copernicus DEM/i);
 

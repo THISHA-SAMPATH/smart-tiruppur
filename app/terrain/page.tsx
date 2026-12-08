@@ -507,7 +507,7 @@ export default function Terrain3DPage() {
                   ? "Unavailable"
                   : "Loading..."}
             </strong>
-            <SourceBadge type={steriOverview?.outputProvenance === "MODELLED" ? "MODELLED" : "HISTORICAL"} />
+            <SourceBadge type={steriOverview?.outputProvenance === "MODELLED" ? "MODELLED" : "UNAVAILABLE"} />
           </div>
           <span style={{ color: "#cbd5e1" }}>·</span>
           <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
@@ -516,7 +516,7 @@ export default function Terrain3DPage() {
                 ? `${steriOverview.units.filter((u) => u.riskCategory === "HIGH" || u.riskCategory === "VERY HIGH" || u.riskCategory === "CRITICAL").length}/${steriOverview.units.length} modelled high-risk`
                 : "Risk sectors unavailable"}
             </strong>
-            <SourceBadge type={steriOverview?.outputProvenance === "MODELLED" ? "MODELLED" : "HISTORICAL"} />
+            <SourceBadge type={steriOverview?.outputProvenance === "MODELLED" ? "MODELLED" : "UNAVAILABLE"} />
           </div>
           <span style={{ color: "#cbd5e1" }}>·</span>
           <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
@@ -530,7 +530,7 @@ export default function Terrain3DPage() {
             <strong style={{ color: "#0d9488" }}>
               {stationsCoverage ? `${stationsCoverage.renderedCount}/${stationsCoverage.totalCount}` : "2/3"} TNPCB stations (metadata)
             </strong>
-            <SourceBadge type="HISTORICAL" />
+            <SourceBadge type="OPEN_DATA" />
           </div>
         </div>
       </header>

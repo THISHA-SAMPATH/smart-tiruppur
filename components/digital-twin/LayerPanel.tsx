@@ -117,7 +117,7 @@ export default function LayerPanel({
         <div className="dt-section-title">Data Status & Provenance</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", fontSize: "11px", marginTop: "6px" }}>
           <div style={{ color: "var(--ink)", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
-            <SourceBadge type="HISTORICAL" /> GIS & Stations
+            <SourceBadge type="OPEN_DATA" /> GIS & Stations
           </div>
           <div style={{ color: "var(--ink)", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
             <SourceBadge type="SIMULATED" /> Demo Overlays
@@ -126,7 +126,7 @@ export default function LayerPanel({
             <SourceBadge type="MODELLED" /> STERI Risk
           </div>
           <div style={{ color: "var(--ink)", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
-            <SourceBadge type={terrainProvenance?.sourceType === "REAL" ? "MEASURED" : "MODELLED"} />
+            <SourceBadge type={terrainProvenance?.sourceType === "REAL" ? "OPEN_DATA" : "SIMULATED"} />
             <span>{terrainProvenance?.sourceType === "REAL" ? "GLO-30 DSM" : "Synthetic Terrain"}</span>
           </div>
         </div>

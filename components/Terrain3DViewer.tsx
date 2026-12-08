@@ -46,6 +46,8 @@ import {
 import { buildInfrastructureLayer } from "@/lib/digital-twin/infrastructure";
 import { buildVegetationLayer } from "@/lib/digital-twin/vegetation";
 import SourceBadge, { SourceType } from "@/components/provenance/SourceBadge";
+import type { CanonicalProvenance } from "@/lib/provenance/types";
+import { buildCanonicalProvenance } from "@/lib/provenance/adapters";
 import {
   elevationMetersToWorldY,
   geoTo3D,
@@ -175,6 +177,7 @@ export interface SelectedNodeInfo {
   industrialUnitCount?: number | null;
   simulatedSensorAssociations?: number;
   isSimulated?: boolean;
+  canonicalProvenance?: CanonicalProvenance | null;
   raw?: any;
 }
 
@@ -1086,6 +1089,13 @@ export default function Terrain3DViewer({
             latitude: uData.data?.lat ?? 11.115,
             longitude: uData.data?.lon ?? 77.342,
             isSimulated: true,
+            canonicalProvenance: buildCanonicalProvenance({
+              outputProvenance: "SIMULATED",
+              inputProvenance: "SYNTHETIC_DEMO",
+              measurementAvailability: "UNAVAILABLE",
+              sources: [{ name: "Simulated Industrial Cluster Overlay", hasTelemetryReadings: false }],
+              uncertainty: { supported: false, basis: "UNVALIDATED_SYNTHETIC" },
+            }),
             raw: uData.data,
           });
         } else if (uData.type === "sensor") {
@@ -1101,6 +1111,21 @@ export default function Terrain3DViewer({
               elevationMeters: station.groundElevationMeters ?? undefined,
               status: station.measurementsAvailable ? "OBSERVED" : "UNAVAILABLE",
               isSimulated: false,
+              canonicalProvenance: buildCanonicalProvenance({
+                outputProvenance: station.measurementsAvailable ? "MEASURED" : "OPEN_DATA",
+                inputProvenance: station.measurementsAvailable ? "VERIFIED_OBSERVATIONS" : "OPEN_DATA_GEOMETRY",
+                measurementAvailability: station.measurementsAvailable ? "AVAILABLE" : "METADATA_ONLY",
+                sources: [
+                  {
+                    name: station.station_name || station.name,
+                    authority: station.monitoring_agency || "TNPCB",
+                    datasetStage: station.coverageStatus,
+                    hasTelemetryReadings: station.measurementsAvailable,
+                    caveats: station.measurementsAvailable ? [] : [station.measurementAvailabilityMessage],
+                  },
+                ],
+                uncertainty: { supported: false, basis: "UNAVAILABLE" },
+              }),
               raw: station,
             });
           }
@@ -1120,8 +1145,14 @@ export default function Terrain3DViewer({
               statusSymbol: unit.symbol,
               reusePercent: unit.reuse,
               flowRate: unit.flow,
-              confidence: unit.confidence,
               isSimulated: true,
+              canonicalProvenance: buildCanonicalProvenance({
+                outputProvenance: "SIMULATED",
+                inputProvenance: "SYNTHETIC_DEMO",
+                measurementAvailability: "UNAVAILABLE",
+                sources: [{ name: unit.name, datasetStage: "simulated_demo_registry", hasTelemetryReadings: false }],
+                uncertainty: { supported: false, basis: "UNVALIDATED_SYNTHETIC" },
+              }),
               raw: { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount },
             });
           }
@@ -1137,8 +1168,14 @@ export default function Terrain3DViewer({
               status: "SIMULATED",
               latitude: outfall.lat,
               longitude: outfall.lon,
-              confidence: outfall.confidence,
               isSimulated: true,
+              canonicalProvenance: buildCanonicalProvenance({
+                outputProvenance: "SIMULATED",
+                inputProvenance: "SYNTHETIC_DEMO",
+                measurementAvailability: "UNAVAILABLE",
+                sources: [{ name: outfall.outfall_id, datasetStage: "simulated_outfall", hasTelemetryReadings: false }],
+                uncertainty: { supported: false, basis: "UNVALIDATED_SYNTHETIC" },
+              }),
               raw: { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount },
             });
           }
@@ -1153,6 +1190,17 @@ export default function Terrain3DViewer({
               status: firka.category.toUpperCase(),
               latitude: firka.lat,
               longitude: firka.lon,
+              canonicalProvenance: buildCanonicalProvenance({
+                outputProvenance: "MODELLED",
+                inputProvenance: "HISTORICAL_ASSESSMENT",
+                measurementAvailability: "UNAVAILABLE",
+                sources: [{ name: firka.name, authority: "CGWB", hasTelemetryReadings: false }],
+                methodology: {
+                  name: "CGWB FIRKA Groundwater Stress Index",
+                  isValidatedAgainstObservations: false,
+                },
+                uncertainty: { supported: false, basis: "UNAVAILABLE" },
+              }),
               raw: firka,
             });
           }
@@ -1161,6 +1209,16 @@ export default function Terrain3DViewer({
             targetCamPosRef.current = new THREE.Vector3(hit.point.x + 10, hit.point.y + 12, hit.point.z + 14);
             targetLookAtRef.current = new THREE.Vector3(hit.point.x, hit.point.y, hit.point.z);
           }
+          const steriOutProv = uData.data.outputProvenance === "UNAVAILABLE" ? "UNAVAILABLE" : "MODELLED";
+          const steriInputProv = uData.data.hasSyntheticInputs
+            ? "SYNTHETIC_DEMO"
+            : uData.data.hasMeasuredSensorInputs
+              ? "VERIFIED_OBSERVATIONS"
+              : "UNAVAILABLE";
+          const steriConfSupported =
+            typeof uData.data.confidence === "number" &&
+            uData.data.hasMeasuredSensorInputs &&
+            !uData.data.hasSyntheticInputs;
           selectNode({
             id: uData.data.id,
             name: uData.data.name,
@@ -1175,7 +1233,7 @@ export default function Terrain3DViewer({
             dominantFactorLabel: uData.data.dominantFactorLabel,
             componentScores: uData.data.componentScores,
             componentProvenance: uData.data.componentProvenance,
-            confidence: uData.data.confidence,
+            confidence: steriConfSupported ? uData.data.confidence : undefined,
             timestamp: uData.data.timestamp,
             provenance: uData.data.provenance,
             outputProvenance: uData.data.outputProvenance,
@@ -1189,6 +1247,23 @@ export default function Terrain3DViewer({
             buildingCount: uData.data.buildingCount,
             industrialUnitCount: uData.data.industrialUnitCount,
             simulatedSensorAssociations: uData.data.simulatedSensorAssociations,
+            canonicalProvenance: buildCanonicalProvenance({
+              outputProvenance: steriOutProv,
+              inputProvenance: steriInputProv,
+              measurementAvailability: uData.data.hasMeasuredSensorInputs ? "AVAILABLE" : "UNAVAILABLE",
+              sources: [{ name: uData.data.name, datasetStage: "steri_sector", hasTelemetryReadings: Boolean(uData.data.hasMeasuredSensorInputs) }],
+              methodology: {
+                name: "Smart Tiruppur Environmental Risk Index (STERI)",
+                version: "v1.4-Provenance-Aware",
+                isValidatedAgainstObservations: false,
+              },
+              uncertainty: {
+                supported: steriConfSupported,
+                confidence: steriConfSupported ? uData.data.confidence : null,
+                basis: steriConfSupported ? "OBSERVED_VARIANCE" : uData.data.hasSyntheticInputs ? "UNVALIDATED_SYNTHETIC" : "UNAVAILABLE",
+              },
+              timestamp: typeof uData.data.timestamp === "string" ? uData.data.timestamp : null,
+            }),
             raw: uData.data,
           });
         } else if (uData.type === "road") {
@@ -1224,6 +1299,13 @@ export default function Terrain3DViewer({
             status: sourceName === "TNGIS" ? "REAL_GIS" : "OPEN_DATA",
             latitude: lat,
             longitude: lon,
+            canonicalProvenance: buildCanonicalProvenance({
+              outputProvenance: "OPEN_DATA",
+              inputProvenance: "OPEN_DATA_GEOMETRY",
+              measurementAvailability: "METADATA_ONLY",
+              sources: [{ name: `${sourceName || "OpenStreetMap"} Road Geometry`, authority: sourceName === "TNGIS" ? "TNGIS" : "OpenStreetMap", hasTelemetryReadings: false }],
+              uncertainty: { supported: false, basis: "UNAVAILABLE" },
+            }),
             raw: roadMeta,
           });
         } else if (uData.type === "hydrology") {
@@ -1240,6 +1322,13 @@ export default function Terrain3DViewer({
             status: "OPEN_DATA",
             latitude: lat,
             longitude: lon,
+            canonicalProvenance: buildCanonicalProvenance({
+              outputProvenance: "OPEN_DATA",
+              inputProvenance: "OPEN_DATA_GEOMETRY",
+              measurementAvailability: "METADATA_ONLY",
+              sources: [{ name: hydroMeta.name || "OpenStreetMap Noyyal River", authority: "OpenStreetMap", hasTelemetryReadings: false }],
+              uncertainty: { supported: false, basis: "UNAVAILABLE" },
+            }),
             raw: hydroMeta,
           });
         } else if (uData.type === "building") {
@@ -1263,6 +1352,20 @@ export default function Terrain3DViewer({
             latitude: lat,
             longitude: lon,
             elevationMeters: buildingMeta?.groundElevationMeters ?? undefined,
+            canonicalProvenance: buildCanonicalProvenance({
+              outputProvenance: buildingMeta?.isHeightEstimated === false ? "OPEN_DATA" : "ESTIMATED",
+              inputProvenance: "OPEN_DATA_GEOMETRY",
+              measurementAvailability: "METADATA_ONLY",
+              sources: [{ name: "OpenStreetMap Building Footprint", authority: "OpenStreetMap", datasetStage: buildingMeta?.heightProvenance ?? "building_footprint", hasTelemetryReadings: false }],
+              methodology: buildingMeta
+                ? {
+                    name: buildingMeta.heightProvenanceLabel,
+                    isValidatedAgainstObservations: false,
+                    limitations: [buildingMeta.heightAssumptionNote],
+                  }
+                : null,
+              uncertainty: { supported: false, basis: "UNAVAILABLE" },
+            }),
             raw: buildingMeta || uData.originalProperties,
           });
         } else if (hit.object === terrainMeshRef.current && hit.point) {
@@ -1281,6 +1384,21 @@ export default function Terrain3DViewer({
               elevationMeters: inspection.elevationMeters,
               firkaName: lat > 11.11 ? "Tiruppur North FIRKA" : "Tiruppur South FIRKA",
               drainageBasin: "Noyyal River Catchment Sub-Basin",
+              canonicalProvenance: buildCanonicalProvenance({
+                outputProvenance: "OPEN_DATA",
+                inputProvenance: "OPEN_DATA_GEOMETRY",
+                measurementAvailability: "AVAILABLE",
+                sources: [
+                  {
+                    name: "Copernicus DEM GLO-30 Digital Surface Model",
+                    authority: "ESA / Copernicus",
+                    spatialResolutionMeters: 92,
+                    hasTelemetryReadings: false,
+                    caveats: ["Radar DSM (includes buildings & canopy), not bare-earth DTM or surveyed elevation."],
+                  },
+                ],
+                uncertainty: { supported: false, basis: "UNAVAILABLE" },
+              }),
             });
           } else if (inspection.sourceType === "UNAVAILABLE") {
             selectNode({
@@ -1294,6 +1412,13 @@ export default function Terrain3DViewer({
               elevationMeters: undefined,
               firkaName: lat > 11.11 ? "Tiruppur North FIRKA" : "Tiruppur South FIRKA",
               drainageBasin: "Noyyal River Catchment Sub-Basin",
+              canonicalProvenance: buildCanonicalProvenance({
+                outputProvenance: "UNAVAILABLE",
+                inputProvenance: "UNAVAILABLE",
+                measurementAvailability: "UNAVAILABLE",
+                sources: [{ name: "Copernicus GLO-30 DSM (NoData / out of coverage)", authority: "ESA / Copernicus", hasTelemetryReadings: false }],
+                uncertainty: { supported: false, basis: "UNAVAILABLE" },
+              }),
             });
           } else {
             selectNode({
@@ -1307,6 +1432,13 @@ export default function Terrain3DViewer({
               elevationMeters: inspection.elevationMeters ?? undefined,
               firkaName: lat > 11.11 ? "Tiruppur North FIRKA" : "Tiruppur South FIRKA",
               drainageBasin: "Noyyal River Catchment Sub-Basin",
+              canonicalProvenance: buildCanonicalProvenance({
+                outputProvenance: "SIMULATED",
+                inputProvenance: "SYNTHETIC_DEMO",
+                measurementAvailability: "UNAVAILABLE",
+                sources: [{ name: "Synthetic Procedural Terrain Fallback", hasTelemetryReadings: false }],
+                uncertainty: { supported: false, basis: "UNVALIDATED_SYNTHETIC" },
+              }),
             });
           }
         }
@@ -1379,7 +1511,7 @@ export default function Terrain3DViewer({
               value = st.measurementsAvailable
                 ? `TNPCB Station · Readings present`
                 : `TNPCB Station Metadata · Measurements unavailable`;
-              badgeType = "HISTORICAL";
+              badgeType = st.measurementsAvailable ? "MEASURED" : "OPEN_DATA";
             }
           } else if (uData.type === "hydrology") {
             const batchedHydro = uData.isBatchedHydrology
@@ -1390,7 +1522,7 @@ export default function Terrain3DViewer({
             value = isRiskOverlay
               ? "Mapped OSM centerline · Modelled risk stretch"
               : `Mapped OSM ${batchedHydro?.waterway || "river"} (${batchedHydro?.displayWidthMeters ?? 28}m vis. · depth/flow unavailable)`;
-            badgeType = isRiskOverlay ? "MODELLED" : "HISTORICAL";
+            badgeType = isRiskOverlay ? "MODELLED" : "OPEN_DATA";
           } else if (uData.type === "cluster") {
             name = uData.data.name;
             value = uData.data.label;
@@ -1415,7 +1547,7 @@ export default function Terrain3DViewer({
               typeof uData.data.steriScore === "number"
                 ? `STERI Score: ${uData.data.steriScore.toFixed(3)} (${uData.data.riskCategory}${uData.data.hasSyntheticInputs ? " · Synth. Inputs" : ""})`
                 : `STERI Score: Unavailable`;
-            badgeType = uData.data.outputProvenance === "UNAVAILABLE" ? "HISTORICAL" : "MODELLED";
+            badgeType = uData.data.outputProvenance === "UNAVAILABLE" ? "UNAVAILABLE" : "MODELLED";
           } else if (uData.type === "groundwater") {
             const firka = resolveFirkaHitByFaceIndex(hit.object, hit.faceIndex, hit.instanceId);
             if (firka) {
@@ -1444,7 +1576,7 @@ export default function Terrain3DViewer({
                   ? `Layer ${batchedMeta.layer} · `
                   : "";
             value = `${structPrefix}${cls} · ${batchedMeta?.source || uData.source || "OpenData"} (${batchedMeta ? `${batchedMeta.displayWidthMeters.toFixed(1)}m vis.` : "GIS"})`;
-            badgeType = "HISTORICAL";
+            badgeType = "OPEN_DATA";
           } else if (uData.type === "building") {
             const buildingMeta = resolveBuildingHitByFaceIndex(hit.object, hit.faceIndex);
             name =
@@ -1453,7 +1585,7 @@ export default function Terrain3DViewer({
             value = buildingMeta
               ? `${buildingMeta.typology} · ${buildingMeta.heightMeters.toFixed(1)} m (${buildingMeta.heightProvenanceLabel})`
               : "OpenStreetMap mapped open-data footprint";
-            badgeType = "HISTORICAL";
+            badgeType = buildingMeta?.isHeightEstimated === false ? "OPEN_DATA" : "ESTIMATED";
           }
 
           if (name) {

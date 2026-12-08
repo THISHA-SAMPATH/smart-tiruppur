@@ -154,7 +154,7 @@ export default function ScenarioModePanel({
               <span style={{ fontSize: "10px", fontWeight: 700, color: "var(--ink-soft)" }}>
                 MODELLED STERI DELTA vs BASELINE
               </span>
-              <SourceBadge type="MODELLED" />
+              <SourceBadge type={steriUnavailable || !comparison.available ? "UNAVAILABLE" : "MODELLED"} />
             </div>
 
             {steriUnavailable || !comparison.available ? (
@@ -191,8 +191,8 @@ export default function ScenarioModePanel({
                 </div>
                 <div style={{ marginTop: "6px", fontSize: "9.5px", color: "var(--ink-soft)", lineHeight: 1.35 }}>
                   {steriOverview?.hasSyntheticInputs
-                    ? "Modelled scenario delta computed with explicit synthetic sensor/outfall & demo complaint inputs — not observed field measurements or validated forecasts."
-                    : "Modelled /api/steri component deltas only — not observed field measurements or validated forecasts."}
+                    ? "Input basis: SYNTHETIC_DEMO · Measurements: UNAVAILABLE. Modelled scenario delta computed with explicit synthetic sensor/outfall & demo complaint inputs — not observed field measurements or validated forecasts."
+                    : "Input basis: MODELLED / DERIVED · Modelled /api/steri component deltas only — not observed field measurements or validated forecasts."}
                 </div>
               </>
             )}

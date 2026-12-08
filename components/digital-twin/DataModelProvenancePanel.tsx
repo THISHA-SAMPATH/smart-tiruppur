@@ -11,6 +11,8 @@ type ProvenanceType = SourceType;
 interface ProvenanceRow {
   component: string;
   type: ProvenanceType;
+  inputBasis: string;
+  measurementAvailability: string;
   source: string;
   limitation: string;
 }
@@ -39,35 +41,45 @@ export default function DataModelProvenancePanel({
   const rows: ProvenanceRow[] = [
     {
       component: "Terrain",
-      type: isRealDem ? "MEASURED" : "MODELLED",
+      type: isRealDem ? "OPEN_DATA" : "SIMULATED",
+      inputBasis: isRealDem ? "OPEN_DATA_GEOMETRY" : "SYNTHETIC_DEMO",
+      measurementAvailability: isRealDem ? "AVAILABLE" : "UNAVAILABLE",
       source: isRealDem
         ? `${terrainProvenance.datasetName} (${terrainProvenance.surfaceModelLabel}, ${terrainProvenance.verticalDatumLabel}).`
-        : "Synthetic procedural elevation fallback model.",
+        : "Synthetic procedural elevation fallback surface.",
       limitation: isRealDem
         ? terrainProvenance.limitation
-        : "Procedural fallback is synthetic modelled elevation, not real DEM data.",
+        : "Procedural fallback is synthetic simulated elevation, not Copernicus DEM open-data or surveyed measurements.",
     },
     {
       component: "Contours",
-      type: "HISTORICAL",
+      type: "UNAVAILABLE",
+      inputBasis: "UNAVAILABLE",
+      measurementAvailability: "UNAVAILABLE",
       source: "Currently disabled (no genuine DEM-extracted isolines generated).",
       limitation: "Synthetic circular target rings were removed; genuine terrain contour extraction pending.",
     },
     {
       component: "Noyyal River",
-      type: "HISTORICAL",
+      type: "OPEN_DATA",
+      inputBasis: "OPEN_DATA_GEOMETRY",
+      measurementAvailability: "METADATA_ONLY",
       source: "OpenStreetMap Noyyal River GeoJSON (clipped to 140×140 canvas).",
       limitation: "Centerline geometry only; channel depth, flow rate, and water quality are unavailable.",
     },
     {
       component: "Roads",
-      type: "HISTORICAL",
+      type: "OPEN_DATA",
+      inputBasis: "OPEN_DATA_GEOMETRY",
+      measurementAvailability: "METADATA_ONLY",
       source: "TNGIS regional highway & OSM urban road GeoJSONs.",
       limitation: "GIS geometry only; carriageway display widths are visual estimates.",
     },
     {
       component: "Buildings",
-      type: "HISTORICAL",
+      type: "OPEN_DATA",
+      inputBasis: "OPEN_DATA_GEOMETRY",
+      measurementAvailability: "METADATA_ONLY",
       source: activeBuildingSummary
         ? `OpenStreetMap mapped open-data polygons (partial coverage): ${activeBuildingSummary.rawSourceFeatureCount} raw extract features → ${activeBuildingSummary.validPolygonFeatureCount} polygon features → ${activeBuildingSummary.deduplicatedFootprintCount} deduplicated footprints → ${activeBuildingSummary.inCanvasFootprintCount} in-canvas / ${activeBuildingSummary.rendered3dBuildingCount ?? "unrendered"} 3D rendered.`
         : "OpenStreetMap mapped open-data footprint polygons (pipeline stage counts unavailable until extracts load).",
@@ -77,31 +89,45 @@ export default function DataModelProvenancePanel({
     },
     {
       component: "TNPCB Stations",
-      type: "HISTORICAL",
+      type: "OPEN_DATA",
+      inputBasis: "OPEN_DATA_GEOMETRY",
+      measurementAvailability: "METADATA_ONLY",
       source: "TNPCB / DEE Tiruppur North NWMP station metadata JSON (2 in-canvas, Orathapalayam outside canvas).",
       limitation: "Metadata locations only; all observed readings (pH/EC/TDS/DO/BOD/TSS) are unavailable (null).",
     },
     {
       component: "Industrial Demo Units",
       type: "SIMULATED",
+      inputBasis: "SYNTHETIC_DEMO",
+      measurementAvailability: "UNAVAILABLE",
       source: "12 synthetic demonstration placeholders (sim_unit_001..012; hidden in baseline view).",
       limitation: "Not a facility registry, cadastral boundary, or ledger-linked unit.",
     },
     {
       component: "Simulated Outfalls",
       type: "SIMULATED",
+      inputBasis: "SYNTHETIC_DEMO",
+      measurementAvailability: "UNAVAILABLE",
       source: "Synthetic outfall offsets & nearest-river connections.",
       limitation: "Not mapped discharge pipes or measured effluent flow.",
     },
     {
       component: "Pollution Transport",
       type: "SIMULATED",
+      inputBasis: "SYNTHETIC_DEMO",
+      measurementAvailability: "UNAVAILABLE",
       source: "Synthetic particle drift visualization along mapped OSM river centerline.",
       limitation: "Animation only — not calibrated hydrodynamic dispersion or concentration.",
     },
     {
       component: "STERI",
-      type: steriOverview?.outputProvenance === "MODELLED" ? "MODELLED" : "HISTORICAL",
+      type: steriOverview?.outputProvenance === "MODELLED" ? "MODELLED" : "UNAVAILABLE",
+      inputBasis: steriOverview?.hasSyntheticInputs
+        ? "SYNTHETIC_DEMO"
+        : steriOverview?.hasMeasuredSensorInputs
+          ? "VERIFIED_OBSERVATIONS"
+          : "UNAVAILABLE",
+      measurementAvailability: steriOverview?.hasMeasuredSensorInputs ? "AVAILABLE" : "UNAVAILABLE",
       source:
         steriOverview?.outputProvenance === "UNAVAILABLE"
           ? "STERI calculation failed closed — verified water-quality/outfall measurements unavailable in baseline mode."
@@ -115,13 +141,17 @@ export default function DataModelProvenancePanel({
     },
     {
       component: "Flood Extent Surface",
-      type: "MODELLED",
+      type: "UNAVAILABLE",
+      inputBasis: "UNAVAILABLE",
+      measurementAvailability: "UNAVAILABLE",
       source: "3D flat flood plane disabled; /api/steri retains sector flood component score only.",
       limitation: "Unavailable in 3D until a scientifically calibrated terrain-relative depth model exists.",
     },
     {
       component: "Groundwater",
-      type: "MODELLED",
+      type: groundwaterUnavailable ? "UNAVAILABLE" : "MODELLED",
+      inputBasis: groundwaterUnavailable ? "UNAVAILABLE" : "HISTORICAL_ASSESSMENT",
+      measurementAvailability: "UNAVAILABLE",
       source: groundwaterUnavailable
         ? "Upstream /api/groundwater/zones service currently unavailable (HTTP 503)."
         : "Authenticated /api/groundwater/zones CGWB FIRKA baseline & modelled stress index.",
@@ -133,10 +163,17 @@ export default function DataModelProvenancePanel({
       component: "Citizen Reports",
       type:
         complaintProvenance?.sourceType === "DERIVED"
-          ? "HISTORICAL"
+          ? "DERIVED"
           : complaintProvenance?.sourceType === "SIMULATED"
             ? "SIMULATED"
-            : "HISTORICAL",
+            : "UNAVAILABLE",
+      inputBasis:
+        complaintProvenance?.sourceType === "DERIVED"
+          ? "PERSISTED_REPORTS"
+          : complaintProvenance?.sourceType === "SIMULATED"
+            ? "SYNTHETIC_DEMO"
+            : "UNAVAILABLE",
+      measurementAvailability: complaintProvenance?.sourceType === "DERIVED" ? "PARTIAL" : "UNAVAILABLE",
       source:
         complaintProvenance?.sourceDescription ||
         "Unavailable — no persisted citizen complaints supplied; synthetic demo fallback disabled unless explicitly enabled.",
@@ -153,7 +190,7 @@ export default function DataModelProvenancePanel({
         DATA & MODEL PROVENANCE
       </summary>
       <p style={{ margin: "8px 0", fontSize: "10px", color: "var(--ink-soft)", lineHeight: 1.45 }}>
-        Status distinguishes measured, mapped, modelled, simulated, and unavailable inputs.
+        Badges distinguish output provenance, input basis, and measurement availability.
       </p>
       <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
         {rows.map((row) => (
@@ -161,6 +198,9 @@ export default function DataModelProvenancePanel({
             <div style={{ display: "flex", justifyContent: "space-between", gap: "6px", alignItems: "baseline" }}>
               <strong style={{ fontSize: "10.5px", color: "var(--ink)" }}>{row.component}</strong>
               <SourceBadge type={row.type} />
+            </div>
+            <div style={{ marginTop: "2px", fontSize: "9px", color: "var(--ink-soft)", fontFamily: "JetBrains Mono, monospace" }}>
+              Input: {row.inputBasis} · Meas: {row.measurementAvailability}
             </div>
             <div style={{ marginTop: "2px", fontSize: "9.5px", color: "var(--ink-soft)", lineHeight: 1.35 }}>Source: {row.source}</div>
             <div style={{ marginTop: "2px", fontSize: "9.5px", color: "var(--risk-3)", lineHeight: 1.35 }}>Limit: {row.limitation}</div>
