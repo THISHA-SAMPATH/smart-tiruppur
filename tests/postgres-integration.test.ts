@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import Module from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { after, before, describe, it } from "node:test";
 import { PrismaClient } from "@prisma/client";
@@ -111,67 +112,23 @@ function loadDotEnvIfNeeded(projectRoot: string) {
   }
 }
 
-function verifyDedicatedTestDatabaseEnv(): void {
+const runtimeEsmImport = new Function("specifier", "return import(specifier)") as (
+  specifier: string,
+) => Promise<typeof import("../e2e/helpers/safety.mjs")>;
+
+async function loadSafetyHelper(projectRoot: string) {
+  const safetyPath = path.join(projectRoot, "e2e", "helpers", "safety.mjs");
+  return runtimeEsmImport(pathToFileURL(safetyPath).href);
+}
+
+async function verifyDedicatedTestDatabaseEnv(projectRoot: string): Promise<void> {
   if (mutableEnv.RUN_POSTGRES_INTEGRATION_TESTS !== "1") {
     throw new Error(
       "Refusing to run PostgreSQL integration tests without explicit opt-in RUN_POSTGRES_INTEGRATION_TESTS=1.",
     );
   }
-
-  if (
-    mutableEnv.VERCEL_ENV === "production" ||
-    mutableEnv.APP_ENV === "production" ||
-    mutableEnv.RENDER === "true"
-  ) {
-    throw new Error("Refusing to run integration tests in a production deployment environment.");
-  }
-
-  const rawUrl = mutableEnv.DATABASE_URL?.trim() || "";
-  if (!rawUrl) {
-    throw new Error("Refusing to run PostgreSQL integration tests: DATABASE_URL is not configured.");
-  }
-  if (
-    rawUrl.includes("ep-sample-123456") ||
-    rawUrl.includes("user:password@") ||
-    rawUrl === "your_database_url_here" ||
-    rawUrl.includes("placeholder")
-  ) {
-    throw new Error("Refusing to run PostgreSQL integration tests against a placeholder URL.");
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new Error("Refusing to run PostgreSQL integration tests: DATABASE_URL is not a valid URL.");
-  }
-
-  if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
-    throw new Error("Refusing to run PostgreSQL integration tests: unsupported database protocol.");
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  const dbName = parsed.pathname.replace(/^\/+/, "").toLowerCase();
-  if (
-    /(^|[._-])(prod|production)([._-]|$)/i.test(host) ||
-    /(^|[._-])(prod|production)([._-]|$)/i.test(dbName)
-  ) {
-    throw new Error("Refusing to run integration tests against a database named for production.");
-  }
-
-  const explicitProject = mutableEnv.POSTGRES_TEST_PROJECT?.trim();
-  if (explicitProject && explicitProject !== "smart-tiruppur-test") {
-    throw new Error("Refusing to run integration tests: POSTGRES_TEST_PROJECT mismatch.");
-  }
-
-  const isSupabaseHost =
-    host.endsWith(".supabase.co") || host.endsWith(".pooler.supabase.com");
-  const isLocalHost = host === "localhost" || host === "127.0.0.1";
-  if (!isSupabaseHost && !isLocalHost && explicitProject !== "smart-tiruppur-test") {
-    throw new Error(
-      "Refusing to run integration tests: target host is not recognized as the dedicated smart-tiruppur-test database.",
-    );
-  }
+  const safety = await loadSafetyHelper(projectRoot);
+  safety.verifyDedicatedTestDatabaseUrl(mutableEnv);
 }
 
 describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", () => {
@@ -192,7 +149,7 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
     const buildRoot = path.resolve(__dirname, "..");
 
     loadDotEnvIfNeeded(projectRoot);
-    verifyDedicatedTestDatabaseEnv();
+    await verifyDedicatedTestDatabaseEnv(projectRoot);
 
     mutableEnv.JWT_SECRET = TEST_JWT_SECRET;
     mutableEnv.RATE_LIMIT_KEY_SECRET = TEST_RATE_LIMIT_KEY_SECRET;
@@ -239,22 +196,9 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
     actionServiceMod = await import("../lib/actions/service");
     actionValidationMod = await import("../lib/actions/validation");
 
-    // Read-only verification that target PostgreSQL has the expected schema migrations applied
-    const dbCheck = await prismaMod.prisma.$queryRaw<Array<{ db_name: string }>>`
-      SELECT current_database() AS db_name
-    `;
-    assert.ok(dbCheck[0]?.db_name);
-
-    const migrations = await prismaMod.prisma.$queryRaw<Array<{ migration_name: string }>>`
-      SELECT migration_name
-      FROM "_prisma_migrations"
-      WHERE finished_at IS NOT NULL
-    `;
-    const applied = new Set(migrations.map((m) => m.migration_name));
-    assert.equal(applied.has("20260910234500_init_postgresql"), true);
-    assert.equal(applied.has("20261007195000_alert_ledger"), true);
-    assert.equal(applied.has("20261204224000_phase2a_schema_hardening"), true);
-    assert.equal(applied.has("20261205080000_phase2b2_shared_rate_limiting"), true);
+    // Read-only verification that live PostgreSQL identity & expected schema migrations match
+    const safety = await loadSafetyHelper(projectRoot);
+    await safety.verifyDedicatedTestDatabaseConnection(prismaMod.prisma, mutableEnv);
 
     await securityMod.clearAllRateLimitersForTest();
 
@@ -1165,6 +1109,11 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
 });
 
 describe("Phase 2A Initial Admin Bootstrap against smart-tiruppur-test", () => {
+  before(async () => {
+    loadDotEnvIfNeeded(process.cwd());
+    await verifyDedicatedTestDatabaseEnv(process.cwd());
+  });
+
   it("12. Provisions initial ADMIN idempotently against dedicated test PostgreSQL and cleans up", async () => {
     const preAdminCount = await prismaMod.prisma.user.count({ where: { role: "ADMIN" } });
     const bootEmail = `bootstrap.${RUN_TAG}@integration.smarttiruppur.local`;
@@ -1216,7 +1165,9 @@ describe("Phase 2B.2 PostgreSQL Shared Rate Limiting against smart-tiruppur-test
   const testScopeExpiry = `phase2b2_pg_test_expiry_${RUN_TAG}`;
   const testScopePrune = `phase2b2_pg_test_prune_${RUN_TAG}`;
 
-  before(() => {
+  before(async () => {
+    loadDotEnvIfNeeded(process.cwd());
+    await verifyDedicatedTestDatabaseEnv(process.cwd());
     mutableEnv.JWT_SECRET = TEST_JWT_SECRET;
     mutableEnv.RATE_LIMIT_KEY_SECRET = TEST_RATE_LIMIT_KEY_SECRET;
   });
@@ -1492,7 +1443,9 @@ describe("Phase 2B.2 PostgreSQL Shared Rate Limiting against smart-tiruppur-test
 });
 
 describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against smart-tiruppur-test", () => {
-  before(() => {
+  before(async () => {
+    loadDotEnvIfNeeded(process.cwd());
+    await verifyDedicatedTestDatabaseEnv(process.cwd());
     mutableEnv.JWT_SECRET = TEST_JWT_SECRET;
     mutableEnv.RATE_LIMIT_KEY_SECRET = TEST_RATE_LIMIT_KEY_SECRET;
   });

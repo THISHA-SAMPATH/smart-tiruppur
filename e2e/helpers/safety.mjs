@@ -62,18 +62,47 @@ export function loadDotEnvIfNeeded(projectRoot = process.cwd()) {
   }
 }
 
-export function verifyDedicatedTestDatabaseUrl() {
+export const DEDICATED_TEST_PROJECT_NAME = "smart-tiruppur-test";
+export const ALLOWED_TEST_DATABASE_NAMES = new Set([
+  "smart_tiruppur_test",
+  "smart-tiruppur-test",
+]);
+
+const EXPECTED_TEST_MIGRATIONS = [
+  "20260910234500_init_postgresql",
+  "20261007195000_alert_ledger",
+  "20261204224000_phase2a_schema_hardening",
+  "20261205080000_phase2b2_shared_rate_limiting",
+];
+
+export function extractSupabaseProjectRef(parsedUrl) {
+  const host = parsedUrl.hostname.toLowerCase();
+  const directMatch = host.match(/^db\.([a-z0-9]{10,40})\.supabase\.co$/i);
+  if (directMatch?.[1]) {
+    return directMatch[1].toLowerCase();
+  }
+  if (host.endsWith(".pooler.supabase.com")) {
+    const userMatch = parsedUrl.username.match(/^postgres\.([a-z0-9]{10,40})$/i);
+    if (userMatch?.[1]) {
+      return userMatch[1].toLowerCase();
+    }
+  }
+  return null;
+}
+
+/** @param {Record<string, string | undefined>} [env] */
+export function verifyDedicatedTestDatabaseUrl(env = process.env) {
   if (
-    process.env.VERCEL_ENV === "production" ||
-    process.env.APP_ENV === "production" ||
-    process.env.RENDER === "true"
+    env.VERCEL_ENV === "production" ||
+    env.APP_ENV === "production" ||
+    env.RENDER === "true"
   ) {
-    throw new Error("Refusing to run E2E tests in a production deployment environment.");
+    throw new Error("Refusing to run tests in a production deployment environment.");
   }
 
-  const rawUrl = process.env.DATABASE_URL?.trim() || "";
+  const rawUrl = env.DATABASE_URL?.trim() || "";
   if (!rawUrl) {
-    throw new Error("Refusing to run E2E tests: DATABASE_URL is not configured.");
+    throw new Error("Refusing to run tests: DATABASE_URL is not configured.");
   }
 
   if (
@@ -82,18 +111,18 @@ export function verifyDedicatedTestDatabaseUrl() {
     rawUrl === "your_database_url_here" ||
     rawUrl.includes("placeholder")
   ) {
-    throw new Error("Refusing to run E2E tests against a placeholder DATABASE_URL.");
+    throw new Error("Refusing to run tests against a placeholder DATABASE_URL.");
   }
 
   let parsed;
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new Error("Refusing to run E2E tests: DATABASE_URL is not a valid URL.");
+    throw new Error("Refusing to run tests: DATABASE_URL is not a valid URL.");
   }
 
   if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
-    throw new Error("Refusing to run E2E tests: unsupported database protocol.");
+    throw new Error("Refusing to run tests: unsupported database protocol.");
   }
 
   const host = parsed.hostname.toLowerCase();
@@ -102,29 +131,89 @@ export function verifyDedicatedTestDatabaseUrl() {
     /(^|[._-])(prod|production)([._-]|$)/i.test(host) ||
     /(^|[._-])(prod|production)([._-]|$)/i.test(dbName)
   ) {
-    throw new Error("Refusing to run E2E tests against a production-named database.");
+    throw new Error("Refusing to run tests against a production-named database.");
   }
 
-  const explicitProject = process.env.POSTGRES_TEST_PROJECT?.trim();
-  if (explicitProject && explicitProject !== "smart-tiruppur-test") {
-    throw new Error("Refusing to run E2E tests: POSTGRES_TEST_PROJECT mismatch.");
-  }
-
-  const isSupabaseHost =
-    host.endsWith(".supabase.co") || host.endsWith(".pooler.supabase.com");
-  const isLocalHost = host === "localhost" || host === "127.0.0.1";
-  if (!isSupabaseHost && !isLocalHost && explicitProject !== "smart-tiruppur-test") {
+  const explicitProject = env.POSTGRES_TEST_PROJECT?.trim();
+  if (explicitProject !== DEDICATED_TEST_PROJECT_NAME) {
     throw new Error(
-      "Refusing to run E2E tests: host does not match dedicated smart-tiruppur-test or local test DB.",
+      `Refusing to run tests: POSTGRES_TEST_PROJECT must be explicitly set to "${DEDICATED_TEST_PROJECT_NAME}".`,
     );
   }
+
+  if (!dbName) {
+    throw new Error("Refusing to run tests: DATABASE_URL is missing a database name.");
+  }
+
+  if (ALLOWED_TEST_DATABASE_NAMES.has(dbName)) {
+    return {
+      project: DEDICATED_TEST_PROJECT_NAME,
+      databaseName: dbName,
+      host,
+      mode: "dedicated-database-name",
+      supabaseProjectRef: null,
+    };
+  }
+
+  if (dbName === "postgres") {
+    const supabaseRefFromUrl = extractSupabaseProjectRef(parsed);
+    const configuredSupabaseRef = env.POSTGRES_TEST_SUPABASE_REF?.trim().toLowerCase() || "";
+    if (!supabaseRefFromUrl) {
+      throw new Error(
+        `Refusing to run tests against unverified database "postgres": use a dedicated test database ("smart_tiruppur_test") or configure a verified Supabase test project ref.`,
+      );
+    }
+    if (!configuredSupabaseRef) {
+      throw new Error(
+        `Refusing to run tests: Supabase host uses database "postgres" and requires POSTGRES_TEST_SUPABASE_REF to explicitly confirm the dedicated test project ref.`,
+      );
+    }
+    if (configuredSupabaseRef !== supabaseRefFromUrl) {
+      throw new Error(
+        `Refusing to run tests: POSTGRES_TEST_SUPABASE_REF does not match the Supabase project reference in DATABASE_URL.`,
+      );
+    }
+    return {
+      project: DEDICATED_TEST_PROJECT_NAME,
+      databaseName: dbName,
+      host,
+      mode: "verified-supabase-project",
+      supabaseProjectRef: supabaseRefFromUrl,
+    };
+  }
+
+  throw new Error(
+    `Refusing to run tests against unverified database "${dbName}". Expected dedicated test database "smart_tiruppur_test" or "smart-tiruppur-test".`,
+  );
 }
 
-export async function verifyDedicatedTestDatabaseConnection() {
-  const client = getSharedE2EPrisma();
+/**
+ * @param {import("@prisma/client").PrismaClient} [clientArg]
+ * @param {Record<string, string | undefined>} [env]
+ */
+export async function verifyDedicatedTestDatabaseConnection(clientArg, env = process.env) {
+  const urlIdentity = verifyDedicatedTestDatabaseUrl(env);
+  const client = clientArg ?? getSharedE2EPrisma();
   const dbCheck = await client.$queryRaw`SELECT current_database() AS db_name`;
-  if (!Array.isArray(dbCheck) || !dbCheck[0]?.db_name) {
+  const actualDbName =
+    Array.isArray(dbCheck) && typeof dbCheck[0]?.db_name === "string"
+      ? dbCheck[0].db_name.trim()
+      : "";
+  if (!actualDbName) {
     throw new Error("Unable to verify PostgreSQL database identity.");
+  }
+  if (actualDbName.toLowerCase() !== urlIdentity.databaseName) {
+    throw new Error(
+      `Refusing to run tests: connected database "${actualDbName}" does not match expected "${urlIdentity.databaseName}".`,
+    );
+  }
+  if (
+    urlIdentity.mode === "dedicated-database-name" &&
+    !ALLOWED_TEST_DATABASE_NAMES.has(actualDbName.toLowerCase())
+  ) {
+    throw new Error(
+      `Refusing to run tests: connected database "${actualDbName}" is not an allowed dedicated test database.`,
+    );
   }
 
   const migrations = await client.$queryRaw`
@@ -133,15 +222,17 @@ export async function verifyDedicatedTestDatabaseConnection() {
     WHERE finished_at IS NOT NULL
   `;
   const applied = new Set(migrations.map((m) => m.migration_name));
-  if (
-    !applied.has("20260910234500_init_postgresql") ||
-    !applied.has("20261007195000_alert_ledger") ||
-    !applied.has("20261204224000_phase2a_schema_hardening") ||
-    !applied.has("20261205080000_phase2b2_shared_rate_limiting")
-  ) {
-    throw new Error(
-      "Target test database is missing expected applied Prisma migrations.",
-    );
+  for (const requiredMigration of EXPECTED_TEST_MIGRATIONS) {
+    if (!applied.has(requiredMigration)) {
+      throw new Error(
+        `Target test database "${actualDbName}" is missing expected applied Prisma migration "${requiredMigration}".`,
+      );
+    }
   }
+
+  return {
+    ...urlIdentity,
+    databaseName: actualDbName,
+  };
 }
 

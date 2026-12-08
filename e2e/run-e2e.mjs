@@ -22,8 +22,10 @@ if (!fs.existsSync(buildIdPath)) {
   process.exit(1);
 }
 
-await verifyDedicatedTestDatabaseConnection();
-console.log("Verified dedicated test database identity (smart-tiruppur-test).");
+const verifiedDb = await verifyDedicatedTestDatabaseConnection();
+console.log(
+  `Verified test database identity (project=${verifiedDb.project}, database=${verifiedDb.databaseName}, mode=${verifiedDb.mode}${verifiedDb.supabaseProjectRef ? `, supabaseRef=${verifiedDb.supabaseProjectRef}` : ""}).`,
+);
 
 const cleanupClient = getSharedE2EPrisma();
 const e2eStartedAt = new Date();
