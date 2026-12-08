@@ -25,30 +25,46 @@ const SEARCH_DATABASE: SearchItem[] = [
 interface DigitalTwinSearchProps {
   onSelectResult: (item: SearchItem) => void;
   onLocateMe: () => void;
+  isOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}
+
+function filterSearchItems(rawQuery: string): SearchItem[] {
+  const trimmedQuery = rawQuery.trim().toLowerCase();
+  if (!trimmedQuery) return [];
+  const normalizedQuery = trimmedQuery.replace(/[\s_-]+/g, "");
+  return SEARCH_DATABASE.filter((item) => {
+    const fields = [item.name, item.id, item.subtext];
+    return fields.some((f) => {
+      const lower = f.toLowerCase();
+      return (
+        lower.includes(trimmedQuery) ||
+        (normalizedQuery.length > 0 &&
+          lower.replace(/[\s_-]+/g, "").includes(normalizedQuery))
+      );
+    });
+  });
 }
 
 export default function DigitalTwinSearch({
   onSelectResult,
   onLocateMe,
+  isOpen: controlledOpen,
+  onOpenChange,
 }: DigitalTwinSearchProps) {
   const [query, setQuery] = useState("");
-  const [isOpen, setIsOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
 
-  const trimmedQuery = query.trim().toLowerCase();
-  const normalizedQuery = trimmedQuery.replace(/[\s_-]+/g, "");
-  const filtered = trimmedQuery
-    ? SEARCH_DATABASE.filter((item) => {
-        const fields = [item.name, item.id, item.subtext];
-        return fields.some((f) => {
-          const lower = f.toLowerCase();
-          return (
-            lower.includes(trimmedQuery) ||
-            (normalizedQuery.length > 0 &&
-              lower.replace(/[\s_-]+/g, "").includes(normalizedQuery))
-          );
-        });
-      })
-    : [];
+  const isControlled = controlledOpen !== undefined;
+  const isOpen = isControlled ? controlledOpen : internalOpen;
+  const setIsOpen = (next: boolean) => {
+    if (!isControlled) {
+      setInternalOpen(next);
+    }
+    onOpenChange?.(next);
+  };
+
+  const filtered = filterSearchItems(query);
 
   const handleSelect = (item: SearchItem) => {
     onSelectResult(item);
@@ -65,10 +81,15 @@ export default function DigitalTwinSearch({
           aria-label="Search Digital Twin locations"
           value={query}
           onChange={(e) => {
-            setQuery(e.target.value);
-            setIsOpen(true);
+            const nextQuery = e.target.value;
+            setQuery(nextQuery);
+            setIsOpen(filterSearchItems(nextQuery).length > 0);
           }}
-          onFocus={() => setIsOpen(true)}
+          onFocus={() => {
+            if (filtered.length > 0) {
+              setIsOpen(true);
+            }
+          }}
           style={{
             flex: 1,
             minWidth: 0,
