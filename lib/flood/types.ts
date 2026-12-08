@@ -1,9 +1,23 @@
 // ---------------------------------------------------------------------------
-// TERRAIN-AWARE FLOOD-RISK ANALYSIS & SCENARIO ENGINE — TYPES
-// Multi-scenario spatial accumulation estimation based on DEM topography & Noyyal river.
+// FLOOD-RISK SCREENING & SCENARIO ENGINE — TYPES
+// Multi-criteria spatial screening estimation from static sector parameters & rainfall presets.
 // ---------------------------------------------------------------------------
 
 export type FloodScenarioPreset = "BASELINE" | "MODERATE_RAIN" | "HEAVY_RAIN" | "EXTREME_RAIN";
+
+export type FloodProvenanceCategory = "MODELLED" | "ESTIMATED" | "UNAVAILABLE";
+
+export interface FloodMethodologyProvenance {
+  outputProvenance: "MODELLED";
+  parameterProvenance: "ESTIMATED";
+  rasterDemProvenance: "UNAVAILABLE";
+  elevationInputSource: "STATIC_SECTOR_PARAMETERS";
+  demResolutionMeters: number | null;
+  demDatasetStatus: string;
+  riverGeometrySource: string;
+  drainageNetworkSource: string;
+  disclaimer: string;
+}
 
 export interface FloodScenarioConfig {
   preset: FloodScenarioPreset;
@@ -34,11 +48,6 @@ export interface FloodAnalysisResult {
   citywideMaxAccumulationMeters: number;
   highRiskZonesCount: number;
   affectedZones: AffectedZoneRisk[];
-  methodologyProvenance: {
-    demResolutionMeters: number;
-    riverGeometrySource: string;
-    drainageNetworkSource: string;
-    disclaimer: string;
-  };
+  methodologyProvenance: FloodMethodologyProvenance;
   timestamp: string;
 }
