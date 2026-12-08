@@ -1,12 +1,7 @@
 import * as THREE from "three";
-import {
-  elevationMetersToWorldY,
-  getVerticalExaggeration,
-  sampleTerrainGridMeters,
-  WORLD_SCALE,
-} from "../geo/projection";
+import { WORLD_SCALE } from "../geo/projection";
 import { clipPolylineToBounds } from "./roads";
-import { getTerrainCanvasBounds, sampleRenderedTerrainSurfaceY } from "./terrain";
+import { getTerrainCanvasBounds, getTerrainSurfaceSampler, TerrainSurfaceSampler } from "./terrain";
 import {
   GeographicBounds,
   GISSourceType,
@@ -21,6 +16,9 @@ export const DEFAULT_TRIBUTARY_DISPLAY_WIDTH_METERS = 14;
 export const DEFAULT_DRAINAGE_DISPLAY_WIDTH_METERS = 8;
 /** Minimal vertical clearance above rendered DEM triangle surface to prevent z-fighting/occlusion (below roads at +0.05). */
 export const RIVER_SURFACE_ELEV_OFFSET = 0.042;
+/** Vertical offset of simulated transport particles above the river surface (seated onto water plane, not floating). */
+export const TRANSPORT_PARTICLE_SURFACE_OFFSET = 0.03;
+export const TRANSPORT_PARTICLE_RADIUS = 0.11;
 
 export interface SimulatedTransportParticle {
   instanceIndex: number;
@@ -32,6 +30,7 @@ export interface SimulatedSourceTransportResult {
   group: THREE.Group;
   instancedMesh: THREE.InstancedMesh | null;
   particles: SimulatedTransportParticle[];
+  disabledReason?: string;
 }
 
 export interface HydrologyFeatureMetadata {
@@ -93,6 +92,7 @@ export interface HydrologyBuilderResult {
   riverFlowArrowsGroup: THREE.Group;
   pollutionPlumeGroup: THREE.Group;
   riverCurve: THREE.CatmullRomCurve3;
+  isRiverCurveGrounded: boolean;
   flowParticles: THREE.Mesh[];
   plumeParticles: THREE.Mesh[];
   isGisLoaded: boolean;
@@ -203,42 +203,91 @@ export function deduplicateHydrologyChains(
 }
 
 /**
- * Subdivides straight segments slightly (~0.0008 deg ~ 90 m DEM cell spacing) so ribbon
- * surface heights conform smoothly to DEM cells without laterally distorting source centerlines.
+ * Subdivides river polylines at exact rendered terrain mesh triangle seams (fx=k, fz=m, fx+fz=d)
+ * and caps segment span length so river strips conform cleanly to rendered terrain triangles
+ * without long-segment interpolation errors or cross-bank chord sag.
  */
-function densifyAlongPolyline(chain: LonLat[], maxStepDeg = 0.0008): LonLat[] {
-  if (chain.length < 2) return chain;
-  const out: LonLat[] = [chain[0]];
-  for (let i = 0; i < chain.length - 1; i++) {
-    const a = chain[i];
-    const b = chain[i + 1];
-    const dist = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const steps = Math.max(1, Math.ceil(dist / maxStepDeg));
-    for (let s = 1; s <= steps; s++) {
-      const t = s / steps;
-      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+function subdivideHydroPolylineOnTerrain(
+  rawPoints: Array<{ x: number; z: number }>,
+  sampler: TerrainSurfaceSampler,
+  maxSegmentWorld = 0.45,
+): Array<{ x: number; z: number }> {
+  if (rawPoints.length === 0) return [];
+  if (rawPoints.length === 1) return [{ x: rawPoints[0].x, z: rawPoints[0].z }];
+
+  const halfW = sampler.width * 0.5;
+  const halfD = sampler.depth * 0.5;
+  const stepX = sampler.width / sampler.segments;
+  const stepZ = sampler.depth / sampler.segments;
+
+  const pushCrossings = (v0: number, v1: number, ts: number[]) => {
+    const dv = v1 - v0;
+    if (Math.abs(dv) <= 1e-8) return;
+    const lo = Math.min(v0, v1);
+    const hi = Math.max(v0, v1);
+    const kStart = Math.floor(lo) + 1;
+    const kEnd = Math.ceil(hi) - 1;
+    for (let k = kStart; k <= kEnd; k++) {
+      const t = (k - v0) / dv;
+      if (t > 1e-6 && t < 1 - 1e-6) ts.push(t);
+    }
+  };
+
+  const out: Array<{ x: number; z: number }> = [{ x: rawPoints[0].x, z: rawPoints[0].z }];
+  for (let i = 0; i < rawPoints.length - 1; i++) {
+    const a = rawPoints[i];
+    const b = rawPoints[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const segLen = Math.hypot(dx, dz);
+    if (segLen <= 1e-7) continue;
+
+    const ts: number[] = [1];
+    const fx0 = (a.x + halfW) / stepX;
+    const fz0 = (a.z + halfD) / stepZ;
+    const fx1 = (b.x + halfW) / stepX;
+    const fz1 = (b.z + halfD) / stepZ;
+
+    pushCrossings(fx0, fx1, ts);
+    pushCrossings(fz0, fz1, ts);
+    pushCrossings(fx0 + fz0, fx1 + fz1, ts);
+
+    if (segLen > maxSegmentWorld) {
+      const steps = Math.min(32, Math.max(2, Math.ceil(segLen / maxSegmentWorld)));
+      for (let s = 1; s < steps; s++) ts.push(s / steps);
+    }
+
+    ts.sort((u, v) => u - v);
+    let lastT = 0;
+    for (const t of ts) {
+      if (t - lastT <= 1e-5) continue;
+      lastT = t;
+      out.push({ x: a.x + dx * t, z: a.z + dz * t });
     }
   }
   return out;
 }
 
-function sampleHydroSurfaceWorldY(
-  lat: number,
-  lon: number,
-  worldX: number,
-  worldZ: number,
-  ctx: LayerBuilderContext,
-  elevOffset: number,
+function sampleHydroTerrainWorldY(
+  x: number,
+  z: number,
+  terrainSampler: TerrainSurfaceSampler,
+  allowCanvasEdgeClamp = false,
+  edgeMargin = 0.25,
 ): number | null {
-  if (ctx.terrainGrid && ctx.terrainGrid.sourceType === "REAL") {
-    const meters = sampleTerrainGridMeters(lat, lon, ctx.terrainGrid);
-    if (meters === null) return null;
-    const demY = elevationMetersToWorldY(meters, getVerticalExaggeration());
-    const meshTriY = sampleRenderedTerrainSurfaceY(worldX, worldZ, ctx, getVerticalExaggeration());
-    const baseSurfaceY = meshTriY !== null ? Math.max(demY, meshTriY) : demY;
-    return baseSurfaceY + elevOffset;
+  const direct = terrainSampler.sampleWorldY(x, z);
+  if (direct !== null) return direct;
+
+  if (allowCanvasEdgeClamp) {
+    const halfW = terrainSampler.width * 0.5;
+    const halfD = terrainSampler.depth * 0.5;
+    const clampedX = Math.max(-halfW, Math.min(halfW, x));
+    const clampedZ = Math.max(-halfD, Math.min(halfD, z));
+    if (Math.hypot(x - clampedX, z - clampedZ) <= edgeMargin && Math.hypot(x - clampedX, z - clampedZ) > 0) {
+      return terrainSampler.sampleWorldY(clampedX, clampedZ);
+    }
   }
-  return ctx.sampleElevation(lat, lon) + elevOffset;
+  return null;
 }
 
 interface HydroBatchAccumulator {
@@ -254,36 +303,43 @@ function appendWaterRibbonToBatch(
   batch: HydroBatchAccumulator,
   rawChain: LonLat[],
   widthMeters: number,
+  terrainSampler: TerrainSurfaceSampler,
   ctx: LayerBuilderContext,
   metadata: HydrologyFeatureMetadata,
-): { unavailableDemVertices: number; segmentsAppended: number } {
-  const dense = densifyAlongPolyline(rawChain, 0.0008);
-  if (dense.length < 2) return { unavailableDemVertices: 0, segmentsAppended: 0 };
-
-  const halfWidthWorld = widthMeters * WORLD_SCALE * 0.5;
-  const xzPoints: THREE.Vector3[] = [];
-  for (let i = 0; i < dense.length; i++) {
-    const [lon, lat] = dense[i];
+): { unavailableDemVertices: number; segmentsAppended: number; centerlinePoints: THREE.Vector3[] } {
+  const rawXZ: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i < rawChain.length; i++) {
+    const [lon, lat] = rawChain[i];
     const p = ctx.geoTo3D(lat, lon, 0);
-    xzPoints.push(p);
+    rawXZ.push({ x: p.x, z: p.z });
+  }
+  if (rawXZ.length < 2) {
+    return { unavailableDemVertices: 0, segmentsAppended: 0, centerlinePoints: [] };
   }
 
-  // Compute left/right/center world Y explicitly; break strip cleanly on unavailable DEM cells.
+  const xzPoints = subdivideHydroPolylineOnTerrain(rawXZ, terrainSampler, 0.45);
+  if (xzPoints.length < 2) {
+    return { unavailableDemVertices: 0, segmentsAppended: 0, centerlinePoints: [] };
+  }
+
+  const halfWidthWorld = widthMeters * WORLD_SCALE * 0.5;
+  const edgeClampMargin = halfWidthWorld + 0.05;
+
+  // Cross-section points maintain level cross-bank Y (ly === ry === cy) without terrain slope tilt.
   interface SampledCrossSection {
     lx: number;
-    ly: number;
     lz: number;
     rx: number;
-    ry: number;
     rz: number;
     cx: number;
-    cy: number;
     cz: number;
+    y: number;
   }
 
   let unavailableDemVertices = 0;
   let segmentsAppended = 0;
   let currentStrip: SampledCrossSection[] = [];
+  const centerlinePoints: THREE.Vector3[] = [];
 
   const flushStrip = () => {
     if (currentStrip.length < 2) {
@@ -296,15 +352,16 @@ function appendWaterRibbonToBatch(
 
     for (let i = 0; i < currentStrip.length; i++) {
       const s = currentStrip[i];
-      batch.positions.push(s.lx, s.ly, s.lz, s.rx, s.ry, s.rz);
+      batch.positions.push(s.lx, s.y, s.lz, s.rx, s.y, s.rz);
+      centerlinePoints.push(new THREE.Vector3(s.cx, s.y, s.cz));
       if (i > 0) {
         const prev = currentStrip[i - 1];
         batch.centerlinePositions.push(
           prev.cx,
-          prev.cy + 0.008,
+          prev.y + 0.008,
           prev.cz,
           s.cx,
-          s.cy + 0.008,
+          s.y + 0.008,
           s.cz,
         );
       }
@@ -344,25 +401,25 @@ function appendWaterRibbonToBatch(
     const rx = p.x - sideX * halfWidthWorld;
     const rz = p.z - sideZ * halfWidthWorld;
 
-    const centerGeo = ctx.vector3DToGeo(p.x, p.z);
-    const leftGeo = ctx.vector3DToGeo(lx, lz);
-    const rightGeo = ctx.vector3DToGeo(rx, rz);
+    const centerGroundY = sampleHydroTerrainWorldY(p.x, p.z, terrainSampler, false);
+    const leftGroundY = sampleHydroTerrainWorldY(lx, lz, terrainSampler, true, edgeClampMargin);
+    const rightGroundY = sampleHydroTerrainWorldY(rx, rz, terrainSampler, true, edgeClampMargin);
 
-    const cy = sampleHydroSurfaceWorldY(centerGeo.lat, centerGeo.lon, p.x, p.z, ctx, RIVER_SURFACE_ELEV_OFFSET);
-    const ly = sampleHydroSurfaceWorldY(leftGeo.lat, leftGeo.lon, lx, lz, ctx, RIVER_SURFACE_ELEV_OFFSET);
-    const ry = sampleHydroSurfaceWorldY(rightGeo.lat, rightGeo.lon, rx, rz, ctx, RIVER_SURFACE_ELEV_OFFSET);
-
-    if (cy === null || ly === null || ry === null) {
+    if (centerGroundY === null || leftGroundY === null || rightGroundY === null) {
       unavailableDemVertices++;
       flushStrip();
       continue;
     }
 
-    currentStrip.push({ lx, ly, lz, rx, ry, rz, cx: p.x, cy, cz: p.z });
+    // Level water cross-section: zero cross-bank tilt while preventing bank-edge terrain intrusion
+    const levelGroundY = Math.max(centerGroundY, leftGroundY, rightGroundY);
+    const surfaceY = levelGroundY + RIVER_SURFACE_ELEV_OFFSET;
+
+    currentStrip.push({ lx, lz, rx, rz, cx: p.x, cz: p.z, y: surfaceY });
   }
 
   flushStrip();
-  return { unavailableDemVertices, segmentsAppended };
+  return { unavailableDemVertices, segmentsAppended, centerlinePoints };
 }
 
 /**
@@ -416,6 +473,7 @@ export function buildHydrologyLayers(
   pollutionPlumeGroup.name = "Layer_Pollution_Plume";
 
   const bounds = options.bounds ?? getTerrainCanvasBounds();
+  const terrainSampler = getTerrainSurfaceSampler(ctx.terrainGrid);
   const mainChannelWidthMeters =
     options.mainChannelWidthMeters ?? DEFAULT_RIVER_DISPLAY_WIDTH_METERS;
   const tributaryWidthMeters =
@@ -531,9 +589,9 @@ export function buildHydrologyLayers(
         widthAssumptionNote:
           `Display width (${displayWidthMeters} m) is a configurable visual representation assumption; OSM provides no measured channel width.`,
         demAlignmentNote:
-          `Aligned to Copernicus GLO-30 DSM (~92.5 m radar surface model, +${RIVER_SURFACE_ELEV_OFFSET} world-unit clearance), not bare-earth river-bed elevation.`,
+          `Level cross-bank surface aligned to rendered Copernicus GLO-30 DSM terrain triangles (+${RIVER_SURFACE_ELEV_OFFSET} world-unit clearance), not bare-earth river-bed elevation.`,
         waterSurfaceNote:
-          "Water surface is a static modelled visualization along mapped OSM centerlines.",
+          "Water surface is a static modelled visualization along mapped OSM centerlines with zero cross-bank tilt; surface elevation approximates coarse DSM terrain.",
         unavailableFieldsNote:
           "Measured water depth, water level, river-bed elevation, and flow direction are unavailable in the source dataset.",
         originalProperties: feat.properties.metadata || feat.properties,
@@ -551,6 +609,7 @@ export function buildHydrologyLayers(
           targetBatch,
           chain,
           displayWidthMeters,
+          terrainSampler,
           ctx,
           metadata,
         );
@@ -559,14 +618,12 @@ export function buildHydrologyLayers(
           stats.retainedChains++;
         }
 
-        // Select the primary clipped in-canvas Noyyal curve for downstream outfall/sensor snapping
-        if (isRiverFeature) {
+        // Select the primary clipped in-canvas Noyyal curve directly from grounded subdivided river points
+        if (isRiverFeature && appendRes.centerlinePoints.length >= 2) {
           const isPrimaryCandidate = featureId === "63609216" || (mainNoyyalCurvePoints.length === 0 && isMainNoyyal);
-          if (isPrimaryCandidate || (mainNoyyalCurvePoints.length === 0 && chain.length > longestRiverChainLen)) {
-            longestRiverChainLen = chain.length;
-            mainNoyyalCurvePoints = chain.map(([lon, lat]) =>
-              ctx.geoTo3D(lat, lon, RIVER_SURFACE_ELEV_OFFSET),
-            );
+          if (isPrimaryCandidate || (mainNoyyalCurvePoints.length === 0 && appendRes.centerlinePoints.length > longestRiverChainLen)) {
+            longestRiverChainLen = appendRes.centerlinePoints.length;
+            mainNoyyalCurvePoints = appendRes.centerlinePoints;
           }
         }
       }
@@ -635,10 +692,12 @@ export function buildHydrologyLayers(
   emitHydroBatch(riverBatch, riverGroup, true);
   emitHydroBatch(drainageBatch, drainageGroup, false);
 
-  // Fallback synthetic curve kept strictly inside canvas bounds when no valid GIS hydrology is provided
+  // Fallback synthetic curve kept strictly inside canvas bounds & grounded to rendered terrain when no valid GIS hydrology is available
   let activeRiverCurve: THREE.CatmullRomCurve3;
+  let isRiverCurveGrounded = false;
   if (mainNoyyalCurvePoints.length >= 2) {
-    activeRiverCurve = new THREE.CatmullRomCurve3(mainNoyyalCurvePoints);
+    activeRiverCurve = new THREE.CatmullRomCurve3(mainNoyyalCurvePoints, false, "centripetal");
+    isRiverCurveGrounded = true;
   } else {
     const fallbackPoints: THREE.Vector3[] = [];
     const lonStart = Math.max(bounds.minLon, 77.22);
@@ -646,14 +705,31 @@ export function buildHydrologyLayers(
     for (let l = lonStart; l <= lonEnd; l += 0.015) {
       const lat = 11.108 + 0.008 * Math.sin((l - 77.25) * 12);
       if (lat >= bounds.minLat && lat <= bounds.maxLat) {
-        fallbackPoints.push(ctx.geoTo3D(lat, l, RIVER_SURFACE_ELEV_OFFSET));
+        const p = ctx.geoTo3D(lat, l, 0);
+        const triY = terrainSampler.sampleWorldY(p.x, p.z);
+        if (triY !== null) {
+          fallbackPoints.push(new THREE.Vector3(p.x, triY + RIVER_SURFACE_ELEV_OFFSET, p.z));
+        }
       }
     }
-    activeRiverCurve = new THREE.CatmullRomCurve3(
-      fallbackPoints.length >= 2
-        ? fallbackPoints
-        : [ctx.geoTo3D(11.1085, lonStart, RIVER_SURFACE_ELEV_OFFSET), ctx.geoTo3D(11.1085, lonEnd, RIVER_SURFACE_ELEV_OFFSET)],
-    );
+    if (fallbackPoints.length >= 2) {
+      isRiverCurveGrounded = true;
+      activeRiverCurve = new THREE.CatmullRomCurve3(fallbackPoints, false, "centripetal");
+    } else {
+      const pA = ctx.geoTo3D(11.1085, lonStart, 0);
+      const pB = ctx.geoTo3D(11.1085, lonEnd, 0);
+      const yA = terrainSampler.sampleWorldY(pA.x, pA.z);
+      const yB = terrainSampler.sampleWorldY(pB.x, pB.z);
+      isRiverCurveGrounded = yA !== null && yB !== null;
+      activeRiverCurve = new THREE.CatmullRomCurve3(
+        [
+          new THREE.Vector3(pA.x, (yA ?? pA.y) + RIVER_SURFACE_ELEV_OFFSET, pA.z),
+          new THREE.Vector3(pB.x, (yB ?? pB.y) + RIVER_SURFACE_ELEV_OFFSET, pB.z),
+        ],
+        false,
+        "centripetal",
+      );
+    }
   }
 
   stats.totalDrawCalls = stats.riverDrawCalls + stats.drainageDrawCalls + stats.centerlineDrawCalls;
@@ -664,6 +740,7 @@ export function buildHydrologyLayers(
     riverFlowArrowsGroup,
     pollutionPlumeGroup,
     riverCurve: activeRiverCurve,
+    isRiverCurveGrounded,
     flowParticles: [],
     plumeParticles: [],
     isGisLoaded,
@@ -672,15 +749,31 @@ export function buildHydrologyLayers(
   };
 }
 
+export interface BuildSimulatedSourceTransportOptions {
+  riverGrounded?: boolean;
+}
+
 /**
- * Creates a simulated source-to-river transport visualization. It uses relative
- * synthetic source strength only; this is not a calibrated dispersion model.
+ * Creates a simulated source-to-river transport visualization anchored to the corrected
+ * river surface height. Disables particles cleanly when river terrain grounding is unavailable.
+ * Animation speed uses relative synthetic source indices only, not measured river flow.
  */
 export function buildSimulatedSourceTransport(
   connections: IndustrialOutfallConnection[],
+  options: BuildSimulatedSourceTransportOptions = {},
 ): SimulatedSourceTransportResult {
   const group = new THREE.Group();
   group.name = "Layer_Simulated_Pollution_Transport";
+
+  if (options.riverGrounded === false) {
+    return {
+      group,
+      instancedMesh: null,
+      particles: [],
+      disabledReason: "River surface terrain grounding unavailable (NoData or out of DEM coverage).",
+    };
+  }
+
   const specs: Array<{ connection: IndustrialOutfallConnection; phase: number }> = [];
 
   connections.forEach((connection) => {
@@ -694,7 +787,7 @@ export function buildSimulatedSourceTransport(
     return { group, instancedMesh: null, particles: [] };
   }
 
-  const geometry = new THREE.SphereGeometry(0.18, 8, 8);
+  const geometry = new THREE.SphereGeometry(TRANSPORT_PARTICLE_RADIUS, 8, 8);
   const material = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
@@ -707,7 +800,7 @@ export function buildSimulatedSourceTransport(
   instancedMesh.userData = {
     type: "simulated_transport",
     provenance: "SIMULATED_DEMONSTRATION",
-    label: "SIMULATED SOURCE-TO-RIVER TRANSPORT VISUALIZATION",
+    label: "SIMULATED SOURCE-TO-RIVER TRANSPORT VISUALIZATION (ILLUSTRATIVE SPEED ONLY — NOT MEASURED RIVER FLOW)",
   };
 
   const dummy = new THREE.Object3D();
@@ -718,7 +811,11 @@ export function buildSimulatedSourceTransport(
 
   for (let i = 0; i < specs.length; i++) {
     const { connection, phase } = specs[i];
-    dummy.position.copy(connection.outfallPosition);
+    dummy.position.set(
+      connection.outfallPosition.x,
+      connection.outfallPosition.y + TRANSPORT_PARTICLE_SURFACE_OFFSET,
+      connection.outfallPosition.z,
+    );
     dummy.updateMatrix();
     instancedMesh.setMatrixAt(i, dummy.matrix);
 
