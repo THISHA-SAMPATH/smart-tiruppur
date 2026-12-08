@@ -31,7 +31,7 @@ export default function TelemetryBar({
       <div className="dt-telemetry-chip">
         <div>
           <div style={{ color: "var(--ink-soft)", fontSize: "10px", fontWeight: 700, display: "flex", gap: "4px", alignItems: "center" }}>
-            NOYYAL RIVER <SourceBadge type="HISTORICAL" />
+            NOYYAL RIVER <SourceBadge type="OPEN_DATA" />
           </div>
           <div style={{ fontWeight: 600, color: "var(--ink)", fontSize: "11.5px" }}>
             OSM centerline · Depth/flow unavailable
@@ -53,7 +53,7 @@ export default function TelemetryBar({
       <div className="dt-telemetry-chip">
         <div>
           <div style={{ color: "var(--ink-soft)", fontSize: "10px", fontWeight: 700, display: "flex", gap: "4px", alignItems: "center" }}>
-            GROUNDWATER STRESS <SourceBadge type="MODELLED" />
+            GROUNDWATER STRESS <SourceBadge type={groundwaterUnavailable || criticalZones === null ? "UNAVAILABLE" : "MODELLED"} />
           </div>
           <div style={{ fontWeight: 600, color: groundwaterUnavailable || criticalZones === null ? "var(--ink-soft)" : "var(--ink)", fontSize: "11.5px" }}>
             {groundwaterUnavailable || criticalZones === null ? (
@@ -70,7 +70,7 @@ export default function TelemetryBar({
       <div className="dt-telemetry-chip">
         <div>
           <div style={{ color: "var(--ink-soft)", fontSize: "10px", fontWeight: 700, display: "flex", gap: "4px", alignItems: "center" }}>
-            LIVE SENSOR FEED <SourceBadge type="HISTORICAL" />
+            LIVE SENSOR FEED <SourceBadge type="UNAVAILABLE" />
           </div>
           <div style={{ fontWeight: 600, color: "var(--ink-soft)", fontSize: "11.5px" }}>
             Unavailable (no live telemetry)

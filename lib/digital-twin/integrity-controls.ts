@@ -10,6 +10,8 @@ import type { LayerToggles, SelectedNodeInfo, UserRoleOverlay } from "../../comp
 import type { FetchResult } from "../api";
 import type { GroundwaterZone } from "../types";
 import type { SteriCityOverview, SteriScenarioInput } from "../steri/types";
+import type { CanonicalProvenance } from "../provenance/types";
+import { buildCanonicalProvenance } from "../provenance/adapters";
 
 export const SCENARIO_RAINFALL_BASELINE_MM = 50;
 export const SCENARIO_RAINFALL_MIN_MM = 50;
@@ -403,8 +405,22 @@ function buildSimulatedUnitSelectedInfo(
     flowRate: unit.flow,
     latitude: unit.lat,
     longitude: unit.lon,
-    confidence: unit.confidence,
     isSimulated: true,
+    canonicalProvenance: buildCanonicalProvenance({
+      outputProvenance: "SIMULATED",
+      inputProvenance: "SYNTHETIC_DEMO",
+      measurementAvailability: "UNAVAILABLE",
+      sources: [
+        {
+          name: unit.name,
+          authority: null,
+          datasetStage: "simulated_demo_registry",
+          hasTelemetryReadings: false,
+          caveats: ["Synthetic placeholder facility; not an official factory registry or telemetry feed."],
+        },
+      ],
+      uncertainty: { supported: false, basis: "UNVALIDATED_SYNTHETIC" },
+    }),
     raw: { unit, outfall },
   };
 }
@@ -481,7 +497,8 @@ export interface DynamicLegendSummary {
   title: string;
   showRiskScale: boolean;
   hasSimulatedOrModelledActive: boolean;
-  badgeType: "HISTORICAL" | "MODELLED" | "SIMULATED";
+  badgeType: "OPEN_DATA" | "MODELLED" | "SIMULATED";
+  canonicalProvenance: CanonicalProvenance;
   footerText: string;
 }
 
@@ -524,7 +541,12 @@ export function buildDynamicLegendSummary(params: {
       showRiskScale,
       hasSimulatedOrModelledActive: true,
       badgeType: "SIMULATED",
-      footerText: "Mixed: Observed GIS + Modelled + Simulated demo layers",
+      canonicalProvenance: buildCanonicalProvenance({
+        outputProvenance: "SIMULATED",
+        inputProvenance: "MIXED",
+        measurementAvailability: "UNAVAILABLE",
+      }),
+      footerText: "Mixed: Open-data GIS + Modelled + Simulated demo layers",
     };
   }
   if (hasSimulatedActive) {
@@ -533,6 +555,11 @@ export function buildDynamicLegendSummary(params: {
       showRiskScale,
       hasSimulatedOrModelledActive: true,
       badgeType: "SIMULATED",
+      canonicalProvenance: buildCanonicalProvenance({
+        outputProvenance: "SIMULATED",
+        inputProvenance: "SYNTHETIC_DEMO",
+        measurementAvailability: "UNAVAILABLE",
+      }),
       footerText: "Simulated demo overlays active (non-observed placeholders)",
     };
   }
@@ -542,7 +569,12 @@ export function buildDynamicLegendSummary(params: {
       showRiskScale,
       hasSimulatedOrModelledActive: true,
       badgeType: "MODELLED",
-      footerText: "Observed GIS + Modelled overlays · Simulated units off",
+      canonicalProvenance: buildCanonicalProvenance({
+        outputProvenance: "MODELLED",
+        inputProvenance: "MIXED",
+        measurementAvailability: "UNAVAILABLE",
+      }),
+      footerText: "Open-data GIS + Modelled overlays · Simulated units off",
     };
   }
 
@@ -550,8 +582,13 @@ export function buildDynamicLegendSummary(params: {
     title,
     showRiskScale: false,
     hasSimulatedOrModelledActive: false,
-    badgeType: "HISTORICAL",
-    footerText: "Observed & mapped GIS only · Demo & modelled layers off",
+    badgeType: "OPEN_DATA",
+    canonicalProvenance: buildCanonicalProvenance({
+      outputProvenance: "OPEN_DATA",
+      inputProvenance: "OPEN_DATA_GEOMETRY",
+      measurementAvailability: "METADATA_ONLY",
+    }),
+    footerText: "Mapped open-data GIS only · Demo & modelled layers off",
   };
 }
 

@@ -1,4 +1,6 @@
 import type { GeographicBounds, TerrainGrid, TerrainSourceType } from "./types";
+import type { CanonicalProvenance } from "../provenance/types";
+import { buildCanonicalProvenance } from "../provenance/adapters";
 import {
   MAX_VALID_ELEVATION_METERS,
   MIN_VALID_ELEVATION_METERS,
@@ -233,7 +235,7 @@ export function summarizeTerrainGrid(grid: TerrainGrid): TerrainGridValidationSu
 
 export interface TerrainSourceSummary {
   sourceType: TerrainSourceType;
-  badgeType: "MEASURED" | "MODELLED";
+  badgeType: "OPEN_DATA" | "SIMULATED";
   shortLabel: string;
   datasetName: string;
   resolutionLabel: string;
@@ -241,6 +243,7 @@ export interface TerrainSourceSummary {
   verticalDatumLabel: string;
   limitation: string;
   nodataCount: number;
+  canonicalProvenance?: CanonicalProvenance;
 }
 
 export function describeTerrainSource(grid?: TerrainGrid | null): TerrainSourceSummary {
@@ -251,32 +254,82 @@ export function describeTerrainSource(grid?: TerrainGrid | null): TerrainSourceS
       typeof arcSec === "number" && typeof spacingLat === "number"
         ? `${arcSec}-arc-sec (~${Math.round(spacingLat)} m)`
         : "3-arc-sec (~92 m)";
+    const datasetName =
+      grid.datasetName || "Copernicus DEM GLO-30 (Tiruppur Basin 3-arc-sec Grid, m ASL)";
+    const limitation =
+      "Copernicus GLO-30 is a radar Digital Surface Model (includes buildings and tree canopy, not a bare-earth DTM or surveyed benchmark).";
     return {
       sourceType: "REAL",
-      badgeType: "MEASURED",
+      badgeType: "OPEN_DATA",
       shortLabel: `Copernicus GLO-30 DSM (${resLabel})`,
-      datasetName:
-        grid.datasetName || "Copernicus DEM GLO-30 (Tiruppur Basin 3-arc-sec Grid, m ASL)",
+      datasetName,
       resolutionLabel: resLabel,
       surfaceModelLabel: "Digital Surface Model (DSM)",
       verticalDatumLabel: String(grid.metadata?.verticalDatum || "EPSG:3855 (EGM2008 m ASL)"),
-      limitation:
-        "Copernicus GLO-30 is a radar Digital Surface Model (includes buildings and tree canopy, not a bare-earth DTM).",
+      limitation,
       nodataCount: Number(grid.metadata?.validatedNodataCount ?? grid.metadata?.nodataCount ?? 0),
+      canonicalProvenance: buildCanonicalProvenance({
+        outputProvenance: "OPEN_DATA",
+        inputProvenance: "OPEN_DATA_GEOMETRY",
+        measurementAvailability: "AVAILABLE",
+        sources: [
+          {
+            name: datasetName,
+            authority: "ESA / Copernicus",
+            datasetStage: "validated_raster_grid",
+            spatialResolutionMeters: typeof spacingLat === "number" ? Math.round(spacingLat) : 92,
+            observedAt: null,
+            hasTelemetryReadings: false,
+            caveats: [limitation],
+          },
+        ],
+        methodology: {
+          name: "Copernicus GLO-30 DSM Grid Elevation Sampling",
+          version: "COP-DEM_GLO-30-DGED",
+          isValidatedAgainstObservations: null,
+          assumptions: ["Grid elevations referenced to EGM2008 m ASL."],
+          limitations: [limitation],
+        },
+        uncertainty: {
+          supported: false,
+          basis: "UNAVAILABLE",
+          note: "Global DSM error variance is not computed against local field surveys.",
+        },
+      }),
     };
   }
 
+  const fallbackDatasetName =
+    grid?.datasetName || "Tiruppur Synthetic Topographic Model (Fallback, m ASL)";
+  const fallbackLimitation =
+    "Procedural fallback is synthetic simulated elevation, not Copernicus DEM open-data or surveyed measurements.";
   return {
     sourceType: "PROCEDURAL_FALLBACK",
-    badgeType: "MODELLED",
+    badgeType: "SIMULATED",
     shortLabel: "Synthetic Procedural Fallback",
-    datasetName:
-      grid?.datasetName || "Tiruppur Synthetic Topographic Model (Fallback, m ASL)",
+    datasetName: fallbackDatasetName,
     resolutionLabel: "Mathematical fallback surface",
     surfaceModelLabel: "Synthetic Procedural Fallback (Not a real DEM)",
     verticalDatumLabel: "Nominal 288 m local fallback datum",
-    limitation: "Procedural fallback is synthetic modelled elevation, not Copernicus DEM observations.",
+    limitation: fallbackLimitation,
     nodataCount: 0,
+    canonicalProvenance: buildCanonicalProvenance({
+      outputProvenance: "SIMULATED",
+      inputProvenance: "SYNTHETIC_DEMO",
+      measurementAvailability: "UNAVAILABLE",
+      sources: [
+        {
+          name: fallbackDatasetName,
+          authority: null,
+          datasetStage: "procedural_fallback",
+          spatialResolutionMeters: null,
+          observedAt: null,
+          hasTelemetryReadings: false,
+          caveats: [fallbackLimitation],
+        },
+      ],
+      uncertainty: { supported: false, basis: "UNVALIDATED_SYNTHETIC" },
+    }),
   };
 }
 

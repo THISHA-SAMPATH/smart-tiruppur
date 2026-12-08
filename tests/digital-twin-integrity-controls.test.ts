@@ -254,7 +254,7 @@ test("Phase 3A.4.2A: Legend and Figure export provenance dynamically reflect act
     groundwaterAvailable: false,
   });
   assert.equal(baselineLegend.showRiskScale, false);
-  assert.equal(baselineLegend.badgeType, "HISTORICAL");
+  assert.equal(baselineLegend.badgeType, "OPEN_DATA");
   assert.match(baselineLegend.footerText, /Demo & modelled layers off/i);
 
   const simLegend = buildDynamicLegendSummary({
@@ -270,7 +270,7 @@ test("Phase 3A.4.2A: Legend and Figure export provenance dynamically reflect act
     interactionMode: "EXPLORE",
     terrainProvenance: {
       sourceType: "REAL",
-      badgeType: "MEASURED",
+      badgeType: "OPEN_DATA",
       datasetName: "Copernicus GLO-30 DSM",
       shortLabel: "GLO-30 DSM",
       resolutionLabel: "3-arc-sec (~92 m)",

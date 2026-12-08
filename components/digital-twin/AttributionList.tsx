@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import SourceBadge from "@/components/provenance/SourceBadge";
+import { normalizeOutputProvenance } from "@/lib/provenance/adapters";
 import {
   runGuardedAttributionFetch,
   type AttributionCandidate,
@@ -41,7 +42,7 @@ export default function AttributionList({
     return (
       <details className="dt-card-surface">
         <summary style={{ fontSize: 11, fontWeight: 700 }}>
-          INSPECTION PRIORITY <SourceBadge type="HISTORICAL" />
+          INSPECTION PRIORITY <SourceBadge type="UNAVAILABLE" />
         </summary>
         <p style={{ fontSize: 10, color: "var(--color-slate-muted)", marginBottom: 0 }}>
           UNAVAILABLE — observed monitoring station telemetry is unavailable; proximity/load ranking is withheld unless demonstration mode is enabled.
@@ -50,12 +51,12 @@ export default function AttributionList({
     );
   }
 
-  const firstProvenance = items[0]?.provenance ?? "SIMULATED";
+  const firstProvenance = normalizeOutputProvenance(items[0]?.provenance);
 
   return (
     <details className="dt-card-surface">
       <summary style={{ fontSize: 11, fontWeight: 700 }}>
-        INSPECT FIRST <SourceBadge type={firstProvenance === "MODELLED" ? "MODELLED" : "SIMULATED"} />
+        INSPECT FIRST <SourceBadge type={firstProvenance} />
       </summary>
       <p style={{ fontSize: 10, color: "var(--color-slate-muted)" }}>
         {firstProvenance} heuristic inspection-priority ranking (river-snap distance &amp; load proxy; confidence unavailable, not verified causal attribution).
