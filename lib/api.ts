@@ -187,6 +187,15 @@ async function fetchWithFallback<T>(
       httpStatus: lastHttpStatus,
     };
   } catch {
+    if (callerSignal?.aborted) {
+      return {
+        data: null,
+        stale: false,
+        error: "Request aborted.",
+        fetchedAt: null,
+        httpStatus: null,
+      };
+    }
     const cached =
       isReadRequest && key !== null && !skipStaleCache ? readCache<T>(key) : null;
     if (cached) {
@@ -628,11 +637,31 @@ export function getSensorReadings(sensor = "S_A", interval = 1) {
 // Authenticated Groundwater API (routed exclusively through /api/groundwater/*)
 // ---------------------------------------------------------------------------
 
-export async function getGroundwaterZones() {
+export async function getGroundwaterZones(options?: { signal?: AbortSignal }) {
+  const signal = options?.signal;
+  if (signal?.aborted) {
+    return {
+      data: null,
+      stale: false,
+      error: "Request aborted.",
+      fetchedAt: null,
+      httpStatus: null,
+    };
+  }
   const res = await fetchWithFallback<GroundwaterZone[]>(
     "groundwater_zones",
     `${GROUNDWATER_PROXY_BASE}/zones`,
+    signal ? { signal } : undefined,
   );
+  if (signal?.aborted) {
+    return {
+      data: null,
+      stale: false,
+      error: "Request aborted.",
+      fetchedAt: null,
+      httpStatus: null,
+    };
+  }
   if (isAuthDeniedStatus(res.httpStatus)) {
     return {
       data: null,

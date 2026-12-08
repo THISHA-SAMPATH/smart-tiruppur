@@ -59,6 +59,7 @@ import {
   shouldProcessPointerMove,
 } from "@/lib/digital-twin/renderer-lifecycle";
 import { createPointerGestureClassifier } from "@/lib/digital-twin/pointer-gestures";
+import { loadCachedGeoJson } from "@/lib/digital-twin/request-lifecycle";
 
 // Compatibility exports for terrain page consumers; implementation remains centralized.
 export {
@@ -426,25 +427,14 @@ export default function Terrain3DViewer({
   useEffect(() => {
     let isMounted = true;
 
-    const loadGeoJSON = async (path: string): Promise<any | null> => {
-      try {
-        const response = await fetch(path);
-        if (!response.ok) return null;
-        return await response.json();
-      } catch {
-        // A missing optional source should not prevent the rest of the map loading.
-        return null;
-      }
-    };
-
     Promise.all([
-      loadGeoJSON("/geo/noyyal-river.geojson"),
-      loadGeoJSON("/geo/tiruppur-roads.geojson"),
-      loadGeoJSON("/geo/tiruppur-urban-roads.geojson"),
-      loadGeoJSON("/geo/tiruppur-buildings.geojson"),
-      loadGeoJSON("/geo/tiruppur-urban-buildings.geojson"),
-      loadGeoJSON("/geo/tiruppur-buildings-expanded-urban-extent.geojson"),
-      loadGeoJSON("/geo/tnpcb-noyyal-stations.json"),
+      loadCachedGeoJson<any>("/geo/noyyal-river.geojson"),
+      loadCachedGeoJson<any>("/geo/tiruppur-roads.geojson"),
+      loadCachedGeoJson<any>("/geo/tiruppur-urban-roads.geojson"),
+      loadCachedGeoJson<any>("/geo/tiruppur-buildings.geojson"),
+      loadCachedGeoJson<any>("/geo/tiruppur-urban-buildings.geojson"),
+      loadCachedGeoJson<any>("/geo/tiruppur-buildings-expanded-urban-extent.geojson"),
+      loadCachedGeoJson<any>("/geo/tnpcb-noyyal-stations.json"),
       terrainSourceMode === "PROCEDURAL_FALLBACK"
         ? Promise.resolve(null)
         : loadRealTiruppurTerrainGrid(),
