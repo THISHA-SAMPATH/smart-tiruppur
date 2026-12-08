@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { DatabaseUnavailableError, db } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
 import {
+  assertJwtConfigured,
   AuthConfigError,
   createAuthenticatedSession,
   SESSION_COOKIE_NAME,
@@ -95,6 +96,10 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
+
+    // Verify JWT signing configuration before hashing or creating a user so missing
+    // secrets can never leave an orphaned account with a failed 500 response.
+    assertJwtConfigured();
 
     const existingUser = await db.user.findUnique({
       where: { email: normalizedEmail },

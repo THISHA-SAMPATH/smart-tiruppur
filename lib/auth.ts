@@ -62,6 +62,11 @@ function getJwtSecret(): string {
   return secret;
 }
 
+/** Preflight check ensuring JWT signing secret is configured before mutating state. */
+export function assertJwtConfigured(): void {
+  getJwtSecret();
+}
+
 /** Copy Uint8Array bytes into a dedicated ArrayBuffer (never SharedArrayBuffer) */
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   const buffer = new ArrayBuffer(bytes.byteLength);
@@ -171,6 +176,11 @@ export async function verifySessionToken(
         ? err.message
         : "Server configuration error: JWT_SECRET is missing."
     );
+    if (process.env.NODE_ENV !== "production") {
+      console.warn(
+        "[auth] Development hint: Configure a >= 32-character JWT_SECRET in .env.local to issue and verify sessions."
+      );
+    }
     return null;
   }
 

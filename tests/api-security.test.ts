@@ -1728,4 +1728,118 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
     }
     assert.equal(hit429, true);
   });
+
+  it("14. Rejects registration before persisting a user when JWT configuration is missing and logs dev-only hints safely", async () => {
+    await security.clearAllRateLimitersForTest();
+    const rateLimitMod = await import("../lib/rate-limit");
+    const mutableEnv = process.env as Record<string, string | undefined>;
+    const prevJwtSecret = mutableEnv.JWT_SECRET;
+    const prevNodeEnv = mutableEnv.NODE_ENV;
+    const orphanTestEmail = "missing.jwt.orphan@example.com";
+
+    const origWarn = console.warn;
+    const origError = console.error;
+    const devWarnings: string[] = [];
+    const prodWarnings: string[] = [];
+
+    try {
+      mutableEnv.NODE_ENV = "development";
+      delete mutableEnv.JWT_SECRET;
+
+      console.warn = (...args: unknown[]) => {
+        devWarnings.push(args.map((a) => String(a)).join(" "));
+      };
+      console.error = () => {};
+
+      const missingJwtRes = await registerRoute.POST(
+        makeNextRequest("/api/auth/register", {
+          method: "POST",
+          body: {
+            name: "No Orphan Citizen",
+            email: orphanTestEmail,
+            password: "CitizenPass2026!",
+            confirmPassword: "CitizenPass2026!",
+          },
+        }),
+      );
+      assert.equal(missingJwtRes.status, 500);
+      const missingJwtJson = (await missingJwtRes.json()) as { error: string };
+      assert.equal(missingJwtJson.error, "Authentication service is misconfigured.");
+      assert.equal(JSON.stringify(missingJwtJson).includes("JWT_SECRET"), false);
+      assert.equal(
+        await db.user.findUnique({ where: { email: orphanTestEmail } }),
+        null,
+      );
+      assert.equal(
+        devWarnings.some((line) => line.includes("JWT_SECRET")),
+        true,
+      );
+
+      // Placeholder JWT_SECRET also fails before db.user.create
+      mutableEnv.JWT_SECRET = "your_jwt_secret_key_here";
+      const placeholderJwtRes = await registerRoute.POST(
+        makeNextRequest("/api/auth/register", {
+          method: "POST",
+          body: {
+            name: "No Orphan Citizen",
+            email: orphanTestEmail,
+            password: "CitizenPass2026!",
+            confirmPassword: "CitizenPass2026!",
+          },
+        }),
+      );
+      assert.equal(placeholderJwtRes.status, 500);
+      assert.equal(
+        await db.user.findUnique({ where: { email: orphanTestEmail } }),
+        null,
+      );
+
+      // RateLimitConfigError logs dev hint in development, never in production
+      devWarnings.length = 0;
+      security.logServerError(
+        "Rate limit check (register_ip)",
+        new rateLimitMod.RateLimitConfigError(),
+      );
+      assert.equal(
+        devWarnings.some((line) => line.includes("RATE_LIMIT_KEY_SECRET")),
+        true,
+      );
+
+      mutableEnv.NODE_ENV = "production";
+      console.warn = (...args: unknown[]) => {
+        prodWarnings.push(args.map((a) => String(a)).join(" "));
+      };
+      security.logServerError(
+        "Rate limit check (register_ip)",
+        new rateLimitMod.RateLimitConfigError(),
+      );
+      assert.equal(prodWarnings.length, 0);
+
+      // Once JWT_SECRET is restored, the same email registers cleanly without hitting a 409 orphan
+      mutableEnv.NODE_ENV = prevNodeEnv;
+      if (prevJwtSecret === undefined) delete mutableEnv.JWT_SECRET;
+      else mutableEnv.JWT_SECRET = prevJwtSecret;
+
+      const recoveredRes = await registerRoute.POST(
+        makeNextRequest("/api/auth/register", {
+          method: "POST",
+          body: {
+            name: "No Orphan Citizen",
+            email: orphanTestEmail,
+            password: "CitizenPass2026!",
+            confirmPassword: "CitizenPass2026!",
+          },
+        }),
+      );
+      assert.equal(recoveredRes.status, 201);
+      assert.ok(await db.user.findUnique({ where: { email: orphanTestEmail } }));
+    } finally {
+      console.warn = origWarn;
+      console.error = origError;
+      if (prevNodeEnv === undefined) delete mutableEnv.NODE_ENV;
+      else mutableEnv.NODE_ENV = prevNodeEnv;
+      if (prevJwtSecret === undefined) delete mutableEnv.JWT_SECRET;
+      else mutableEnv.JWT_SECRET = prevJwtSecret;
+    }
+  });
 });

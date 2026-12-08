@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
 import {
+  AuthConfigError,
   getCurrentUser,
   RoleType,
   SESSION_COOKIE_NAME,
   verifySessionToken,
 } from "./auth";
 import { DatabaseUnavailableError, db, type Role, type User } from "./db";
-import { createSharedRateLimiter, type SharedRateLimiter } from "./rate-limit";
+import {
+  createSharedRateLimiter,
+  RateLimitConfigError,
+  type SharedRateLimiter,
+} from "./rate-limit";
 
 export interface AuthenticatedServerUser {
   id: string;
@@ -483,6 +488,17 @@ export function databaseUnavailableResponse(): NextResponse {
 export function logServerError(context: string, error: unknown): void {
   if (error instanceof Error) {
     console.error(`[${context}] ${error.name}: ${error.message.slice(0, 200)}`);
+    if (process.env.NODE_ENV !== "production") {
+      if (error instanceof RateLimitConfigError) {
+        console.warn(
+          `[${context}] Development hint: Configure a dedicated >= 32-character RATE_LIMIT_KEY_SECRET in .env.local (required when DATABASE_URL is set). Public callers intentionally receive HTTP 503.`,
+        );
+      } else if (error instanceof AuthConfigError) {
+        console.warn(
+          `[${context}] Development hint: Configure a >= 32-character JWT_SECRET (distinct from RATE_LIMIT_KEY_SECRET) in .env.local.`,
+        );
+      }
+    }
     return;
   }
   console.error(`[${context}] Unexpected non-error failure.`);
