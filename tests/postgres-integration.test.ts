@@ -2376,4 +2376,55 @@ describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against sm
 
     await prismaMod.prisma.user.deleteMany({ where: { id: regBody.user.id } });
   });
+
+  it("POST /api/auth/register does not persist an orphaned PostgreSQL user when JWT_SECRET is missing", async () => {
+    await securityMod.clearAllRateLimitersForTest();
+    const orphanEmail = `pg.missing.jwt.${RUN_TAG}@example.local`;
+    const prevJwt = mutableEnv.JWT_SECRET;
+
+    try {
+      delete mutableEnv.JWT_SECRET;
+      const failRes = await registerRoute.POST(
+        makeNextRequest("/api/auth/register", {
+          method: "POST",
+          body: {
+            name: "Orphan Guard PG",
+            email: orphanEmail,
+            password: "PgCitizenPass!2026",
+            confirmPassword: "PgCitizenPass!2026",
+          },
+        }),
+      );
+      assert.equal(failRes.status, 500);
+      const failJson = (await failRes.json()) as { error: string };
+      assert.equal(failJson.error, "Authentication service is misconfigured.");
+      assert.equal(JSON.stringify(failJson).includes("JWT_SECRET"), false);
+
+      const orphanRow = await prismaMod.prisma.user.findUnique({
+        where: { email: orphanEmail },
+      });
+      assert.equal(orphanRow, null);
+
+      mutableEnv.JWT_SECRET = prevJwt ?? TEST_JWT_SECRET;
+      const retryRes = await registerRoute.POST(
+        makeNextRequest("/api/auth/register", {
+          method: "POST",
+          body: {
+            name: "Orphan Guard PG",
+            email: orphanEmail,
+            password: "PgCitizenPass!2026",
+            confirmPassword: "PgCitizenPass!2026",
+          },
+        }),
+      );
+      assert.equal(retryRes.status, 201);
+      const retryBody = (await retryRes.json()) as { user: { id: string } };
+      trackUserId(retryBody.user.id);
+
+      await prismaMod.prisma.user.deleteMany({ where: { id: retryBody.user.id } });
+    } finally {
+      if (prevJwt === undefined) delete mutableEnv.JWT_SECRET;
+      else mutableEnv.JWT_SECRET = prevJwt;
+    }
+  });
 });
