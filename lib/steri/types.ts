@@ -1,4 +1,10 @@
 import type { BuildingDatasetCountSummary } from "@/lib/digital-twin/urban";
+import type {
+  CanonicalInputProvenance,
+  CanonicalOutputProvenance,
+  CanonicalProvenance,
+  MeasurementAvailability,
+} from "@/lib/provenance/types";
 
 // ---------------------------------------------------------------------------
 // SMART TIRUPPUR ENVIRONMENTAL RISK INDEX (STERI) — DOMAIN TYPES & SCHEMAS
@@ -19,7 +25,7 @@ export interface SteriWeights {
 export interface SteriComponentScores {
   pollution: number | null;          // Normalized 0.0 - 1.0, or null when unavailable
   waterQuality: number | null;       // Normalized 0.0 - 1.0, or null when unavailable
-  flood: number;                     // Normalized 0.0 - 1.0 (modelled screening index)
+  flood: number | null;              // Normalized 0.0 - 1.0 (modelled screening index), or null when unmatched
   groundwater: number;               // Normalized 0.0 - 1.0 (derived category index)
   industrialPressure: number | null; // Normalized 0.0 - 1.0, or null when unavailable
   complaintIntensity: number | null; // Normalized 0.0 - 1.0, or null when unavailable
@@ -43,14 +49,7 @@ export interface SpatialMetrics {
 }
 
 /** Shared provenance vocabulary used by the STERI and Digital Twin UIs. */
-export type SteriSourceType =
-  | "MEASURED"
-  | "MODELLED"
-  | "SIMULATED"
-  | "ESTIMATED"
-  | "DERIVED"
-  | "OPEN_DATA"
-  | "UNAVAILABLE";
+export type SteriSourceType = CanonicalOutputProvenance;
 
 export type SteriOutputProvenance = "MODELLED" | "UNAVAILABLE";
 export type SteriInputBasis = "VERIFIED_MEASUREMENTS" | "SYNTHETIC_DEMO" | "UNAVAILABLE_MEASUREMENTS";
@@ -82,6 +81,8 @@ export interface SteriCalculationOptions {
 /** Traceable metadata for a calculated STERI component. */
 export interface SteriComponentProvenance {
   sourceType: SteriSourceType;
+  inputProvenance?: CanonicalInputProvenance;
+  measurementAvailability?: MeasurementAvailability;
   sourceDescription: string;
   scenario?: string;
   assumptions: string[];
@@ -141,6 +142,7 @@ export interface SpatialRiskUnit {
   unavailableComponents?: Array<keyof SteriComponentScores>;
   timestamp: string;
   provenance: SpatialDataProvenance;
+  canonicalProvenance?: CanonicalProvenance;
   metrics: SpatialMetrics;
 }
 
@@ -169,6 +171,7 @@ export interface SteriCityOverview {
     count: number | null;
   };
   buildingSummary?: BuildingDatasetCountSummary | null;
+  canonicalProvenance?: CanonicalProvenance;
   modelInfo: {
     name: string;
     version: string;

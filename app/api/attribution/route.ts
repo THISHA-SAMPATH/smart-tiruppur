@@ -76,7 +76,9 @@ export async function GET(request: NextRequest) {
           lat: tnpcbMatch.latitude,
           lon: tnpcbMatch.longitude,
           measurementsAvailable: tnpcbMatch.measurementsAvailable,
-          sourceType: "UNAVAILABLE" as const,
+          sourceType: tnpcbMatch.measurementsAvailable ? "MEASURED" : "OPEN_DATA",
+          authority: tnpcbMatch.monitoring_agency,
+          license: "Public agency station metadata",
         }
       : syntheticMatch
         ? {
@@ -86,6 +88,8 @@ export async function GET(request: NextRequest) {
             lon: syntheticMatch.lon,
             measurementsAvailable: false,
             sourceType: "SIMULATED" as const,
+            authority: null,
+            license: null,
           }
         : null;
 
@@ -113,6 +117,8 @@ export async function GET(request: NextRequest) {
       method: evaluation.method,
       observedAt: evaluation.observedAt,
       candidates: evaluation.candidates,
+      sourceAttribution: evaluation.sourceAttribution,
+      canonicalProvenance: evaluation.canonicalProvenance,
     });
   } catch (error) {
     logServerError("GET /api/attribution", error);

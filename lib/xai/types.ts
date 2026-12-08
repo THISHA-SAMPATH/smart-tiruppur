@@ -3,14 +3,11 @@
 // Standardized reusable explanation shape with explicit scientific provenance.
 // ---------------------------------------------------------------------------
 
+import type { CanonicalOutputProvenance, CanonicalProvenance } from "@/lib/provenance/types";
+
 export type FeatureDirection = "positive" | "negative";
 
-export type XaiProvenanceType =
-  | "MEASURED"
-  | "MODELLED"
-  | "SIMULATED"
-  | "ESTIMATED"
-  | "UNAVAILABLE";
+export type XaiProvenanceType = CanonicalOutputProvenance;
 
 export type ExplanationType =
   | "DETERMINISTIC_RISK_FACTOR"
@@ -52,4 +49,5 @@ export interface ExplanationResult {
   inputDataSources: string[];
   confidence: number | null;
   uncertaintyMargin?: number | null;
+  canonicalProvenance: CanonicalProvenance;
 }

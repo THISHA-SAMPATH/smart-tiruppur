@@ -3678,8 +3678,12 @@ export default function TerrainMapPrototypePage() {
                           <strong>{currentZone.inspectionSegmentsRequired.join(", ")}</strong>
                         </div>
                         <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10.5px", color: "#475569" }}>
-                          <span>Static Sector Baseline Count:</span>
-                          <strong>{currentZone.nearbyCitizenComplaintsCount} static ref.</strong>
+                          <span>Observed Citizen Complaints:</span>
+                          <strong>
+                            {typeof currentZone.nearbyCitizenComplaintsCount === "number"
+                              ? `${currentZone.nearbyCitizenComplaintsCount} reports`
+                              : "Unavailable (no observations queried)"}
+                          </strong>
                         </div>
                       </div>
                     </div>

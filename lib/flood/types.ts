@@ -3,6 +3,8 @@
 // Multi-criteria spatial screening estimation from static sector parameters & rainfall presets.
 // ---------------------------------------------------------------------------
 
+import type { CanonicalProvenance } from "../provenance/types";
+
 export type FloodScenarioPreset = "BASELINE" | "MODERATE_RAIN" | "HEAVY_RAIN" | "EXTREME_RAIN";
 
 export type FloodProvenanceCategory = "MODELLED" | "ESTIMATED" | "UNAVAILABLE";
@@ -37,8 +39,14 @@ export interface AffectedZoneRisk {
   floodRiskScore: number;         // 0.00 to 1.00
   riskCategory: "LOW" | "MODERATE" | "HIGH" | "VERY HIGH" | "CRITICAL";
   estimatedAffectedInfrastructure: string[];
-  nearbyCitizenComplaintsCount: number;
+  nearbyCitizenComplaintsCount: number | null;
+  observedComplaintsProvenance?: "DERIVED" | "UNAVAILABLE";
   inspectionSegmentsRequired: string[];
+}
+
+export interface FloodAnalysisOptions {
+  /** Optional queried persisted citizen complaint counts keyed by zoneId. */
+  citizenComplaintCountsByZone?: Record<string, number>;
 }
 
 export interface FloodAnalysisResult {
@@ -49,5 +57,6 @@ export interface FloodAnalysisResult {
   highRiskZonesCount: number;
   affectedZones: AffectedZoneRisk[];
   methodologyProvenance: FloodMethodologyProvenance;
+  canonicalProvenance: CanonicalProvenance;
   timestamp: string;
 }

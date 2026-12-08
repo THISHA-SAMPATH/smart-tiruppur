@@ -341,8 +341,13 @@ export function computeActualScenarioComparison(
   for (const unit of steriOverview.units) {
     const baseUnit = baseById.get(unit.id);
     if (!baseUnit) continue;
-    floodDiffSum += unit.componentScores.flood - baseUnit.componentScores.flood;
-    floodMatched++;
+    if (
+      typeof unit.componentScores.flood === "number" &&
+      typeof baseUnit.componentScores.flood === "number"
+    ) {
+      floodDiffSum += unit.componentScores.flood - baseUnit.componentScores.flood;
+      floodMatched++;
+    }
     if (
       typeof unit.componentScores.pollution === "number" &&
       typeof baseUnit.componentScores.pollution === "number"

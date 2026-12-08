@@ -1,5 +1,52 @@
 import { ExplanationResult, FeatureContribution, XaiProvenanceType } from "./types";
 import { SpatialRiskUnit } from "@/lib/steri/types";
+import {
+  adaptUncertainty,
+  buildCanonicalProvenance,
+  normalizeOutputProvenance,
+} from "@/lib/provenance/adapters";
+
+function buildXaiMethodUnavailable(
+  id: string,
+  targetName: string,
+  targetType: ExplanationResult["targetType"],
+  title: string,
+  inputBasis: string,
+  methodDescription: string,
+  calculationVersion: string,
+  timestamp: string | null,
+): ExplanationResult {
+  return {
+    id,
+    targetName,
+    targetType,
+    provenance: "UNAVAILABLE",
+    explanationType: "UNAVAILABLE",
+    explanationTitle: title,
+    overallScore: null,
+    overallCategory: "UNAVAILABLE",
+    inputBasis,
+    methodDescription,
+    contributions: [],
+    calculationVersion,
+    timestamp,
+    inputDataSources: [],
+    confidence: null,
+    uncertaintyMargin: null,
+    canonicalProvenance: buildCanonicalProvenance({
+      outputProvenance: "UNAVAILABLE",
+      inputProvenance: "UNAVAILABLE",
+      measurementAvailability: "UNAVAILABLE",
+      methodology: {
+        name: title,
+        version: calculationVersion,
+        isValidatedAgainstObservations: false,
+      },
+      uncertainty: { supported: false, basis: "UNAVAILABLE" },
+      timestamp,
+    }),
+  };
+}
 
 /**
  * Generates an Explainable Risk Factor Contribution breakdown for STERI Spatial Units.
@@ -8,25 +55,16 @@ import { SpatialRiskUnit } from "@/lib/steri/types";
  */
 export function generateSteriExplanation(unit: SpatialRiskUnit): ExplanationResult {
   if (unit.outputProvenance === "UNAVAILABLE" || unit.steriScore === null) {
-    return {
-      id: `xai_steri_${unit.id}`,
-      targetName: unit.name,
-      targetType: "steri_risk",
-      provenance: "UNAVAILABLE",
-      explanationType: "UNAVAILABLE",
-      explanationTitle: "Risk Factor Contribution Unavailable",
-      overallScore: null,
-      overallCategory: "UNAVAILABLE",
-      inputBasis: "Measurement-backed STERI inputs are unavailable (fail-closed).",
-      methodDescription:
-        "Deterministic weighted-sum multi-criteria factor decomposition (withheld because required pollutant, water-quality, or complaint inputs are missing).",
-      contributions: [],
-      calculationVersion: "STERI-MultiCriteria v1.4",
-      timestamp: unit.timestamp || null,
-      inputDataSources: [],
-      confidence: null,
-      uncertaintyMargin: null,
-    };
+    return buildXaiMethodUnavailable(
+      `xai_steri_${unit.id}`,
+      unit.name,
+      "steri_risk",
+      "Risk Factor Contribution Unavailable",
+      "Measurement-backed STERI inputs are unavailable (fail-closed).",
+      "Deterministic weighted-sum multi-criteria factor decomposition (withheld because required pollutant, water-quality, or complaint inputs are missing).",
+      "STERI-MultiCriteria v1.4",
+      unit.timestamp || null,
+    );
   }
 
   const cs = unit.componentScores;
@@ -43,8 +81,8 @@ export function generateSteriExplanation(unit: SpatialRiskUnit): ExplanationResu
           {
             key: "Pollution Influence",
             val: cs.pollution,
-            obs: `${(cs.pollution * 100).toFixed(0)}% (${provMap?.pollution?.sourceType ?? "SIMULATED"})`,
-            srcProv: (provMap?.pollution?.sourceType === "MEASURED" ? "MEASURED" : "SIMULATED") as XaiProvenanceType,
+            obs: `${(cs.pollution * 100).toFixed(0)}% (${normalizeOutputProvenance(provMap?.pollution?.sourceType)})`,
+            srcProv: normalizeOutputProvenance(provMap?.pollution?.sourceType),
           },
         ]
       : []),
@@ -53,30 +91,37 @@ export function generateSteriExplanation(unit: SpatialRiskUnit): ExplanationResu
           {
             key: "Noyyal Water Quality Risk",
             val: cs.waterQuality,
-            obs: `${(cs.waterQuality * 100).toFixed(0)}% (${provMap?.waterQuality?.sourceType ?? "SIMULATED"})`,
-            srcProv: (provMap?.waterQuality?.sourceType === "MEASURED" ? "MEASURED" : "SIMULATED") as XaiProvenanceType,
+            obs: `${(cs.waterQuality * 100).toFixed(0)}% (${normalizeOutputProvenance(provMap?.waterQuality?.sourceType)})`,
+            srcProv: normalizeOutputProvenance(provMap?.waterQuality?.sourceType),
+          },
+        ]
+      : []),
+    ...(cs.flood !== null
+      ? [
+          {
+            key: "Flood Screening Risk",
+            val: cs.flood,
+            obs: `${(cs.flood * 100).toFixed(0)}% flood screening (ESTIMATED params)`,
+            srcProv: normalizeOutputProvenance(provMap?.flood?.sourceType),
           },
         ]
       : []),
     {
-      key: "Flood Screening Risk",
-      val: cs.flood,
-      obs: `${(cs.flood * 100).toFixed(0)}% flood screening (ESTIMATED params)`,
-      srcProv: "MODELLED",
-    },
-    {
       key: "Groundwater Extraction Stress",
       val: cs.groundwater,
       obs: `${unit.metrics.groundwaterStagePct}% CGWB Draft`,
-      srcProv: "ESTIMATED",
+      srcProv: normalizeOutputProvenance(provMap?.groundwater?.sourceType),
     },
     ...(cs.industrialPressure !== null
       ? [
           {
             key: "Industrial Pressure",
             val: cs.industrialPressure,
-            obs: `${unit.metrics.industrialUnits ?? 0} Cluster Units (${provMap?.industrialPressure?.sourceType ?? "SIMULATED"})`,
-            srcProv: "SIMULATED" as XaiProvenanceType,
+            obs:
+              typeof unit.metrics.industrialUnits === "number"
+                ? `${unit.metrics.industrialUnits} Cluster Units (${normalizeOutputProvenance(provMap?.industrialPressure?.sourceType)})`
+                : `Unit count unavailable (${normalizeOutputProvenance(provMap?.industrialPressure?.sourceType)})`,
+            srcProv: normalizeOutputProvenance(provMap?.industrialPressure?.sourceType),
           },
         ]
       : []),
@@ -85,8 +130,11 @@ export function generateSteriExplanation(unit: SpatialRiskUnit): ExplanationResu
           {
             key: "Citizen Complaint Intensity",
             val: cs.complaintIntensity,
-            obs: `${unit.metrics.recentComplaints ?? 0} Reports (${provMap?.complaintIntensity?.sourceType ?? "SIMULATED"})`,
-            srcProv: (provMap?.complaintIntensity?.sourceType === "DERIVED" ? "ESTIMATED" : "SIMULATED") as XaiProvenanceType,
+            obs:
+              typeof unit.metrics.recentComplaints === "number"
+                ? `${unit.metrics.recentComplaints} Reports (${normalizeOutputProvenance(provMap?.complaintIntensity?.sourceType)})`
+                : `Report count unavailable (${normalizeOutputProvenance(provMap?.complaintIntensity?.sourceType)})`,
+            srcProv: normalizeOutputProvenance(provMap?.complaintIntensity?.sourceType),
           },
         ]
       : []),
@@ -109,6 +157,18 @@ export function generateSteriExplanation(unit: SpatialRiskUnit): ExplanationResu
     ? "Modelled STERI score driven by explicit synthetic sensor/outfall & estimated sector parameters (not measured field validation)."
     : "Modelled STERI score over supplied observations and estimated sector screening baselines.";
 
+  const inputDataSources = [
+    ...unit.provenance.realDataSources,
+    ...(unit.provenance.openDataMetadataSources ?? []),
+    ...unit.provenance.simulatedDataSources,
+    ...unit.provenance.derivedDataSources,
+  ];
+  const steriUncertainty = adaptUncertainty({
+    confidence: unit.confidence,
+    supported: Boolean(unit.hasMeasuredSensorInputs && !unit.hasSyntheticInputs && typeof unit.confidence === "number"),
+    basis: unit.hasMeasuredSensorInputs && !unit.hasSyntheticInputs ? "OBSERVED_VARIANCE" : unit.hasSyntheticInputs ? "UNVALIDATED_SYNTHETIC" : "UNAVAILABLE",
+  });
+
   return {
     id: `xai_steri_${unit.id}`,
     targetName: unit.name,
@@ -124,14 +184,27 @@ export function generateSteriExplanation(unit: SpatialRiskUnit): ExplanationResu
     contributions,
     calculationVersion: "STERI-MultiCriteria v1.4",
     timestamp: unit.timestamp || null,
-    inputDataSources: [
-      ...unit.provenance.realDataSources,
-      ...(unit.provenance.openDataMetadataSources ?? []),
-      ...unit.provenance.simulatedDataSources,
-      ...unit.provenance.derivedDataSources,
-    ],
-    confidence: unit.confidence ?? null,
-    uncertaintyMargin: null,
+    inputDataSources,
+    confidence: steriUncertainty.confidence,
+    uncertaintyMargin: steriUncertainty.uncertaintyMargin,
+    canonicalProvenance: buildCanonicalProvenance({
+      outputProvenance: "MODELLED",
+      inputProvenance: unit.canonicalProvenance?.inputProvenance ?? (unit.hasSyntheticInputs ? "SYNTHETIC_DEMO" : "MIXED"),
+      measurementAvailability: unit.canonicalProvenance?.measurementAvailability ?? (unit.hasMeasuredSensorInputs ? "PARTIAL" : "UNAVAILABLE"),
+      sources: inputDataSources.map((src) => ({ name: src, hasTelemetryReadings: unit.hasMeasuredSensorInputs === true && unit.provenance.realDataSources.includes(src) })),
+      methodology: {
+        name: "Deterministic weighted-sum multi-criteria factor decomposition",
+        version: "STERI-MultiCriteria v1.4",
+        isValidatedAgainstObservations: false,
+      },
+      uncertainty: {
+        supported: steriUncertainty.available,
+        confidence: steriUncertainty.confidence,
+        uncertaintyMargin: steriUncertainty.uncertaintyMargin,
+        basis: steriUncertainty.basis,
+      },
+      timestamp: unit.timestamp || null,
+    }),
   };
 }
 
@@ -174,36 +247,27 @@ export function generateAttributionExplanation(
     inputDataSources = [],
   } = input;
 
+  const resolvedProvenance = normalizeOutputProvenance(provenance);
   const hasValidBreakdown =
     breakdown !== null &&
     typeof score === "number" &&
     Number.isFinite(score) &&
-    provenance !== "UNAVAILABLE" &&
+    resolvedProvenance !== "UNAVAILABLE" &&
     (typeof breakdown.distance === "number" ||
       typeof breakdown.timing === "number" ||
       typeof breakdown.load === "number");
 
   if (!hasValidBreakdown) {
-    return {
-      id: `xai_attr_${unitId}`,
-      targetName: unitName,
-      targetType: "industrial_attribution",
-      provenance: "UNAVAILABLE",
-      explanationType: "UNAVAILABLE",
-      explanationTitle: "Upstream Inspection Ranking Unavailable",
-      overallScore: null,
-      overallCategory: "UNAVAILABLE",
-      inputBasis:
-        "Required monitoring station measurements or candidate ranking inputs are unavailable.",
-      methodDescription:
-        "Heuristic river-snap distance & outfall-load ranking (withheld when evidence is unavailable).",
-      contributions: [],
-      calculationVersion: "Heuristic-Proximity-Load-Ranking v1.0",
-      timestamp: observedAt ?? null,
-      inputDataSources: [],
-      confidence: null,
-      uncertaintyMargin: null,
-    };
+    return buildXaiMethodUnavailable(
+      `xai_attr_${unitId}`,
+      unitName,
+      "industrial_attribution",
+      "Upstream Inspection Ranking Unavailable",
+      "Required monitoring station measurements or candidate ranking inputs are unavailable.",
+      "Heuristic river-snap distance & outfall-load ranking (withheld when evidence is unavailable).",
+      "Heuristic-Proximity-Load-Ranking v1.0",
+      observedAt ?? null,
+    );
   }
 
   const rawContribs: Array<{
@@ -230,7 +294,7 @@ export function generateAttributionExplanation(
       key: "Discharge-to-Observation Timing Match",
       val: breakdown.timing,
       obs: `compatibility ${breakdown.timing.toFixed(3)}`,
-      srcProv: provenance,
+      srcProv: resolvedProvenance,
     });
   }
 
@@ -239,7 +303,7 @@ export function generateAttributionExplanation(
       key: "Relative Outfall Load Proxy",
       val: breakdown.load,
       obs: `normalized proxy ${breakdown.load.toFixed(3)}`,
-      srcProv: provenance,
+      srcProv: resolvedProvenance,
     });
   }
 
@@ -259,22 +323,34 @@ export function generateAttributionExplanation(
     inputDataSources.length > 0
       ? inputDataSources
       : [
-          provenance === "SIMULATED"
+          resolvedProvenance === "SIMULATED"
             ? "Synthetic demonstration outfalls and sensor locations (SIMULATED)"
             : "Supplied monitoring station coordinates and river-network LineStrings",
         ];
+
+  const attrUncertainty = adaptUncertainty({
+    confidence,
+    supported:
+      resolvedProvenance === "MODELLED" || resolvedProvenance === "MEASURED",
+    basis:
+      resolvedProvenance === "SIMULATED"
+        ? "UNVALIDATED_SYNTHETIC"
+        : typeof confidence === "number"
+          ? "EMPIRICAL_HEURISTIC"
+          : "UNAVAILABLE",
+  });
 
   return {
     id: `xai_attr_${unitId}`,
     targetName: unitName,
     targetType: "industrial_attribution",
-    provenance,
+    provenance: resolvedProvenance,
     explanationType: "HEURISTIC_RANKING",
     explanationTitle: "Upstream Inspection-Priority Ranking Breakdown",
     overallScore: Number(score.toFixed(3)),
     overallCategory: "INSPECTION PRIORITY CANDIDATE",
     inputBasis:
-      provenance === "SIMULATED"
+      resolvedProvenance === "SIMULATED"
         ? "Heuristic ranking over explicit synthetic demonstration inputs; not observed evidence or causal proof."
         : "Heuristic ranking over supplied station telemetry and river geometry; correlation/proximity does not prove causal discharge.",
     methodDescription:
@@ -283,13 +359,31 @@ export function generateAttributionExplanation(
     calculationVersion: "Heuristic-Proximity-Load-Ranking v1.0",
     timestamp: observedAt ?? null,
     inputDataSources: normalizedInputs,
-    confidence: typeof confidence === "number" && Number.isFinite(confidence) ? confidence : null,
-    uncertaintyMargin: null,
+    confidence: attrUncertainty.confidence,
+    uncertaintyMargin: attrUncertainty.uncertaintyMargin,
+    canonicalProvenance: buildCanonicalProvenance({
+      outputProvenance: resolvedProvenance,
+      inputProvenance: resolvedProvenance === "SIMULATED" ? "SYNTHETIC_DEMO" : "MIXED",
+      measurementAvailability: resolvedProvenance === "MEASURED" || resolvedProvenance === "MODELLED" ? "PARTIAL" : "UNAVAILABLE",
+      sources: normalizedInputs.map((src) => ({ name: src, hasTelemetryReadings: false })),
+      methodology: {
+        name: "Weighted proximity-decay and relative source-load heuristic ranking",
+        version: "Heuristic-Proximity-Load-Ranking v1.0",
+        isValidatedAgainstObservations: false,
+      },
+      uncertainty: {
+        supported: attrUncertainty.available,
+        confidence: attrUncertainty.confidence,
+        uncertaintyMargin: attrUncertainty.uncertaintyMargin,
+        basis: attrUncertainty.basis,
+      },
+      timestamp: observedAt ?? null,
+    }),
   };
 }
 
 export interface WaterQualityExplanationOptions {
-  provenance?: XaiProvenanceType;
+  provenance?: XaiProvenanceType | string;
   timestamp?: string | null;
   inputDataSources?: string[];
   confidence?: number | null;
@@ -306,7 +400,10 @@ export function generateWaterQualityExplanation(
   turbidity: number | null,
   options: WaterQualityExplanationOptions = {},
 ): ExplanationResult {
-  const provenance: XaiProvenanceType = options.provenance ?? "ESTIMATED";
+  const provenance: XaiProvenanceType =
+    options.provenance === undefined
+      ? "ESTIMATED"
+      : normalizeOutputProvenance(options.provenance);
   const timestamp = options.timestamp ?? null;
 
   const hasEc = typeof ec === "number" && Number.isFinite(ec);
@@ -314,24 +411,18 @@ export function generateWaterQualityExplanation(
   const hasTurb = typeof turbidity === "number" && Number.isFinite(turbidity);
 
   if (provenance === "UNAVAILABLE" || (!hasEc && !hasPh && !hasTurb)) {
-    return {
-      id: `xai_wq_${stationName.toLowerCase().replace(/\s+/g, "_")}`,
-      targetName: stationName,
-      targetType: "water_quality",
-      provenance: "UNAVAILABLE",
-      explanationType: "UNAVAILABLE",
-      explanationTitle: "Water Quality Factor Contribution Unavailable",
-      overallScore: null,
-      overallCategory: "UNAVAILABLE",
-      inputBasis: "No finite water-quality parameters (EC, pH, turbidity) supplied.",
-      methodDescription: "Normalized deterministic threshold scaling (withheld when inputs are unavailable).",
-      contributions: [],
-      calculationVersion: "Noyyal-WQI-Formula v1.1",
+    return buildXaiMethodUnavailable(
+      `xai_wq_${stationName.toLowerCase().replace(/\s+/g, "_")}`,
+      stationName,
+      "water_quality",
+      "Water Quality Factor Contribution Unavailable",
+      provenance === "UNAVAILABLE"
+        ? "Water-quality provenance is UNAVAILABLE or unknown (fail-closed)."
+        : "No finite water-quality parameters (EC, pH, turbidity) supplied.",
+      "Normalized deterministic threshold scaling (withheld when inputs are unavailable).",
+      "Noyyal-WQI-Formula v1.1",
       timestamp,
-      inputDataSources: [],
-      confidence: null,
-      uncertaintyMargin: null,
-    };
+    );
   }
 
   const raw: Array<{ key: string; val: number; obs: string }> = [];
@@ -379,6 +470,17 @@ export function generateWaterQualityExplanation(
               : "Estimated parameter inputs",
         ];
 
+  const wqUncertainty = adaptUncertainty({
+    confidence: options.confidence,
+    supported: provenance === "MEASURED",
+    basis:
+      provenance === "MEASURED" && typeof options.confidence === "number"
+        ? "OBSERVED_VARIANCE"
+        : provenance === "SIMULATED"
+          ? "UNVALIDATED_SYNTHETIC"
+          : "UNAVAILABLE",
+  });
+
   return {
     id: `xai_wq_${stationName.toLowerCase().replace(/\s+/g, "_")}`,
     targetName: stationName,
@@ -394,10 +496,37 @@ export function generateWaterQualityExplanation(
     calculationVersion: "Noyyal-WQI-Formula v1.1",
     timestamp,
     inputDataSources: sources,
-    confidence:
-      typeof options.confidence === "number" && Number.isFinite(options.confidence)
-        ? options.confidence
-        : null,
-    uncertaintyMargin: null,
+    confidence: wqUncertainty.confidence,
+    uncertaintyMargin: wqUncertainty.uncertaintyMargin,
+    canonicalProvenance: buildCanonicalProvenance({
+      outputProvenance: provenance,
+      inputProvenance:
+        provenance === "MEASURED"
+          ? "VERIFIED_OBSERVATIONS"
+          : provenance === "SIMULATED"
+            ? "SYNTHETIC_DEMO"
+            : provenance === "DERIVED"
+              ? "PERSISTED_REPORTS"
+              : "STATIC_ESTIMATED_PARAMS",
+      measurementAvailability:
+        provenance === "MEASURED"
+          ? hasEc && hasPh && hasTurb
+            ? "AVAILABLE"
+            : "PARTIAL"
+          : "UNAVAILABLE",
+      sources: sources.map((src) => ({ name: src, observedAt: timestamp, hasTelemetryReadings: provenance === "MEASURED" })),
+      methodology: {
+        name: "Deterministic threshold normalization",
+        version: "Noyyal-WQI-Formula v1.1",
+        isValidatedAgainstObservations: null,
+      },
+      uncertainty: {
+        supported: wqUncertainty.available,
+        confidence: wqUncertainty.confidence,
+        uncertaintyMargin: wqUncertainty.uncertaintyMargin,
+        basis: wqUncertainty.basis,
+      },
+      timestamp,
+    }),
   };
 }
