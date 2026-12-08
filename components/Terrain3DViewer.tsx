@@ -24,9 +24,12 @@ import {
   buildUrbanLayer,
   parseGeoJSONToBuildingDataset,
   resolveBuildingHitByFaceIndex,
+  summarizeBuildingGeoJsonPipeline,
+  type BuildingDatasetCountSummary,
   VIEW_MODE_25D_HEIGHT_SCALE,
   VIEW_MODE_3D_HEIGHT_SCALE,
 } from "@/lib/digital-twin/urban";
+import { STERI_SECTORS } from "@/lib/steri/dynamic";
 import {
   applyIndustrialTraceHighlight,
   buildIndustrialLayer,
@@ -168,7 +171,7 @@ export interface SelectedNodeInfo {
   scenario?: SteriCityOverview["scenario"];
   baselineSteriScore?: number | null;
   scenarioDelta?: number | null;
-  buildingCount?: number;
+  buildingCount?: number | null;
   industrialUnitCount?: number | null;
   simulatedSensorAssociations?: number;
   isSimulated?: boolean;
@@ -194,6 +197,7 @@ interface Terrain3DViewerProps {
   terrainSourceMode?: "REAL_DEM" | "PROCEDURAL_FALLBACK";
   onTerrainSourceChange?: (summary: TerrainSourceSummary) => void;
   onStationsCoverageChange?: (summary: TNPCBStationsCoverageSummary) => void;
+  onBuildingSummaryChange?: (summary: BuildingDatasetCountSummary | null) => void;
   onSelectNode: (node: SelectedNodeInfo | null) => void;
   onExitTrace?: () => void;
 }
@@ -214,6 +218,7 @@ export default function Terrain3DViewer({
   terrainSourceMode = "REAL_DEM",
   onTerrainSourceChange,
   onStationsCoverageChange,
+  onBuildingSummaryChange,
   onSelectNode,
   onExitTrace,
 }: Terrain3DViewerProps) {
@@ -261,6 +266,8 @@ export default function Terrain3DViewer({
   onTerrainSourceChangeRef.current = onTerrainSourceChange;
   const onStationsCoverageChangeRef = useRef(onStationsCoverageChange);
   onStationsCoverageChangeRef.current = onStationsCoverageChange;
+  const onBuildingSummaryChangeRef = useRef(onBuildingSummaryChange);
+  onBuildingSummaryChangeRef.current = onBuildingSummaryChange;
   const onSelectNodeRef = useRef(onSelectNode);
   onSelectNodeRef.current = onSelectNode;
   const autoRotateRef = useRef(autoRotate);
@@ -297,6 +304,7 @@ export default function Terrain3DViewer({
     roads: RoadGISDataset | null;
     urbanRoads: RoadGISDataset | null;
     buildings: BuildingGISDataset | null;
+    rawBuildingGeoJsons: any[];
     tnpcbStations: TNPCBStationMetadata[];
     terrainGrid: TerrainGrid | null;
   } | null>(null);
@@ -341,7 +349,15 @@ export default function Terrain3DViewer({
 
       setActiveTerrainGrid(terrainGrid);
       onTerrainSourceChangeRef.current?.(describeTerrainSource(terrainGrid));
-      setGisDatasets({ hydro, roads, urbanRoads, buildings, tnpcbStations, terrainGrid });
+      setGisDatasets({
+        hydro,
+        roads,
+        urbanRoads,
+        buildings,
+        rawBuildingGeoJsons: buildingGeoJSONs,
+        tnpcbStations,
+        terrainGrid,
+      });
     });
 
     return () => {
@@ -857,6 +873,17 @@ export default function Terrain3DViewer({
     buildingsGroupRef.current.clear();
     buildingsGroupRef.current.scale.set(1.0, 1.0, 1.0);
     buildingsGroupRef.current.add(urbanRes.buildingsGroup);
+    if (gisDatasets.rawBuildingGeoJsons.length > 0) {
+      onBuildingSummaryChangeRef.current?.(
+        summarizeBuildingGeoJsonPipeline({
+          rawGeoJsons: gisDatasets.rawBuildingGeoJsons,
+          urbanStats: urbanRes.stats,
+          sectors: STERI_SECTORS,
+        }),
+      );
+    } else {
+      onBuildingSummaryChangeRef.current?.(null);
+    }
 
     // Frame camera on defined Tiruppur Urban Center (11.1085°N, 77.3411°E)
     if (cameraRef.current && controlsRef.current) {
@@ -1220,18 +1247,18 @@ export default function Terrain3DViewer({
           const fallbackGeo = hit.point ? vector3DToGeo(hit.point.x, hit.point.z) : { lat: 11.1085, lon: 77.3411 };
           const lat = buildingMeta?.centroidLat ?? fallbackGeo.lat;
           const lon = buildingMeta?.centroidLon ?? fallbackGeo.lon;
-          const heightLabel = buildingMeta
-            ? `${buildingMeta.heightMeters.toFixed(1)} m (${buildingMeta.isHeightEstimated ? "est." : "OSM"})`
+            const heightLabel = buildingMeta
+            ? `${buildingMeta.heightMeters.toFixed(1)} m (${buildingMeta.heightProvenanceLabel})`
             : undefined;
           selectNode({
             id: buildingMeta?.featureId || uData.featureId || "osm_building",
             name: buildingMeta?.name || uData.data?.name || "OSM Building Footprint",
             type: "building",
             designation: buildingMeta
-              ? `${buildingMeta.typologyLabel}${heightLabel ? ` · ${heightLabel}` : ""}`
+              ? `${buildingMeta.typologyLabel} · Mapped open-data geometry${heightLabel ? ` · ${heightLabel}` : ""}`
               : uData.data?.building
-                ? `Building type: ${uData.data.building}`
-                : "OSM building footprint",
+                ? `Mapped open-data footprint (${uData.data.building})`
+                : "OSM open-data building footprint",
             status: "OPEN_DATA",
             latitude: lat,
             longitude: lon,
@@ -1424,8 +1451,8 @@ export default function Terrain3DViewer({
               buildingMeta?.name ||
               (buildingMeta ? `OSM Building (${buildingMeta.featureId})` : uData.data?.name || "OSM Building Footprint");
             value = buildingMeta
-              ? `${buildingMeta.typology} · ${buildingMeta.heightMeters.toFixed(1)} m (${buildingMeta.isHeightEstimated ? "est." : "OSM"} · ${buildingMeta.heightProvenance})`
-              : "OpenStreetMap Building Footprint";
+              ? `${buildingMeta.typology} · ${buildingMeta.heightMeters.toFixed(1)} m (${buildingMeta.heightProvenanceLabel})`
+              : "OpenStreetMap mapped open-data footprint";
             badgeType = "HISTORICAL";
           }
 

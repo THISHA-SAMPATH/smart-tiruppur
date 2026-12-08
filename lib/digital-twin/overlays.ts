@@ -660,6 +660,7 @@ export function buildSteriRiskOverlay(
         baselineSteriScore: baseline?.steriScore ?? null,
         scenarioDelta,
         buildingCount: sector.buildingExposure.buildingCount,
+        buildingExposure: sector.buildingExposure,
         industrialUnitCount: sector.metrics.industrialUnits,
         simulatedSensorAssociations: sector.metrics.activeSensors,
         outputProvenance: sector.outputProvenance ?? "MODELLED",

@@ -132,7 +132,7 @@ function calculateOverview(
 
     const openDataMetadataSources = [
       "public/geo/tnpcb-noyyal-stations.json (station coordinates & metadata only; zero measured readings)",
-      "public/geo/tiruppur-buildings.geojson (OSM building footprint metadata)",
+      "public/geo/tiruppur-buildings*.geojson (partial OpenStreetMap mapped building footprint extracts; non-survey geometry)",
       "public/geo/tiruppur-roads.geojson (OSM/TNGIS road geometry metadata)",
     ];
 
@@ -160,7 +160,12 @@ function calculateOverview(
         realDataSources,
         openDataMetadataSources,
         simulatedDataSources,
-        derivedDataSources: ["Spatial normalization and sector aggregation", "OSM building-count indicator"],
+        derivedDataSources: [
+          "Spatial normalization and sector aggregation",
+          options.buildingSummary
+            ? `Deduplicated OSM building-count indicator (${options.buildingSummary.deduplicatedFootprintCount} deduplicated footprints across local extracts)`
+            : "OSM building-count indicator (pipeline summary unavailable)",
+        ],
         historicalDataSources: [
           "CGWB FIRKA centroid reference metadata (tiruppur-firka-boundaries.geojson contains no boundary polygons)",
           "Groundwater category baseline represented by existing sector metadata",
@@ -239,6 +244,7 @@ function calculateOverview(
     hasObservedComplaints: anyRealComplaints,
     unavailableComponents: unavailableUnion,
     complaintInputProvenance,
+    buildingSummary: options.buildingSummary ?? null,
     modelInfo: {
       name: "Smart Tiruppur Environmental Risk Index (STERI)",
       version: "v1.4-Provenance-Aware",

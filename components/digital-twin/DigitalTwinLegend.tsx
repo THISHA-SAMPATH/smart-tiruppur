@@ -141,7 +141,7 @@ export default function DigitalTwinLegend({
               {showBuildings && (
                 <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                   <span style={{ width: "10px", height: "10px", borderRadius: "2px", background: "#e2e8f0", border: "1px solid #cbd5e1" }} />
-                  <span>Buildings (OSM · est. height)</span>
+                  <span>Buildings (OSM open data · est. heights)</span>
                 </div>
               )}
               {showUnits && (

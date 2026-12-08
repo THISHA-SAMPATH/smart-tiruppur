@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { calculateSteri, evaluateSteriModels, DEFAULT_STERI_WEIGHTS } from "@/lib/steri/calculator";
+import { getServerBuildingPipelineSummary } from "@/lib/digital-twin/building-pipeline";
 import { SteriCalculationOptions, SteriScenarioInput, SteriWeights } from "@/lib/steri/types";
 import { DatabaseUnavailableError, db } from "@/lib/db";
 import {
@@ -211,6 +212,7 @@ export async function GET(request: NextRequest) {
     const calcOptions: SteriCalculationOptions = {
       allowSyntheticInputs: allowSyntheticParam === "true",
       allowDemoComplaints: allowDemoComplaintsParam === "true",
+      buildingSummary: getServerBuildingPipelineSummary(),
     };
 
     if (compare) {
@@ -288,6 +290,7 @@ export async function POST(request: NextRequest) {
     const calcOptions: SteriCalculationOptions = {
       allowSyntheticInputs: payload.allowSyntheticInputs === true,
       allowDemoComplaints: payload.allowDemoComplaints === true,
+      buildingSummary: getServerBuildingPipelineSummary(),
     };
 
     if (compare) {

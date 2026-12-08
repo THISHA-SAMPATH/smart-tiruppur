@@ -3,6 +3,7 @@
 import React from "react";
 import type { SteriCityOverview } from "@/lib/steri/types";
 import type { TerrainSourceSummary } from "@/lib/digital-twin/dem-grid";
+import type { BuildingDatasetCountSummary } from "@/lib/digital-twin/urban";
 import SourceBadge, { SourceType } from "@/components/provenance/SourceBadge";
 
 type ProvenanceType = SourceType;
@@ -17,15 +18,23 @@ interface ProvenanceRow {
 interface DataModelProvenancePanelProps {
   steriOverview: SteriCityOverview | null;
   terrainProvenance?: TerrainSourceSummary | null;
+  buildingSummary?: BuildingDatasetCountSummary | null;
   groundwaterUnavailable?: boolean;
 }
 
 export default function DataModelProvenancePanel({
   steriOverview,
   terrainProvenance,
+  buildingSummary,
   groundwaterUnavailable = false,
 }: DataModelProvenancePanelProps) {
   const complaintProvenance = steriOverview?.units[0]?.componentProvenance.complaintIntensity;
+  const activeBuildingSummary = buildingSummary ?? steriOverview?.buildingSummary ?? null;
+  const totalEstimatedHeights = activeBuildingSummary
+    ? (activeBuildingSummary.heightProvenanceCounts.typology_estimate ?? 0) +
+      (activeBuildingSummary.heightProvenanceCounts.generic_fallback ?? 0) +
+      (activeBuildingSummary.heightProvenanceCounts.osm_levels_estimate ?? 0)
+    : 0;
   const isRealDem = terrainProvenance?.sourceType === "REAL";
   const rows: ProvenanceRow[] = [
     {
@@ -59,8 +68,12 @@ export default function DataModelProvenancePanel({
     {
       component: "Buildings",
       type: "HISTORICAL",
-      source: "OpenStreetMap building footprint polygons.",
-      limitation: "Heights use 4-tier OSM/typology estimates (~99% estimated); not surveyed building elevations.",
+      source: activeBuildingSummary
+        ? `OpenStreetMap mapped open-data polygons (partial coverage): ${activeBuildingSummary.rawSourceFeatureCount} raw extract features → ${activeBuildingSummary.validPolygonFeatureCount} polygon features → ${activeBuildingSummary.deduplicatedFootprintCount} deduplicated footprints → ${activeBuildingSummary.inCanvasFootprintCount} in-canvas / ${activeBuildingSummary.rendered3dBuildingCount ?? "unrendered"} 3D rendered.`
+        : "OpenStreetMap mapped open-data footprint polygons (pipeline stage counts unavailable until extracts load).",
+      limitation: activeBuildingSummary
+        ? `Height sources across ${activeBuildingSummary.deduplicatedFootprintCount} deduplicated footprints: ${activeBuildingSummary.heightProvenanceCounts.osm_height} OSM height tags, ${activeBuildingSummary.heightProvenanceCounts.osm_levels_estimate} OSM levels estimates, ${activeBuildingSummary.heightProvenanceCounts.typology_estimate} typology estimates, ${activeBuildingSummary.heightProvenanceCounts.generic_fallback} generic fallback (${totalEstimatedHeights}/${activeBuildingSummary.deduplicatedFootprintCount} estimated — never measured); partial coverage only, not municipal survey records.`
+        : "Partial OSM coverage of Tiruppur; estimated visualization heights are not surveyed municipal building elevations.",
     },
     {
       component: "TNPCB Stations",

@@ -361,6 +361,20 @@ export default function InspectorPanel({
                 </div>
               </div>
             )}
+            {(selectedNode.buildingCount !== undefined || selectedNode.raw?.buildingExposure) && (
+              <div style={{ padding: "6px 8px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "6px", fontSize: "10px", color: "#334155", lineHeight: 1.4 }}>
+                <strong style={{ display: "block", color: "#0f172a" }}>OSM Building Reference (Sector Radius)</strong>
+                {typeof (selectedNode.raw?.buildingExposure?.buildingCount ?? selectedNode.buildingCount) === "number"
+                  ? `${selectedNode.raw?.buildingExposure?.buildingCount ?? selectedNode.buildingCount} deduplicated OSM footprints in sector radius`
+                  : "Unavailable (building GeoJSON pipeline summary not supplied)"}
+                {typeof selectedNode.raw?.buildingExposure?.deduplicatedDatasetCount === "number"
+                  ? ` (of ${selectedNode.raw.buildingExposure.deduplicatedDatasetCount} deduplicated / ${selectedNode.raw.buildingExposure.rawSourceFeatureCount} raw extract features).`
+                  : "."}{" "}
+                <span style={{ color: "#64748b" }}>
+                  Partial mapped open-data geometry only — not municipal engineering survey records or occupancy.
+                </span>
+              </div>
+            )}
           </>
         )}
 
@@ -447,9 +461,9 @@ export default function InspectorPanel({
           <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", fontSize: "11px", fontFamily: "JetBrains Mono, monospace" }}>
               <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
-                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>SOURCE / OSM ID</span>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>SOURCE / OSM FEATURE</span>
                 <strong style={{ color: "#0f172a" }}>
-                  {selectedNode.raw?.source || "OpenStreetMap"} · {selectedNode.raw?.featureId || selectedNode.id}
+                  Mapped open data · {selectedNode.raw?.source || "OpenStreetMap"} · {selectedNode.raw?.featureId || selectedNode.id}
                 </strong>
               </div>
               <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
@@ -461,24 +475,29 @@ export default function InspectorPanel({
               </div>
               <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
                 <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>
-                  {selectedNode.raw?.isHeightEstimated === false ? "OSM TAGGED HEIGHT" : "HEIGHT (VIS. EST.)"}
+                  {selectedNode.raw?.heightProvenance === "osm_height"
+                    ? "OSM-SUPPLIED HEIGHT"
+                    : selectedNode.raw?.heightProvenance === "osm_levels_estimate"
+                      ? "OSM LEVELS EST. HEIGHT"
+                      : "ESTIMATED HEIGHT (VIS.)"}
                 </span>
                 <strong style={{ color: "#0f172a" }}>
                   {typeof selectedNode.raw?.heightMeters === "number"
                     ? `${selectedNode.raw.heightMeters.toFixed(1)} m${selectedNode.raw?.levels ? ` (${selectedNode.raw.levels}L)` : ""}`
-                    : "5.0 m (est.)"}
+                    : "5.0 m (generic fallback est.)"}
                 </strong>
               </div>
               <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
                 <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>HEIGHT PROVENANCE</span>
                 <strong style={{ color: "#0f172a", fontSize: "10px" }}>
-                  {selectedNode.raw?.heightProvenanceLabel || selectedNode.raw?.heightProvenance || "Visualization Estimate"}
+                  {selectedNode.raw?.heightProvenanceLabel || selectedNode.raw?.heightProvenance || "Typology / Fallback Visualization Estimate"}
                 </strong>
               </div>
             </div>
             <div style={{ padding: "6px 8px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "6px", fontSize: "10px", color: "#475569", lineHeight: 1.4 }}>
               {selectedNode.raw?.heightAssumptionNote ||
-                "Estimated visualization height only — not a surveyed building elevation."}{" "}
+                "Estimated visualization height from mapped OSM open-data geometry — not measured or surveyed municipal building height."}{" "}
+              {"Partial community open-data extract; does not represent complete Tiruppur building coverage or surveyed engineering records."}{" "}
               {selectedNode.raw?.demAlignmentNote ||
                 "Grounded against Copernicus GLO-30 DSM (surface elevation, not bare-earth DTM)."}
               {typeof selectedNode.raw?.groundElevationMeters === "number"

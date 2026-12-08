@@ -1,3 +1,5 @@
+import type { BuildingDatasetCountSummary } from "@/lib/digital-twin/urban";
+
 // ---------------------------------------------------------------------------
 // SMART TIRUPPUR ENVIRONMENTAL RISK INDEX (STERI) — DOMAIN TYPES & SCHEMAS
 // Research-oriented spatial environmental risk scoring engine for Tiruppur.
@@ -73,6 +75,8 @@ export interface SteriCalculationOptions {
   allowDemoComplaints?: boolean;
   /** Optional observed monitoring station readings with finite measured parameters. */
   observedSensors?: ObservedSensorReading[];
+  /** Optional server/pipeline building dataset summary across all local OSM extracts. */
+  buildingSummary?: BuildingDatasetCountSummary | null;
 }
 
 /** Traceable metadata for a calculated STERI component. */
@@ -87,9 +91,14 @@ export interface SteriComponentProvenance {
 /** Building exposure remains outside the six-component STERI formula. */
 export interface BuildingExposureIndicator {
   label: "OSM building exposure indicator";
-  buildingCount: number;
+  buildingCount: number | null;
   methodology: string;
-  sourceType: "OPEN_DATA" | "DERIVED";
+  sourceType: "OPEN_DATA" | "DERIVED" | "UNAVAILABLE";
+  countStageLabel?: string;
+  rawSourceFeatureCount?: number | null;
+  validPolygonFeatureCount?: number | null;
+  deduplicatedDatasetCount?: number | null;
+  inCanvasFootprintCount?: number | null;
   limitation: string;
 }
 
@@ -159,6 +168,7 @@ export interface SteriCityOverview {
     source: string;
     count: number | null;
   };
+  buildingSummary?: BuildingDatasetCountSummary | null;
   modelInfo: {
     name: string;
     version: string;
