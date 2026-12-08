@@ -6,7 +6,7 @@ import {
   WORLD_SCALE,
 } from "../geo/projection";
 import { clipPolylineToBounds } from "./roads";
-import { getTerrainCanvasBounds } from "./terrain";
+import { getTerrainCanvasBounds, sampleRenderedTerrainSurfaceY } from "./terrain";
 import {
   GeographicBounds,
   GISSourceType,
@@ -222,49 +222,6 @@ function densifyAlongPolyline(chain: LonLat[], maxStepDeg = 0.0008): LonLat[] {
   return out;
 }
 
-function sampleRenderedTerrainTriangleWorldY(
-  x: number,
-  z: number,
-  ctx: LayerBuilderContext,
-): number | null {
-  if (!ctx.terrainGrid || ctx.terrainGrid.sourceType !== "REAL") return null;
-  const width = 140;
-  const depth = 140;
-  const segs = 120;
-  const stepX = width / segs;
-  const stepZ = depth / segs;
-  const fx = (x + width * 0.5) / stepX;
-  const fz = (z + depth * 0.5) / stepZ;
-  const ix = Math.max(0, Math.min(segs - 1, Math.floor(fx)));
-  const iz = Math.max(0, Math.min(segs - 1, Math.floor(fz)));
-  const u = Math.max(0, Math.min(1, fx - ix));
-  const v = Math.max(0, Math.min(1, fz - iz));
-
-  const x0 = -width * 0.5 + ix * stepX;
-  const x1 = x0 + stepX;
-  const z0 = -depth * 0.5 + iz * stepZ;
-  const z1 = z0 + stepZ;
-
-  const sampleCornerY = (cx: number, cz: number): number | null => {
-    const g = ctx.vector3DToGeo(cx, cz);
-    const m = sampleTerrainGridMeters(g.lat, g.lon, ctx.terrainGrid);
-    return m === null ? null : elevationMetersToWorldY(m, getVerticalExaggeration());
-  };
-
-  const yb = sampleCornerY(x0, z1);
-  const yd = sampleCornerY(x1, z0);
-  if (yb === null || yd === null) return null;
-
-  if (u + v <= 1) {
-    const ya = sampleCornerY(x0, z0);
-    if (ya === null) return null;
-    return ya + u * (yd - ya) + v * (yb - ya);
-  }
-  const yc = sampleCornerY(x1, z1);
-  if (yc === null) return null;
-  return yc + (1 - u) * (yb - yc) + (1 - v) * (yd - yc);
-}
-
 function sampleHydroSurfaceWorldY(
   lat: number,
   lon: number,
@@ -277,7 +234,7 @@ function sampleHydroSurfaceWorldY(
     const meters = sampleTerrainGridMeters(lat, lon, ctx.terrainGrid);
     if (meters === null) return null;
     const demY = elevationMetersToWorldY(meters, getVerticalExaggeration());
-    const meshTriY = sampleRenderedTerrainTriangleWorldY(worldX, worldZ, ctx);
+    const meshTriY = sampleRenderedTerrainSurfaceY(worldX, worldZ, ctx, getVerticalExaggeration());
     const baseSurfaceY = meshTriY !== null ? Math.max(demY, meshTriY) : demY;
     return baseSurfaceY + elevOffset;
   }

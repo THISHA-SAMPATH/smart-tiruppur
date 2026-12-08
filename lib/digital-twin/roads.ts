@@ -6,7 +6,7 @@ import {
   TIRUPPUR_CENTER_LON,
   WORLD_SCALE,
 } from "../geo/projection";
-import { getTerrainCanvasBounds } from "./terrain";
+import { getTerrainCanvasBounds, getTerrainSurfaceSampler, TerrainSurfaceSampler } from "./terrain";
 import {
   GISSourceType,
   GeographicBounds,
@@ -600,28 +600,162 @@ interface BatchAccumulator {
   curbPositions?: number[];
 }
 
+export const ROAD_SURFACE_CLEARANCE = 0.05;
+export const TNGIS_SURFACE_CLEARANCE = 0.055;
+export const SUBSURFACE_SURFACE_CLEARANCE = 0.025;
+
+interface RibbonPlacementConfig {
+  baseClearance: number;
+  bridgeLayerFactor?: number;
+}
+
+function subdivideWorldPolylineOnTerrain(
+  rawPoints: Array<{ x: number; z: number }>,
+  sampler: TerrainSurfaceSampler,
+  minStepWorld?: number,
+): Array<{ x: number; z: number; dist: number }> {
+  if (rawPoints.length === 0) return [];
+  if (rawPoints.length === 1) return [{ x: rawPoints[0].x, z: rawPoints[0].z, dist: 0 }];
+
+  const halfW = sampler.width * 0.5;
+  const halfD = sampler.depth * 0.5;
+  const stepX = sampler.width / sampler.segments;
+  const stepZ = sampler.depth / sampler.segments;
+
+  const pushCrossings = (v0: number, v1: number, ts: number[]) => {
+    const dv = v1 - v0;
+    if (Math.abs(dv) <= 1e-8) return;
+    const lo = Math.min(v0, v1);
+    const hi = Math.max(v0, v1);
+    const kStart = Math.floor(lo) + 1;
+    const kEnd = Math.ceil(hi) - 1;
+    for (let k = kStart; k <= kEnd; k++) {
+      const t = (k - v0) / dv;
+      if (t > 1e-6 && t < 1 - 1e-6) {
+        ts.push(t);
+      }
+    }
+  };
+
+  const result: Array<{ x: number; z: number; dist: number }> = [
+    { x: rawPoints[0].x, z: rawPoints[0].z, dist: 0 },
+  ];
+  let cumulativeDist = 0;
+
+  for (let i = 0; i < rawPoints.length - 1; i++) {
+    const a = rawPoints[i];
+    const b = rawPoints[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const segLen = Math.hypot(dx, dz);
+    if (segLen <= 1e-7) continue;
+
+    const ts: number[] = [1];
+    const fx0 = (a.x + halfW) / stepX;
+    const fz0 = (a.z + halfD) / stepZ;
+    const fx1 = (b.x + halfW) / stepX;
+    const fz1 = (b.z + halfD) / stepZ;
+
+    pushCrossings(fx0, fx1, ts);
+    pushCrossings(fz0, fz1, ts);
+    pushCrossings(fx0 + fz0, fx1 + fz1, ts);
+
+    if (minStepWorld && minStepWorld > 0 && segLen > minStepWorld) {
+      const steps = Math.min(32, Math.max(2, Math.ceil(segLen / minStepWorld)));
+      for (let s = 1; s < steps; s++) {
+        ts.push(s / steps);
+      }
+    }
+
+    ts.sort((u, v) => u - v);
+    let lastT = 0;
+    for (const t of ts) {
+      if (t - lastT <= 1e-5) continue;
+      lastT = t;
+      result.push({
+        x: a.x + dx * t,
+        z: a.z + dz * t,
+        dist: cumulativeDist + segLen * t,
+      });
+    }
+    cumulativeDist += segLen;
+  }
+
+  return result;
+}
+
+function computeBridgeLocalClearance(
+  dist: number,
+  totalLen: number,
+  layerFactor: number,
+): number {
+  if (totalLen <= 1e-6) return ROAD_SURFACE_CLEARANCE;
+  const rampDist = Math.min(0.28 * totalLen, 0.45);
+  const edgeDist = Math.min(dist, totalLen - dist);
+  const u = rampDist > 1e-6 ? Math.min(1, Math.max(0, edgeDist / rampDist)) : 1;
+  const smooth = u * u * (3 - 2 * u);
+  return ROAD_SURFACE_CLEARANCE + smooth * (0.08 * layerFactor);
+}
+
+function sampleRoadTerrainY(
+  x: number,
+  z: number,
+  terrainSampler: TerrainSurfaceSampler,
+  ctx: LayerBuilderContext,
+  allowBoundaryEdgeClamp = false,
+): number {
+  const direct = terrainSampler.sampleWorldY(x, z);
+  if (direct !== null) return direct;
+
+  if (allowBoundaryEdgeClamp) {
+    const halfW = terrainSampler.width * 0.5;
+    const halfD = terrainSampler.depth * 0.5;
+    const clampedX = Math.max(-halfW, Math.min(halfW, x));
+    const clampedZ = Math.max(-halfD, Math.min(halfD, z));
+    if (Math.hypot(x - clampedX, z - clampedZ) <= 0.25) {
+      const edgeSample = terrainSampler.sampleWorldY(clampedX, clampedZ);
+      if (edgeSample !== null) return edgeSample;
+    }
+  }
+
+  const geo = ctx.vector3DToGeo(x, z);
+  return ctx.sampleElevation(geo.lat, geo.lon);
+}
+
 function appendRibbonToBatch(
   batch: BatchAccumulator,
   chain: LonLat[],
   widthWorld: number,
-  elevOffset: number,
+  placement: RibbonPlacementConfig,
+  terrainSampler: TerrainSurfaceSampler,
   ctx: LayerBuilderContext,
   metadata: RoadBatchFeatureMetadata,
   markingPositions?: number[],
 ): void {
-  const points: THREE.Vector3[] = [];
+  const rawXZ: Array<{ x: number; z: number }> = [];
   for (let i = 0; i < chain.length; i++) {
     const [lon, lat] = chain[i];
-    points.push(ctx.geoTo3D(lat, lon, elevOffset));
+    const p = ctx.geoTo3D(lat, lon, 0);
+    rawXZ.push({ x: p.x, z: p.z });
   }
+  if (rawXZ.length < 2) return;
+
+  const isBridge = Boolean(placement.bridgeLayerFactor);
+  const points = subdivideWorldPolylineOnTerrain(
+    rawXZ,
+    terrainSampler,
+    isBridge ? 0.22 : undefined,
+  );
   if (points.length < 2) return;
 
+  const totalLen = points[points.length - 1].dist;
   const baseVertexIndex = batch.positions.length / 3;
   const startTriangle = batch.indices.length / 3;
   const halfWidth = widthWorld * 0.5;
 
   const prevLeftPts: THREE.Vector3[] = [];
   const prevRightPts: THREE.Vector3[] = [];
+  let prevCenterY: THREE.Vector3 | null = null;
 
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
@@ -642,11 +776,19 @@ function appendRibbonToBatch(
     const rx = p.x - sideX * halfWidth;
     const rz = p.z - sideZ * halfWidth;
 
-    const geoLeft = ctx.vector3DToGeo(lx, lz);
-    const geoRight = ctx.vector3DToGeo(rx, rz);
+    const centerGroundY = sampleRoadTerrainY(p.x, p.z, terrainSampler, ctx, true);
+    const leftGroundY = sampleRoadTerrainY(lx, lz, terrainSampler, ctx, true);
+    const rightGroundY = sampleRoadTerrainY(rx, rz, terrainSampler, ctx, true);
 
-    const ly = ctx.sampleElevation(geoLeft.lat, geoLeft.lon) + elevOffset;
-    const ry = ctx.sampleElevation(geoRight.lat, geoRight.lon) + elevOffset;
+    // Ensure midpoint across convex terrain ridges stays above center ground Y
+    const ridgeGuard = Math.max(0, centerGroundY - 0.5 * (leftGroundY + rightGroundY));
+    const localOffset = placement.bridgeLayerFactor
+      ? computeBridgeLocalClearance(p.dist, totalLen, placement.bridgeLayerFactor)
+      : placement.baseClearance;
+
+    const ly = leftGroundY + ridgeGuard + localOffset;
+    const ry = rightGroundY + ridgeGuard + localOffset;
+    const cy = Math.max(centerGroundY, 0.5 * (leftGroundY + rightGroundY) + ridgeGuard) + localOffset;
 
     batch.positions.push(lx, ly, lz, rx, ry, rz);
 
@@ -655,10 +797,11 @@ function appendRibbonToBatch(
       prevRightPts.push(new THREE.Vector3(rx, ry + 0.015, rz));
     }
 
-    if (markingPositions && i > 0) {
-      const pPrev = points[i - 1];
-      markingPositions.push(pPrev.x, pPrev.y + 0.012, pPrev.z, p.x, p.y + 0.012, p.z);
+    const curCenter = new THREE.Vector3(p.x, cy + 0.012, p.z);
+    if (markingPositions && prevCenterY) {
+      markingPositions.push(prevCenterY.x, prevCenterY.y, prevCenterY.z, curCenter.x, curCenter.y, curCenter.z);
     }
+    prevCenterY = curCenter;
   }
 
   if (batch.curbPositions && prevLeftPts.length >= 2) {
@@ -740,6 +883,7 @@ export function buildRoadsLayer(
 
   const bounds = options.bounds ?? getTerrainCanvasBounds();
   const dedupeThresholdMeters = options.osmDedupeThresholdMeters ?? 25;
+  const terrainSampler = getTerrainSurfaceSampler(ctx.terrainGrid);
 
   const osmDatasets: RoadGISDataset[] = [];
   const tngisDatasets: RoadGISDataset[] = [];
@@ -844,18 +988,20 @@ export function buildRoadsLayer(
       let transparent = false;
       let opacity = 1.0;
       let depthWrite = true;
-      let elevOffset = 0.05;
+      let elevOffset = ROAD_SURFACE_CLEARANCE;
+      let bridgeLayerFactor: number | undefined;
       let verticalPlacementNote =
-        "Draped onto active Tiruppur DEM surface (+0.05 world-unit surface clearance).";
+        `Draped onto rendered Tiruppur terrain surface (+${ROAD_SURFACE_CLEARANCE.toFixed(2)} world-unit surface clearance).`;
 
       if (isBridge) {
         batchKey = "osm_bridges";
         batchName = "OSM_Roads_Bridges";
         batchColor = 0x64748b;
         const layerFactor = typeof layerVal === "number" && layerVal > 0 ? Math.min(layerVal, 3) : 1;
-        elevOffset = 0.05 + 0.08 * layerFactor;
+        bridgeLayerFactor = layerFactor;
+        elevOffset = ROAD_SURFACE_CLEARANCE + 0.08 * layerFactor;
         verticalPlacementNote =
-          `OSM bridge=yes${layerVal !== undefined ? ` (layer=${layerVal})` : ""}; vertical clearance (+${elevOffset.toFixed(2)} world units) is a modelled visualization offset, not a surveyed deck elevation.`;
+          `OSM bridge=yes${layerVal !== undefined ? ` (layer=${layerVal})` : ""}; approaches grounded at +${ROAD_SURFACE_CLEARANCE.toFixed(2)} and smoothly transitioned to +${elevOffset.toFixed(2)} world-unit visual deck clearance over rendered terrain (estimated visualization, not a surveyed deck elevation or bridge clearance).`;
       } else if (isSubsurface) {
         batchKey = "osm_tunnels";
         batchName = "OSM_Roads_Tunnels";
@@ -863,12 +1009,12 @@ export function buildRoadsLayer(
         transparent = true;
         opacity = 0.42;
         depthWrite = false;
-        elevOffset = 0.025;
+        elevOffset = SUBSURFACE_SURFACE_CLEARANCE;
         verticalPlacementNote = isTunnel
           ? `OSM tunnel=yes${layerVal !== undefined ? ` (layer=${layerVal})` : ""}; rendered semi-transparent sub-grade corridor without fabricated depth.`
           : `OSM layer=${layerVal} sub-grade passage; rendered semi-transparent without fabricated depth.`;
       } else if (typeof layerVal === "number" && layerVal > 0) {
-        elevOffset = 0.05 + 0.04 * Math.min(layerVal, 3);
+        elevOffset = ROAD_SURFACE_CLEARANCE + 0.04 * Math.min(layerVal, 3);
         verticalPlacementNote = `OSM layer=${layerVal}; slight modelled vertical separation (+${elevOffset.toFixed(2)} units).`;
       }
 
@@ -918,7 +1064,16 @@ export function buildRoadsLayer(
 
       for (const chain of chains) {
         osmChainsForDedupe.push(chain);
-        appendRibbonToBatch(batch, chain, widthWorld, elevOffset, ctx, metadata, emitMarkings);
+        appendRibbonToBatch(
+          batch,
+          chain,
+          widthWorld,
+          { baseClearance: elevOffset, bridgeLayerFactor },
+          terrainSampler,
+          ctx,
+          metadata,
+          emitMarkings,
+        );
         stats.renderedChains++;
         stats.osmRenderedChains++;
       }
@@ -987,13 +1142,21 @@ export function buildRoadsLayer(
         surface: undefined,
         oneway: false,
         verticalPlacementNote:
-          "Draped onto active Tiruppur DEM surface (+0.055 world-unit regional clearance).",
+          `Draped onto rendered Tiruppur terrain surface (+${TNGIS_SURFACE_CLEARANCE.toFixed(3)} world-unit regional clearance).`,
         originalProperties: feat.properties.metadata || feat.properties,
       };
 
       const widthWorld = visual.displayWidthMeters * WORLD_SCALE;
       for (const chain of retainedChains) {
-        appendRibbonToBatch(batch, chain, widthWorld, 0.055, ctx, metadata);
+        appendRibbonToBatch(
+          batch,
+          chain,
+          widthWorld,
+          { baseClearance: TNGIS_SURFACE_CLEARANCE },
+          terrainSampler,
+          ctx,
+          metadata,
+        );
         stats.renderedChains++;
         stats.tngisRenderedChains++;
       }
