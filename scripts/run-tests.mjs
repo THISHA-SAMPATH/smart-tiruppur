@@ -28,6 +28,7 @@ const OFFLINE_SUITES = [
   "tests/environmental-data-integrity.test.ts",
   "tests/environmental-overlay-batching.test.ts",
   "tests/digital-twin-integrity-controls.test.ts",
+  "tests/pointer-gestures.test.ts",
 ];
 
 const POSTGRES_SUITES = ["tests/postgres-integration.test.ts"];

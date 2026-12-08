@@ -136,13 +136,25 @@ async function installQaTelemetry(page: Page) {
     const origWinAdd = window.addEventListener.bind(window);
     const origWinRemove = window.removeEventListener.bind(window);
     window.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, opts?: boolean | AddEventListenerOptions) => {
-      if (type === "resize" || type === "export-dt-figure") {
+      if (
+        type === "resize" ||
+        type === "export-dt-figure" ||
+        type === "pointermove" ||
+        type === "pointercancel" ||
+        type === "blur"
+      ) {
         state.windowListenerCounts.set(type, (state.windowListenerCounts.get(type) ?? 0) + 1);
       }
       origWinAdd(type, listener, opts);
     }) as typeof window.addEventListener;
     window.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject, opts?: boolean | EventListenerOptions) => {
-      if (type === "resize" || type === "export-dt-figure") {
+      if (
+        type === "resize" ||
+        type === "export-dt-figure" ||
+        type === "pointermove" ||
+        type === "pointercancel" ||
+        type === "blur"
+      ) {
         state.windowListenerCounts.set(type, Math.max(0, (state.windowListenerCounts.get(type) ?? 0) - 1));
       }
       origWinRemove(type, listener, opts);
@@ -150,6 +162,10 @@ async function installQaTelemetry(page: Page) {
 
     const TRACKED_CANVAS_EVENTS = new Set([
       "click",
+      "pointerdown",
+      "pointermove",
+      "pointerup",
+      "pointercancel",
       "mousemove",
       "mouseleave",
       "dblclick",
@@ -227,8 +243,9 @@ async function openAuthenticatedTerrainPage(
   browser: Browser,
   user: CreatedTestUser,
   viewport = { width: 1440, height: 900 },
+  contextOptions: { hasTouch?: boolean; isMobile?: boolean } = {},
 ) {
-  const context = await browser.newContext({ viewport, acceptDownloads: true });
+  const context = await browser.newContext({ viewport, acceptDownloads: true, ...contextOptions });
   const page = await context.newPage();
 
   const consoleErrors: string[] = [];
@@ -1551,6 +1568,408 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       await page.setViewportSize({ width: 1366, height: 768 });
       await page.getByRole("button", { name: "3D", exact: true }).click();
       await page.waitForTimeout(400);
+
+      expect(apiErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
+
+  test("13. Verifies Phase 3A.4.4C touch tap selection, touch drag/pan/pinch suppression, pointercancel, multi-touch invalidation, and clean recovery", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(
+      browser,
+      regulatorUser,
+      { width: 390, height: 844 },
+      { hasTouch: true, isMobile: true },
+    );
+    try {
+      const { page, apiErrors, consoleErrors, pageErrors } = session;
+      const canvas = page.locator("canvas").first();
+      const box = await canvas.boundingBox();
+      expect(box).not.toBeNull();
+
+      // Dismiss mobile Layer panel so the terrain canvas is fully interactive
+      await page.getByRole("button", { name: "Close Layer Panel" }).click();
+      await page.waitForTimeout(150);
+
+      // Verify canvas enforces touch-action: none to prevent browser scroll hijacking
+      const touchAction = await canvas.evaluate((el) => getComputedStyle(el).touchAction);
+      expect(touchAction).toBe("none");
+
+      const parseVec = (raw: string | undefined) => {
+        if (!raw) return [0, 0, 0] as const;
+        const parts = raw.split(",").map(Number);
+        return [parts[0] || 0, parts[1] || 0, parts[2] || 0] as const;
+      };
+      const dist3 = (a: readonly [number, number, number], b: readonly [number, number, number]) =>
+        Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      const readCanvasState = () =>
+        canvas.evaluate((el) => ({
+          selectCount: Number(el.dataset.selectCount || "0"),
+          camPos: el.dataset.camPos,
+          camTarget: el.dataset.camTarget,
+          lastGesture: el.dataset.lastGesture,
+        }));
+
+      // Focus known selectable entity (sim_unit_007) via Search
+      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      await searchBox.fill("Unit 007");
+      await page.getByText("Angeripalayam Processing 007").first().click();
+      await page.waitForTimeout(1800);
+
+      // Close auto-opened Inspector if Search opened one (Search only flies camera, verify none open)
+      const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+      if ((await inspector.count()) > 0) {
+        await page.getByRole("button", { name: "Close Inspector" }).click();
+      }
+
+      // 1. Touch tap on selectable entity (probe centered offsets around search focus)
+      let tappedEntity = false;
+      let entityTapPoint = { x: box!.x + box!.width * 0.5, y: box!.y + box!.height * 0.48 };
+      const dxProbe = [0, -14, 14, -28, 28];
+      const dyProbe = [-36, -24, -48, -12, -60, 0, 12];
+      for (const dy of dyProbe) {
+        for (const dx of dxProbe) {
+          if (tappedEntity) break;
+          const beforeTap = await readCanvasState();
+          const px = box!.x + box!.width * 0.5 + dx;
+          const py = box!.y + box!.height * 0.5 + dy;
+          await page.touchscreen.tap(px, py);
+          await page.waitForTimeout(160);
+          const afterTap = await readCanvasState();
+          expect(afterTap.selectCount).toBeLessThanOrEqual(beforeTap.selectCount + 1);
+          if ((await inspector.count()) > 0) {
+            const text = await inspector.innerText();
+            if (text.includes("Angeripalayam Processing 007")) {
+              tappedEntity = true;
+              entityTapPoint = { x: px, y: py };
+              await page.screenshot({ path: path.join(SCREENSHOT_DIR, "terrain-qa-touch-entity-tap.png") });
+              await page.getByRole("button", { name: "Close Inspector" }).click();
+              break;
+            }
+            await page.getByRole("button", { name: "Close Inspector" }).click();
+          }
+        }
+        if (tappedEntity) break;
+      }
+      expect(tappedEntity).toBe(true);
+
+      // 2. Touch tap on bare terrain -> selects terrain point (never an unrelated unit/station)
+      await page.getByRole("button", { name: "City Overview" }).click();
+      await page.waitForTimeout(700);
+      const beforeTerrainTap = await readCanvasState();
+      const barePt = { x: box!.x + box!.width * 0.72, y: box!.y + box!.height * 0.68 };
+      await page.touchscreen.tap(barePt.x, barePt.y);
+      await page.waitForTimeout(180);
+      const afterTerrainTap = await readCanvasState();
+      if ((await inspector.count()) > 0) {
+        const terrainText = await inspector.innerText();
+        expect(terrainText).toMatch(/Copernicus GLO-30 DSM/i);
+        expect(terrainText).not.toMatch(/tnpcb_noyyal|sim_unit_/i);
+        expect(afterTerrainTap.selectCount).toBe(beforeTerrainTap.selectCount + 1);
+        await page.getByRole("button", { name: "Close Inspector" }).click();
+      } else {
+        expect(afterTerrainTap.selectCount).toBe(beforeTerrainTap.selectCount);
+      }
+
+      // Open CDP session for authentic single-touch drag, two-finger pan, pinch-zoom, multi-touch interruption & touchCancel
+      const cdp = await session.context.newCDPSession(page);
+      const cx = Math.round(box!.x + box!.width * 0.5);
+      // Use the unobstructed upper-middle canvas band below mobile .dt-icon-rail and above .dt-legend/.dt-minimap
+      const cy = Math.round(box!.y + 108);
+
+      // Verify both multi-touch start points resolve directly to the <canvas> (no HTML overlay intercepting)
+      const targetsAreCanvas = await page.evaluate(
+        ({ x1, x2, y }) => {
+          const el1 = document.elementFromPoint(x1, y);
+          const el2 = document.elementFromPoint(x2, y);
+          return el1?.tagName === "CANVAS" && el2?.tagName === "CANVAS";
+        },
+        { x1: cx - 35, x2: cx + 35, y: cy },
+      );
+      expect(targetsAreCanvas).toBe(true);
+
+      // 3. Touch drag (1-finger orbit) across canvas changes camera orientation WITHOUT selecting an entity
+      const beforeOrbit = await readCanvasState();
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: cx, y: cy, id: 1 }],
+      });
+      for (let i = 1; i <= 8; i++) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: cx + i * 10, y: cy + i * 3, id: 1 }],
+        });
+        await page.waitForTimeout(16);
+      }
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await page.waitForTimeout(300);
+      const afterOrbit = await readCanvasState();
+      expect(afterOrbit.selectCount).toBe(beforeOrbit.selectCount);
+      await expect(inspector).toHaveCount(0);
+      expect(dist3(parseVec(beforeOrbit.camPos), parseVec(afterOrbit.camPos))).toBeGreaterThan(0.5);
+
+      // 4a. Two-finger touch pan changes OrbitControls target WITHOUT selecting an entity
+      const beforePan = await readCanvasState();
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: cx - 35, y: cy, id: 10 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [
+          { x: cx - 35, y: cy, id: 10 },
+          { x: cx + 35, y: cy, id: 11 },
+        ],
+      });
+      for (let i = 1; i <= 8; i++) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [
+            { x: cx - 35 + i * 8, y: cy + i * 3, id: 10 },
+            { x: cx + 35 + i * 8, y: cy + i * 3, id: 11 },
+          ],
+        });
+        await page.waitForTimeout(20);
+      }
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [{ x: cx - 35 + 64, y: cy + 24, id: 10 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await page.waitForTimeout(350);
+      const afterPan = await readCanvasState();
+      expect(afterPan.selectCount).toBe(beforePan.selectCount);
+      await expect(inspector).toHaveCount(0);
+      expect(
+        dist3(parseVec(beforePan.camTarget), parseVec(afterPan.camTarget)),
+        `2-finger pan camTarget delta (before=${beforePan.camTarget}, after=${afterPan.camTarget}, gesture=${afterPan.lastGesture})`,
+      ).toBeGreaterThan(0.2);
+
+      // 4b. Pinch-to-zoom (2-finger spread) changes camera zoom distance WITHOUT triggering selection
+      const beforePinch = await readCanvasState();
+      const beforePinchDist = dist3(parseVec(beforePinch.camPos), parseVec(beforePinch.camTarget));
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: cx - 25, y: cy, id: 20 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [
+          { x: cx - 25, y: cy, id: 20 },
+          { x: cx + 25, y: cy, id: 21 },
+        ],
+      });
+      for (let i = 1; i <= 8; i++) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [
+            { x: cx - 25 - i * 10, y: cy, id: 20 },
+            { x: cx + 25 + i * 10, y: cy, id: 21 },
+          ],
+        });
+        await page.waitForTimeout(20);
+      }
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [{ x: cx - 105, y: cy, id: 20 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await page.waitForTimeout(350);
+      const afterPinch = await readCanvasState();
+      const afterPinchDist = dist3(parseVec(afterPinch.camPos), parseVec(afterPinch.camTarget));
+      expect(afterPinch.selectCount).toBe(beforePinch.selectCount);
+      await expect(inspector).toHaveCount(0);
+      expect(
+        Math.abs(afterPinchDist - beforePinchDist),
+        `2-finger pinch zoom delta (beforeDist=${beforePinchDist.toFixed(2)}, afterDist=${afterPinchDist.toFixed(2)}, gesture=${afterPinch.lastGesture})`,
+      ).toBeGreaterThan(0.5);
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, "terrain-qa-touch-after-pinch.png") });
+
+      // 5. Pointer cancellation clears pending tap state & next fresh tap selects cleanly
+      const beforeCancel = await readCanvasState();
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: Math.round(entityTapPoint.x), y: Math.round(entityTapPoint.y), id: 30 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchCancel",
+        touchPoints: [],
+      });
+      await page.waitForTimeout(120);
+      const afterCancel = await readCanvasState();
+      expect(afterCancel.selectCount).toBe(beforeCancel.selectCount);
+      await expect(inspector).toHaveCount(0);
+
+      // Fresh tap after cancellation succeeds cleanly
+      await page.touchscreen.tap(barePt.x, barePt.y);
+      await page.waitForTimeout(180);
+      const afterRecoveryTap = await readCanvasState();
+      expect(afterRecoveryTap.selectCount).toBe(afterCancel.selectCount + 1);
+      await expect(inspector).toBeVisible();
+      await page.getByRole("button", { name: "Close Inspector" }).click();
+
+      // 6. Second pointer invalidates first pointer's pending stationary tap (both pointers on canvas)
+      const beforeMultiTap = await readCanvasState();
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: cx, y: cy, id: 40 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [
+          { x: cx, y: cy, id: 40 },
+          { x: cx + 60, y: cy + 10, id: 41 },
+        ],
+      });
+      // Lift 2nd pointer while 1st stays stationary, then lift 1st pointer cleanly
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [{ x: cx, y: cy, id: 40 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await page.waitForTimeout(180);
+      const afterMultiTap = await readCanvasState();
+      expect(afterMultiTap.selectCount).toBe(beforeMultiTap.selectCount);
+      await expect(inspector).toHaveCount(0);
+
+      expect(apiErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
+
+  test("14. Verifies Phase 3A.4.4C desktop mouse click, hover, dblclick, orbit/pan drag suppression, and remount listener hygiene", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser, { width: 1366, height: 768 });
+    try {
+      const { page, apiErrors, consoleErrors, pageErrors } = session;
+      const canvas = page.locator("canvas").first();
+      const box = await canvas.boundingBox();
+      expect(box).not.toBeNull();
+
+      await page.getByRole("button", { name: "Close Layer Panel" }).click();
+      await page.waitForTimeout(150);
+
+      const parseVec = (raw: string | undefined) => {
+        if (!raw) return [0, 0, 0] as const;
+        const parts = raw.split(",").map(Number);
+        return [parts[0] || 0, parts[1] || 0, parts[2] || 0] as const;
+      };
+      const dist3 = (a: readonly [number, number, number], b: readonly [number, number, number]) =>
+        Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      const readCanvasState = () =>
+        canvas.evaluate((el) => ({
+          selectCount: Number(el.dataset.selectCount || "0"),
+          camPos: el.dataset.camPos,
+          camTarget: el.dataset.camTarget,
+        }));
+
+      const cx = box!.x + box!.width * 0.56;
+      const cy = box!.y + box!.height * 0.54;
+      const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+
+      // 7. Desktop mouse left-click selection selects once & hover/dblclick remain intact
+      const beforeClick = await readCanvasState();
+      await page.mouse.click(cx, cy);
+      await page.waitForTimeout(180);
+      const afterClick = await readCanvasState();
+      expect(afterClick.selectCount).toBe(beforeClick.selectCount + 1);
+      await expect(inspector).toBeVisible();
+      await page.getByRole("button", { name: "Close Inspector" }).click();
+
+      // Hover over Kasipalayam Bridge still displays hover tooltip
+      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      await searchBox.fill("Kasipalayam Bridge");
+      await page.getByText("Noyyal River at Kasipalayam Bridge").first().click();
+      await page.waitForTimeout(1500);
+      let sawStationHover = false;
+      for (let dy = -75; dy <= 45 && !sawStationHover; dy += 12) {
+        for (let dx = -48; dx <= 48 && !sawStationHover; dx += 12) {
+          await page.mouse.move(box!.x + box!.width * 0.5 + dx, box!.y + box!.height * 0.5 + dy);
+          await page.waitForTimeout(25);
+          if ((await page.getByTestId("dt-hover-tooltip").filter({ hasText: /TNPCB Station Metadata/i }).count()) > 0) {
+            sawStationHover = true;
+          }
+        }
+      }
+      expect(sawStationHover).toBe(true);
+
+      // 8a. Desktop left-button orbit drag does NOT trigger accidental selection
+      const beforeOrbitDrag = await readCanvasState();
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      await page.mouse.move(cx + 80, cy - 35, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(250);
+      const afterOrbitDrag = await readCanvasState();
+      expect(afterOrbitDrag.selectCount).toBe(beforeOrbitDrag.selectCount);
+      await expect(inspector).toHaveCount(0);
+      expect(dist3(parseVec(beforeOrbitDrag.camPos), parseVec(afterOrbitDrag.camPos))).toBeGreaterThan(0.5);
+
+      // 8b. Desktop right-button pan drag does NOT trigger selection
+      const beforePanDrag = await readCanvasState();
+      await page.mouse.move(cx, cy);
+      await page.mouse.down({ button: "right" });
+      await page.mouse.move(cx - 60, cy + 30, { steps: 6 });
+      await page.mouse.up({ button: "right" });
+      await page.waitForTimeout(250);
+      const afterPanDrag = await readCanvasState();
+      expect(afterPanDrag.selectCount).toBe(beforePanDrag.selectCount);
+      await expect(inspector).toHaveCount(0);
+      expect(dist3(parseVec(beforePanDrag.camTarget), parseVec(afterPanDrag.camTarget))).toBeGreaterThan(0.2);
+
+      // Verify dblclick zooms smoothly without error
+      await page.mouse.dblclick(cx, cy);
+      await page.waitForTimeout(250);
+
+      // 9. Repeated Table <-> 3D unmount/remount leaves 0 leaked listeners & emits 1 callback per click
+      for (const mode of ["3D", "2.5D"] as const) {
+        await page.getByRole("button", { name: "Table", exact: true }).click();
+        await expect(page.locator("canvas")).toHaveCount(0);
+        await page.waitForTimeout(150);
+
+        const tUnmounted = await readTelemetry(page);
+        for (const [evt, count] of Object.entries(tUnmounted.activeWindowListeners)) {
+          expect(count, `Leaked window listener ${evt} on unmount`).toBe(0);
+        }
+        for (const [evt, count] of Object.entries(tUnmounted.activeCanvasListeners)) {
+          expect(count, `Leaked canvas listener ${evt} on unmount`).toBe(0);
+        }
+
+        await page.getByRole("button", { name: mode, exact: true }).click();
+        await expect(page.locator("canvas")).toHaveCount(1, { timeout: 15_000 });
+        await page.waitForTimeout(350);
+      }
+
+      const freshCanvas = page.locator("canvas").first();
+      const freshBox = await freshCanvas.boundingBox();
+      expect(freshBox).not.toBeNull();
+      const beforeRemountClick = await freshCanvas.evaluate((el) => Number(el.dataset.selectCount || "0"));
+      await page.mouse.click(freshBox!.x + freshBox!.width * 0.56, freshBox!.y + freshBox!.height * 0.54);
+      await page.waitForTimeout(180);
+      const afterRemountClick = await freshCanvas.evaluate((el) => Number(el.dataset.selectCount || "0"));
+      expect(afterRemountClick).toBe(beforeRemountClick + 1);
+      await expect(inspector).toBeVisible();
 
       expect(apiErrors).toEqual([]);
       expect(pageErrors).toEqual([]);

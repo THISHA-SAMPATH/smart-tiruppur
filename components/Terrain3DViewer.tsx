@@ -58,6 +58,7 @@ import {
   setSubtreeMaterialOpacity,
   shouldProcessPointerMove,
 } from "@/lib/digital-twin/renderer-lifecycle";
+import { createPointerGestureClassifier } from "@/lib/digital-twin/pointer-gestures";
 
 // Compatibility exports for terrain page consumers; implementation remains centralized.
 export {
@@ -1116,22 +1117,55 @@ export default function Terrain3DViewer({
     const sensorPulseRingBatch = sensorRes.pulseRingMesh;
     const sensorPulseRingAnchors = sensorRes.pulseRingPositions;
 
-    // Raycasting Click & Hover Listeners
+    // Raycasting Tap/Click & Hover Listeners
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
     const visibleClickTargetsScratch: THREE.Object3D[] = [];
     const visibleHoverTargetsScratch: THREE.Object3D[] = [];
+    const gestureClassifier = createPointerGestureClassifier();
+    const gestureStartCamPos = new THREE.Vector3().copy(camera.position);
+    const gestureStartTarget = new THREE.Vector3().copy(controls.target);
+    let selectionEmissionCount = 0;
 
-    const handlePointerDown = (event: MouseEvent) => {
+    const syncCameraTelemetry = () => {
+      const dom = rendererRef.current?.domElement;
+      if (!dom || !cameraRef.current || !controlsRef.current) return;
+      dom.dataset.camPos = `${cameraRef.current.position.x.toFixed(3)},${cameraRef.current.position.y.toFixed(3)},${cameraRef.current.position.z.toFixed(3)}`;
+      dom.dataset.camTarget = `${controlsRef.current.target.x.toFixed(3)},${controlsRef.current.target.y.toFixed(3)},${controlsRef.current.target.z.toFixed(3)}`;
+    };
+    renderer.domElement.dataset.selectCount = "0";
+    syncCameraTelemetry();
+
+    const handleOrbitControlsChange = () => {
+      syncCameraTelemetry();
+      if (gestureClassifier.hasActivePointer() && !controls.autoRotate && !targetCamPosRef.current) {
+        const posDelta = camera.position.distanceTo(gestureStartCamPos);
+        const targetDelta = controls.target.distanceTo(gestureStartTarget);
+        gestureClassifier.notifyOrbitCameraDelta(Math.hypot(posDelta, targetDelta));
+      }
+    };
+    controls.addEventListener("change", handleOrbitControlsChange);
+    controls.addEventListener("end", syncCameraTelemetry);
+    cleanup.addCustomCleanup(() => {
+      controls.removeEventListener("change", handleOrbitControlsChange);
+      controls.removeEventListener("end", syncCameraTelemetry);
+      gestureClassifier.reset();
+    });
+
+    const selectAtClientCoordinates = (clientX: number, clientY: number) => {
       const rect = renderer.domElement.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-      mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
       raycaster.setFromCamera(mouse, camera);
       const targets = filterVisibleTargets(clickTargetsRef.current, visibleClickTargetsScratch);
       const intersects = raycaster.intersectObjects(targets, false);
-      const selectNode = onSelectNodeRef.current;
+      const selectNode = (node: SelectedNodeInfo | null) => {
+        selectionEmissionCount += 1;
+        renderer.domElement.dataset.selectCount = String(selectionEmissionCount);
+        onSelectNodeRef.current(node);
+      };
 
       if (intersects.length > 0) {
         const hit = intersects[0];
@@ -1562,7 +1596,77 @@ export default function Terrain3DViewer({
       }
     };
 
-    cleanup.addListener(renderer.domElement, "click", handlePointerDown as EventListener);
+    const handleCanvasPointerDown = (event: PointerEvent) => {
+      if (!rendererRef.current || !cameraRef.current || contextLost) return;
+      if (!gestureClassifier.hasActivePointer()) {
+        gestureStartCamPos.copy(cameraRef.current.position);
+        gestureStartTarget.copy(controls.target);
+      }
+      gestureClassifier.onPointerDown({
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        button: event.button,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        timestampMs: event.timeStamp,
+      });
+      if (event.pointerType === "touch") {
+        commitHoverTooltip(null);
+      }
+    };
+
+    const handleGesturePointerMove = (event: PointerEvent) => {
+      if (!gestureClassifier.hasActivePointer()) return;
+      gestureClassifier.onPointerMove({
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        button: event.button,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        timestampMs: event.timeStamp,
+      });
+    };
+
+    const handleGesturePointerUp = (event: PointerEvent) => {
+      if (!gestureClassifier.hasActivePointer()) return;
+      const resolution = gestureClassifier.onPointerUp({
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        button: event.button,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        timestampMs: event.timeStamp,
+      });
+      const dom = rendererRef.current?.domElement;
+      if (dom) {
+        dom.dataset.lastGesture = `${resolution.pointerType}:${resolution.reason}:${resolution.moveDistancePx.toFixed(1)}`;
+      }
+      if (resolution.shouldSelect && !contextLost) {
+        selectAtClientCoordinates(resolution.clientX, resolution.clientY);
+      }
+    };
+
+    const handleGesturePointerCancel = (event: PointerEvent) => {
+      if (!gestureClassifier.hasActivePointer()) return;
+      gestureClassifier.onPointerCancel(event.pointerId);
+      const dom = rendererRef.current?.domElement;
+      if (dom) {
+        dom.dataset.lastGesture = `${event.pointerType || "pointer"}:cancelled:0.0`;
+      }
+    };
+
+    const handleWindowBlur = () => {
+      gestureClassifier.reset();
+    };
+
+    cleanup.addListener(renderer.domElement, "pointerdown", handleCanvasPointerDown as EventListener);
+    cleanup.addListener(renderer.domElement, "pointermove", handleGesturePointerMove as EventListener);
+    cleanup.addListener(renderer.domElement, "pointerup", handleGesturePointerUp as EventListener);
+    cleanup.addListener(renderer.domElement, "pointercancel", handleGesturePointerCancel as EventListener);
+    cleanup.addListener(window, "pointermove", handleGesturePointerMove as EventListener);
+    cleanup.addListener(window, "pointerup", handleGesturePointerUp as EventListener);
+    cleanup.addListener(window, "pointercancel", handleGesturePointerCancel as EventListener);
+    cleanup.addListener(window, "blur", handleWindowBlur as EventListener);
     cleanup.addListener(renderer.domElement, "mousemove", handlePointerMove as EventListener);
     cleanup.addListener(renderer.domElement, "mouseleave", handlePointerLeave as EventListener);
     cleanup.addListener(renderer.domElement, "dblclick", handleDoubleClick as EventListener);
