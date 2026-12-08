@@ -33,6 +33,7 @@ const OFFLINE_SUITES = [
   "tests/request-lifecycle.test.ts",
   "tests/flood-provenance.test.ts",
   "tests/steri-provenance.test.ts",
+  "tests/xai-attribution-integrity.test.ts",
 ];
 
 const POSTGRES_SUITES = ["tests/postgres-integration.test.ts"];

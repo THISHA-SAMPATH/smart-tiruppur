@@ -12,7 +12,7 @@ export default function MonsoonRainSimulator() {
   const dilutionFactor = (baseFlow / runoffFlow).toFixed(2);
   const ecBaseline = 3200; // uS/cm
   const dilutedEc = Math.round(ecBaseline * parseFloat(dilutionFactor));
-  const bayesianUncertaintyWindow = rainfallMm > 60 ? "Abstain / High Noise Threshold" : rainfallMm > 20 ? "Moderate Noise Correction" : "High Confidence Attribution";
+  const dilutionRuleSummary = rainfallMm > 60 ? "High Rainfall Dilution Threshold" : rainfallMm > 20 ? "Moderate Rainfall Dilution Threshold" : "Dry Baseflow Baseline";
 
   const handleSeasonSelect = (s: "dry" | "moderate" | "heavy_monsoon") => {
     setSeason(s);
@@ -32,7 +32,7 @@ export default function MonsoonRainSimulator() {
             Monsoon Dilution & Noise Correction
           </h3>
           <p className="small muted" style={{ margin: 0 }}>
-            Simulate seasonal precipitation impact on Noyyal River flow rates and observe how Bayesian attribution handles signal dilution.
+            Simulate seasonal precipitation dilution ratios on simplified Noyyal flow assumptions and observe threshold transitions.
           </p>
         </div>
 
@@ -131,12 +131,12 @@ export default function MonsoonRainSimulator() {
         </div>
 
         <div style={{ background: "var(--paper)", padding: "12px", borderRadius: "6px", border: "1px solid var(--hairline)" }}>
-          <p className="small muted" style={{ margin: 0 }}>Bayesian Decision Model</p>
+          <p className="small muted" style={{ margin: 0 }}>Heuristic Dilution Rule (Simulated)</p>
           <p style={{ margin: "4px 0 0", fontSize: "13px", fontWeight: 700, color: rainfallMm > 60 ? "#eab308" : "#22c55e" }}>
-            {bayesianUncertaintyWindow}
+            {dilutionRuleSummary}
           </p>
           <span className="small muted" style={{ fontSize: "11px" }}>
-            {rainfallMm > 60 ? "Abstains to prevent false accusations" : "Standard Bayesian Threshold"}
+            {rainfallMm > 60 ? "Exceeds 60 mm/hr rainfall threshold" : "Below 60 mm/hr rainfall threshold"}
           </span>
         </div>
       </div>

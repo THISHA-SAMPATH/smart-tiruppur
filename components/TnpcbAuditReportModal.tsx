@@ -238,7 +238,7 @@ export default function TnpcbAuditReportModal({
               EXTERNAL LEDGER STATUS: Unverified external reference (use /actions for locally hash-chained audit verification)
             </p>
             <p style={{ margin: "4px 0 0", color: "#6b7280" }}>
-              ATTRIBUTION ENGINE: Bayesian Uncertainty Model v2.4 (FastAPI microservice active)
+              ATTRIBUTION ENGINE: Heuristic Proximity &amp; Load Screening (Not verified Bayesian telemetry)
             </p>
           </div>
 
