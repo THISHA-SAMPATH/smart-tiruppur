@@ -40,10 +40,10 @@ function calculateOverview(customWeights: Partial<SteriWeights> = {}, scenarioIn
     return {
       ...sector, ...dynamic, steriScore, riskCategory: classifyRiskCategory(steriScore), dominantFactor, dominantFactorLabel: COMPONENT_LABELS[dominantFactor], recommendation: recommendation(dominantFactor, sector.name), timestamp: new Date().toISOString(),
       provenance: {
-        realDataSources: ["public/geo/tnpcb-noyyal-stations.json (station metadata only)", "public/geo/tiruppur-buildings.geojson (OSM building footprints)", "public/geo/tiruppur-roads.geojson (road geometry)", "public/geo/tiruppur-firka-boundaries.geojson (FIRKA geometry)"],
+        realDataSources: ["public/geo/tnpcb-noyyal-stations.json (station metadata only)", "public/geo/tiruppur-buildings.geojson (OSM building footprints)", "public/geo/tiruppur-roads.geojson (road geometry)"],
         simulatedDataSources: ["Synthetic demonstration sensor network", "Simulated industrial outfalls and source influence", "Flood-engine scenario inputs"],
         derivedDataSources: ["Spatial normalization and sector aggregation", "OSM building-count indicator"],
-        historicalDataSources: ["Groundwater category baseline represented by existing sector metadata", "Seeded/demo citizen complaint dataset"],
+        historicalDataSources: ["CGWB FIRKA centroid reference metadata (tiruppur-firka-boundaries.geojson contains no boundary polygons)", "Groundwater category baseline represented by existing sector metadata", "Seeded/demo citizen complaint dataset"],
       },
     };
   });
