@@ -24,6 +24,162 @@ export function getTerrainCanvasBounds(): GeographicBounds {
   };
 }
 
+export interface TerrainSurfaceSampler {
+  width: number;
+  depth: number;
+  segments: number;
+  verticalExaggeration: number;
+  sourceType: TerrainSourceType;
+  vertexWorldY: Float32Array;
+  vertexValid: Uint8Array;
+  nodataVertexCount: number;
+  /**
+   * Interpolates exact rendered terrain triangle elevation at world (x, z).
+   * Returns null if outside canvas bounds or inside a NoData triangle.
+   */
+  sampleWorldY: (x: number, z: number) => number | null;
+}
+
+const samplerCache = new WeakMap<TerrainGrid, Map<number, TerrainSurfaceSampler>>();
+
+/**
+ * Builds (and caches by TerrainGrid + verticalExaggeration) a sampler matching
+ * the exact 120x120 PlaneGeometry triangle topology and winding used by buildTerrainLayer().
+ */
+export function createTerrainSurfaceSampler(
+  grid?: TerrainGrid | null,
+  verticalExaggeration: number = getVerticalExaggeration(),
+): TerrainSurfaceSampler {
+  const activeGrid = grid || createProceduralTerrainGrid();
+  const stride = TERRAIN_PLANE_SEGMENTS + 1;
+  const vertexCount = stride * stride;
+  const vertexWorldY = new Float32Array(vertexCount);
+  const vertexValid = new Uint8Array(vertexCount);
+
+  const halfW = TERRAIN_PLANE_WIDTH * 0.5;
+  const halfD = TERRAIN_PLANE_DEPTH * 0.5;
+  const stepX = TERRAIN_PLANE_WIDTH / TERRAIN_PLANE_SEGMENTS;
+  const stepZ = TERRAIN_PLANE_DEPTH / TERRAIN_PLANE_SEGMENTS;
+
+  const fallbackVoidY =
+    activeGrid.sourceType === "REAL"
+      ? elevationMetersToWorldY(activeGrid.minElevation, verticalExaggeration)
+      : 0;
+  let nodataVertexCount = 0;
+
+  for (let iz = 0; iz <= TERRAIN_PLANE_SEGMENTS; iz++) {
+    const z = -halfD + iz * stepZ;
+    for (let ix = 0; ix <= TERRAIN_PLANE_SEGMENTS; ix++) {
+      const x = -halfW + ix * stepX;
+      const idx = iz * stride + ix;
+      const { lat, lon } = vector3DToGeo(x, z);
+
+      if (activeGrid.sourceType === "REAL") {
+        const realMeters = sampleTerrainGridMeters(lat, lon, activeGrid);
+        if (realMeters === null) {
+          nodataVertexCount++;
+          vertexValid[idx] = 0;
+          vertexWorldY[idx] = fallbackVoidY;
+        } else {
+          vertexValid[idx] = 1;
+          vertexWorldY[idx] = elevationMetersToWorldY(realMeters, verticalExaggeration);
+        }
+      } else {
+        vertexValid[idx] = 1;
+        vertexWorldY[idx] = sampleGridElevation(lat, lon, activeGrid, verticalExaggeration);
+      }
+    }
+  }
+
+  const sampleWorldY = (x: number, z: number): number | null => {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    // Reject coordinates outside rendered 140x140 canvas instead of silently extrapolating.
+    if (
+      x < -halfW - 1e-9 ||
+      x > halfW + 1e-9 ||
+      z < -halfD - 1e-9 ||
+      z > halfD + 1e-9
+    ) {
+      return null;
+    }
+
+    const cx = Math.min(halfW, Math.max(-halfW, x));
+    const cz = Math.min(halfD, Math.max(-halfD, z));
+    const fx = (cx + halfW) / stepX;
+    const fz = (cz + halfD) / stepZ;
+
+    const ix = Math.min(TERRAIN_PLANE_SEGMENTS - 1, Math.max(0, Math.floor(fx)));
+    const iz = Math.min(TERRAIN_PLANE_SEGMENTS - 1, Math.max(0, Math.floor(fz)));
+    const u = Math.min(1, Math.max(0, fx - ix));
+    const v = Math.min(1, Math.max(0, fz - iz));
+
+    const ia = iz * stride + ix;
+    const ib = (iz + 1) * stride + ix;
+    const ic = (iz + 1) * stride + (ix + 1);
+    const id = iz * stride + (ix + 1);
+
+    if (!vertexValid[ib] || !vertexValid[id]) return null;
+    const yb = vertexWorldY[ib];
+    const yd = vertexWorldY[id];
+
+    if (u + v <= 1) {
+      if (!vertexValid[ia]) return null;
+      const ya = vertexWorldY[ia];
+      return ya + u * (yd - ya) + v * (yb - ya);
+    }
+
+    if (!vertexValid[ic]) return null;
+    const yc = vertexWorldY[ic];
+    return yc + (1 - u) * (yb - yc) + (1 - v) * (yd - yc);
+  };
+
+  return {
+    width: TERRAIN_PLANE_WIDTH,
+    depth: TERRAIN_PLANE_DEPTH,
+    segments: TERRAIN_PLANE_SEGMENTS,
+    verticalExaggeration,
+    sourceType: activeGrid.sourceType,
+    vertexWorldY,
+    vertexValid,
+    nodataVertexCount,
+    sampleWorldY,
+  };
+}
+
+export function getTerrainSurfaceSampler(
+  grid?: TerrainGrid | null,
+  verticalExaggeration: number = getVerticalExaggeration(),
+): TerrainSurfaceSampler {
+  if (!grid) {
+    return createTerrainSurfaceSampler(null, verticalExaggeration);
+  }
+  const roundedExag = Math.round(verticalExaggeration * 1e6) / 1e6;
+  let byExag = samplerCache.get(grid);
+  if (!byExag) {
+    byExag = new Map();
+    samplerCache.set(grid, byExag);
+  }
+  let cached = byExag.get(roundedExag);
+  if (!cached) {
+    cached = createTerrainSurfaceSampler(grid, verticalExaggeration);
+    byExag.set(roundedExag, cached);
+  }
+  return cached;
+}
+
+/**
+ * Shared triangle-accurate rendered terrain height lookup for all Digital Twin layers.
+ * Returns null when out of bounds or on a NoData cell in a REAL DEM grid.
+ */
+export function sampleRenderedTerrainSurfaceY(
+  x: number,
+  z: number,
+  ctx: Pick<LayerBuilderContext, "terrainGrid">,
+  verticalExaggeration: number = getVerticalExaggeration(),
+): number | null {
+  return getTerrainSurfaceSampler(ctx.terrainGrid, verticalExaggeration).sampleWorldY(x, z);
+}
+
 export interface TerrainBuilderResult {
   terrainGroup: THREE.Group;
   contourGroup: THREE.Group;
@@ -95,7 +251,7 @@ export function sampleGridElevation(
 }
 
 /**
- * Builds the 3D DEM Terrain mesh and GIS Contour Rings
+ * Builds the 3D DEM Terrain mesh (contours disabled until DEM-extracted isolines exist).
  */
 export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResult {
   const terrainGroup = new THREE.Group();
@@ -106,6 +262,7 @@ export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResul
 
   const activeGrid = ctx.terrainGrid || createProceduralTerrainGrid();
   const verticalExaggeration = getVerticalExaggeration();
+  const sampler = getTerrainSurfaceSampler(activeGrid, verticalExaggeration);
 
   const geometry = new THREE.PlaneGeometry(
     TERRAIN_PLANE_WIDTH,
@@ -115,31 +272,9 @@ export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResul
   );
   geometry.rotateX(-Math.PI / 2);
 
-  const fallbackVoidY =
-    activeGrid.sourceType === "REAL"
-      ? elevationMetersToWorldY(activeGrid.minElevation, verticalExaggeration)
-      : 0;
-  let nodataVertexCount = 0;
-
   const posAttr = geometry.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
-    const x = posAttr.getX(i);
-    const z = posAttr.getZ(i);
-    const { lat, lon } = vector3DToGeo(x, z);
-
-    if (activeGrid.sourceType === "REAL") {
-      // Never mix synthetic procedural hills into a REAL DEM mesh on NoData/out-of-bounds.
-      const realMeters = sampleTerrainGridMeters(lat, lon, activeGrid);
-      if (realMeters === null) {
-        nodataVertexCount++;
-        posAttr.setY(i, fallbackVoidY);
-      } else {
-        posAttr.setY(i, elevationMetersToWorldY(realMeters, verticalExaggeration));
-      }
-    } else {
-      const elev = sampleGridElevation(lat, lon, activeGrid, verticalExaggeration);
-      posAttr.setY(i, elev);
-    }
+    posAttr.setY(i, sampler.vertexWorldY[i]);
   }
   geometry.computeVertexNormals();
 
@@ -157,7 +292,7 @@ export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResul
     type: "terrain",
     sourceType: activeGrid.sourceType,
     datasetName: activeGrid.datasetName,
-    nodataVertexCount,
+    nodataVertexCount: sampler.nodataVertexCount,
   };
 
   terrainGroup.add(terrainMesh);
@@ -172,6 +307,6 @@ export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResul
     terrainMesh,
     terrainGrid: activeGrid,
     sourceType: activeGrid.sourceType,
-    nodataVertexCount,
+    nodataVertexCount: sampler.nodataVertexCount,
   };
 }
