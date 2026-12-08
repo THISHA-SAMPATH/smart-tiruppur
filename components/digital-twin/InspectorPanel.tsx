@@ -199,13 +199,21 @@ export default function InspectorPanel({
               {typeof selectedNode.confidence === "number" ? "CONFIDENCE" : "DATA BASIS"}
             </span>
             <strong style={{ color: "#0f172a" }}>
-              {typeof selectedNode.confidence === "number"
-                ? `${(selectedNode.confidence * 100).toFixed(0)}%${selectedNode.isSimulated ? " (Demo)" : ""}`
-                : selectedNode.type === "sensor"
-                  ? "Metadata Only"
-                  : selectedNode.isSimulated
-                    ? "Simulated Demo"
-                    : "Source Metadata"}
+              {selectedNode.type === "steri_risk"
+                ? typeof selectedNode.confidence === "number"
+                  ? `${(selectedNode.confidence * 100).toFixed(0)}% (Measured Obs.)`
+                  : selectedNode.hasSyntheticInputs
+                    ? "Modelled (Synthetic Inputs)"
+                    : selectedNode.outputProvenance === "UNAVAILABLE"
+                      ? "Unavailable (No Telemetry)"
+                      : "Modelled (Unvalidated)"
+                : typeof selectedNode.confidence === "number"
+                  ? `${(selectedNode.confidence * 100).toFixed(0)}%${selectedNode.isSimulated ? " (Demo)" : ""}`
+                  : selectedNode.type === "sensor"
+                    ? "Metadata Only"
+                    : selectedNode.isSimulated
+                      ? "Simulated Demo"
+                      : "Source Metadata"}
             </strong>
           </div>
         </div>
@@ -305,15 +313,20 @@ export default function InspectorPanel({
           <>
             <div style={{ display: "flex", alignItems: "baseline", gap: "6px" }}>
               <span style={{ fontSize: "22px", fontWeight: 800, fontFamily: "JetBrains Mono, monospace", color: getStatusColor(selectedNode.riskCategory) }}>
-                {selectedNode.steriScore?.toFixed(3) ?? "—"}
+                {typeof selectedNode.steriScore === "number" ? selectedNode.steriScore.toFixed(3) : "Unavailable"}
               </span>
               <span style={{ fontSize: "10.5px", color: "#64748b" }}>/ 1.000 STERI Score</span>
-              {selectedNode.scenarioDelta !== undefined && selectedNode.scenarioDelta !== 0 && (
+              {selectedNode.scenarioDelta !== undefined && selectedNode.scenarioDelta !== null && selectedNode.scenarioDelta !== 0 && (
                 <span style={{ fontSize: "10.5px", fontWeight: 700, color: selectedNode.scenarioDelta > 0 ? "#b91c1c" : "#0d9488", marginLeft: "auto" }}>
                   {selectedNode.scenarioDelta > 0 ? "+" : ""}{selectedNode.scenarioDelta.toFixed(3)} vs baseline
                 </span>
               )}
             </div>
+            {selectedNode.hasSyntheticInputs && !selectedNode.hasMeasuredSensorInputs && (
+              <div style={{ fontSize: "10px", padding: "5px 8px", borderRadius: "5px", background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e", lineHeight: 1.4 }}>
+                Modelled from synthetic/estimated scenario inputs — not observed field measurements or validated against telemetry.
+              </div>
+            )}
 
             {/* COMPONENT CONTRIBUTIONS */}
             {selectedNode.componentScores && (
@@ -322,22 +335,29 @@ export default function InspectorPanel({
                   Contributing Risk Factors
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px", fontSize: "10.5px" }}>
-                  <div style={{ padding: "3px 6px", background: "#f8fafc", borderRadius: "4px", display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ color: "#64748b" }}>Pollution:</span>
-                    <strong style={{ fontFamily: "JetBrains Mono, monospace" }}>{(selectedNode.componentScores.pollution * 100).toFixed(0)}%</strong>
-                  </div>
-                  <div style={{ padding: "3px 6px", background: "#f8fafc", borderRadius: "4px", display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ color: "#64748b" }}>Water Quality:</span>
-                    <strong style={{ fontFamily: "JetBrains Mono, monospace" }}>{(selectedNode.componentScores.waterQuality * 100).toFixed(0)}%</strong>
-                  </div>
-                  <div style={{ padding: "3px 6px", background: "#f8fafc", borderRadius: "4px", display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ color: "#64748b" }}>Flood Risk:</span>
-                    <strong style={{ fontFamily: "JetBrains Mono, monospace" }}>{(selectedNode.componentScores.flood * 100).toFixed(0)}%</strong>
-                  </div>
-                  <div style={{ padding: "3px 6px", background: "#f8fafc", borderRadius: "4px", display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ color: "#64748b" }}>Groundwater:</span>
-                    <strong style={{ fontFamily: "JetBrains Mono, monospace" }}>{(selectedNode.componentScores.groundwater * 100).toFixed(0)}%</strong>
-                  </div>
+                  {(
+                    [
+                      ["pollution", "Pollution"],
+                      ["waterQuality", "Water Quality"],
+                      ["flood", "Flood Screening"],
+                      ["groundwater", "Groundwater"],
+                      ["industrialPressure", "Industrial Load"],
+                      ["complaintIntensity", "Complaints"],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const val = selectedNode.componentScores?.[key];
+                    const provTag = selectedNode.componentProvenance?.[key]?.sourceType;
+                    return (
+                      <div key={key} style={{ padding: "3px 6px", background: "#f8fafc", borderRadius: "4px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "4px" }}>
+                        <span style={{ color: "#64748b" }}>
+                          {label}{provTag ? ` (${provTag})` : ""}:
+                        </span>
+                        <strong style={{ fontFamily: "JetBrains Mono, monospace" }}>
+                          {typeof val === "number" ? `${(val * 100).toFixed(0)}%` : "Unavailable"}
+                        </strong>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

@@ -91,7 +91,7 @@ export default function SteriModelComparisonPanel({ comparison }: SteriModelComp
 
             <div style={{ display: "flex", alignItems: "baseline", gap: "8px", margin: "8px 0" }}>
               <span className="mono" style={{ fontSize: "24px", fontWeight: 800, color: m.badge.color }}>
-                {m.score.toFixed(3)}
+                {typeof m.score === "number" ? m.score.toFixed(3) : "Unavailable"}
               </span>
               <span
                 style={{

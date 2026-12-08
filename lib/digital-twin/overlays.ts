@@ -555,6 +555,9 @@ export function buildSteriRiskOverlay(
   );
 
   for (const sector of steriOverview.units) {
+    if (sector.steriScore === null || !Number.isFinite(sector.steriScore) || sector.riskCategory === "UNAVAILABLE") {
+      continue;
+    }
     const centerGround = ctx.geoTo3D(sector.lat, sector.lon, 0);
     const radius = Math.sqrt(sector.areaKm2 / Math.PI) * 1000 * WORLD_SCALE;
     const circle = createCirclePolygonXZ(centerGround.x, centerGround.z, radius, 64);
@@ -562,7 +565,10 @@ export function buildSteriRiskOverlay(
     if (fillData.triangleCount === 0) continue;
 
     const baseline = baselineById.get(sector.id);
-    const scenarioDelta = baseline ? Number((sector.steriScore - baseline.steriScore).toFixed(3)) : 0;
+    const scenarioDelta =
+      baseline && typeof baseline.steriScore === "number"
+        ? Number((sector.steriScore - baseline.steriScore).toFixed(3))
+        : 0;
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(fillData.positions, 3));
@@ -644,19 +650,22 @@ export function buildSteriRiskOverlay(
 
     mesh.userData = {
       type: "steri_risk",
-      provenance: "MODELLED",
+      provenance: sector.outputProvenance ?? "MODELLED",
       data: {
         ...sector,
         sector_id: sector.id,
         sector_name: sector.name,
         risk_tier: sector.riskCategory,
         scenario: steriOverview.scenario,
-        baselineSteriScore: baseline?.steriScore,
+        baselineSteriScore: baseline?.steriScore ?? null,
         scenarioDelta,
         buildingCount: sector.buildingExposure.buildingCount,
         industrialUnitCount: sector.metrics.industrialUnits,
         simulatedSensorAssociations: sector.metrics.activeSensors,
-        isSimulated: true,
+        outputProvenance: sector.outputProvenance ?? "MODELLED",
+        inputBasis: sector.inputBasis ?? steriOverview.inputBasis,
+        hasSyntheticInputs: sector.hasSyntheticInputs ?? steriOverview.hasSyntheticInputs ?? false,
+        hasMeasuredSensorInputs: sector.hasMeasuredSensorInputs ?? steriOverview.hasMeasuredSensorInputs ?? false,
         boundaryProvenanceNote:
           "Modelled equivalent-area circular analysis sector draped onto rendered Copernicus GLO-30 terrain; not an administrative boundary or observed environmental measurement.",
       },

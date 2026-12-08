@@ -166,7 +166,7 @@ export default function ScenarioModePanel({
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", marginBottom: "8px", paddingBottom: "6px", borderBottom: "1px solid var(--hairline)" }}>
                   <span style={{ color: "var(--ink-soft)" }}>Citywide STERI Δ</span>
                   <strong style={{ fontFamily: "JetBrains Mono, monospace", color: (comparison.citywideDelta ?? 0) > 0 ? "var(--risk-4)" : "var(--teal)" }}>
-                    {formatSignedScore(comparison.citywideDelta)} (Score {comparison.citywideScore?.toFixed(3)})
+                    {formatSignedScore(comparison.citywideDelta)} (Score {typeof comparison.citywideScore === "number" ? comparison.citywideScore.toFixed(3) : "Unavailable"})
                   </strong>
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "6px", textAlign: "center", fontSize: "11px" }}>
@@ -190,7 +190,9 @@ export default function ScenarioModePanel({
                   </div>
                 </div>
                 <div style={{ marginTop: "6px", fontSize: "9.5px", color: "var(--ink-soft)", lineHeight: 1.35 }}>
-                  Modelled /api/steri component deltas only — not observed field measurements or validated forecasts.
+                  {steriOverview?.hasSyntheticInputs
+                    ? "Modelled scenario delta computed with explicit synthetic sensor/outfall & demo complaint inputs — not observed field measurements or validated forecasts."
+                    : "Modelled /api/steri component deltas only — not observed field measurements or validated forecasts."}
                 </div>
               </>
             )}

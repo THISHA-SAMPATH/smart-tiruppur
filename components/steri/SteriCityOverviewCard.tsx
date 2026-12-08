@@ -31,7 +31,7 @@ export default function SteriCityOverviewCard({
   onOpenWeightModal,
 }: SteriCityOverviewCardProps) {
   const badge = getRiskBadgeStyle(overview.citywideCategory);
-  const scorePct = Math.round(overview.citywideScore * 100);
+  const scorePct = typeof overview.citywideScore === "number" ? Math.round(overview.citywideScore * 100) : 0;
 
   return (
     <div
@@ -100,9 +100,11 @@ export default function SteriCityOverviewCard({
           <span className="small muted">Citywide Aggregate Score</span>
           <div style={{ display: "flex", alignItems: "baseline", gap: "8px", marginTop: "4px" }}>
             <span className="mono" style={{ fontSize: "32px", fontWeight: 800, color: badge.color }}>
-              {overview.citywideScore.toFixed(3)}
+              {typeof overview.citywideScore === "number" ? overview.citywideScore.toFixed(3) : "Unavailable"}
             </span>
-            <span className="small muted">/ 1.000</span>
+            {typeof overview.citywideScore === "number" && (
+              <span className="small muted">/ 1.000</span>
+            )}
           </div>
           <div
             style={{
@@ -175,14 +177,16 @@ export default function SteriCityOverviewCard({
           <span className="small muted">Data Provenance Mix</span>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "6px" }}>
             <span className="badge badge-normal" style={{ fontSize: "10px", padding: "1px 6px" }}>
-              OPEN DATA / REPORTS
+              Output: {overview.outputProvenance ?? "MODELLED"}
             </span>
-            <span className="badge badge-normal" style={{ fontSize: "10px", padding: "1px 6px", background: "rgba(14, 165, 233, 0.1)", color: "#0284c7" }}>
-              ◐ SIMULATED Monsoon
+            <span className="badge badge-normal" style={{ fontSize: "10px", padding: "1px 6px", background: overview.hasSyntheticInputs ? "rgba(217, 119, 6, 0.12)" : "rgba(100, 116, 139, 0.12)", color: overview.hasSyntheticInputs ? "#b45309" : "#475569" }}>
+              Inputs: {overview.inputBasis ?? (overview.hasSyntheticInputs ? "SYNTHETIC_DEMO" : "UNAVAILABLE")}
             </span>
-            <span className="badge badge-normal" style={{ fontSize: "10px", padding: "1px 6px", background: "rgba(217, 119, 6, 0.1)", color: "#d97706" }}>
-              ◆ DERIVED Attribution
-            </span>
+            {overview.complaintInputProvenance && (
+              <span className="badge badge-normal" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                Complaints: {overview.complaintInputProvenance.sourceType}
+              </span>
+            )}
           </div>
         </div>
       </div>

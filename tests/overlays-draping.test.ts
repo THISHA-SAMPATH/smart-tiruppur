@@ -202,7 +202,8 @@ describe("Phase 3A.4.2B.3: Terrain-Aware STERI & FIRKA Draping", () => {
     for (const mesh of res.interactiveMeshes) {
       assert.equal(mesh.userData.type, "steri_risk");
       assert.equal(mesh.userData.provenance, "MODELLED");
-      assert.equal(mesh.userData.data.isSimulated, true);
+      assert.equal(mesh.userData.data.isSimulated, undefined);
+      assert.equal(mesh.userData.data.outputProvenance, "MODELLED");
       assert.match(mesh.userData.data.boundaryProvenanceNote, /not an administrative boundary/i);
 
       const pos = mesh.geometry.getAttribute("position");

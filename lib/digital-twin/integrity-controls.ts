@@ -295,7 +295,7 @@ export function computeActualScenarioComparison(
   steriOverview: SteriCityOverview | null,
   steriBaseline: SteriCityOverview | null,
 ): ActualScenarioComparison {
-  if (!steriOverview) {
+  if (!steriOverview || steriOverview.citywideScore === null || !Number.isFinite(steriOverview.citywideScore)) {
     return {
       available: false,
       citywideScore: null,
@@ -311,7 +311,10 @@ export function computeActualScenarioComparison(
     steriBaseline?.citywideScore ??
     steriOverview.baselineCitywideScore ??
     steriOverview.citywideScore;
-  const citywideDelta = Number((steriOverview.citywideScore - baseScore).toFixed(3));
+  const citywideDelta =
+    baseScore !== null && Number.isFinite(baseScore)
+      ? Number((steriOverview.citywideScore - baseScore).toFixed(3))
+      : null;
 
   if (!steriBaseline || steriOverview.units.length === 0 || steriBaseline.units.length === 0) {
     return {
@@ -327,20 +330,29 @@ export function computeActualScenarioComparison(
 
   const baseById = new Map(steriBaseline.units.map((u) => [u.id, u]));
   let floodDiffSum = 0;
+  let floodMatched = 0;
   let pollDiffSum = 0;
+  let pollMatched = 0;
   let gwDiffSum = 0;
-  let matched = 0;
+  let gwMatched = 0;
 
   for (const unit of steriOverview.units) {
     const baseUnit = baseById.get(unit.id);
     if (!baseUnit) continue;
-    matched++;
     floodDiffSum += unit.componentScores.flood - baseUnit.componentScores.flood;
-    pollDiffSum += unit.componentScores.pollution - baseUnit.componentScores.pollution;
+    floodMatched++;
+    if (
+      typeof unit.componentScores.pollution === "number" &&
+      typeof baseUnit.componentScores.pollution === "number"
+    ) {
+      pollDiffSum += unit.componentScores.pollution - baseUnit.componentScores.pollution;
+      pollMatched++;
+    }
     gwDiffSum += unit.componentScores.groundwater - baseUnit.componentScores.groundwater;
+    gwMatched++;
   }
 
-  if (matched === 0) {
+  if (floodMatched === 0 && pollMatched === 0 && gwMatched === 0) {
     return {
       available: true,
       citywideScore: steriOverview.citywideScore,
@@ -357,9 +369,9 @@ export function computeActualScenarioComparison(
     citywideScore: steriOverview.citywideScore,
     baselineScore: baseScore,
     citywideDelta,
-    floodDeltaPct: Math.round((floodDiffSum / matched) * 100),
-    pollutionDeltaPct: Math.round((pollDiffSum / matched) * 100),
-    groundwaterDeltaPct: Math.round((gwDiffSum / matched) * 100),
+    floodDeltaPct: floodMatched > 0 ? Math.round((floodDiffSum / floodMatched) * 100) : null,
+    pollutionDeltaPct: pollMatched > 0 ? Math.round((pollDiffSum / pollMatched) * 100) : null,
+    groundwaterDeltaPct: gwMatched > 0 ? Math.round((gwDiffSum / gwMatched) * 100) : null,
   };
 }
 

@@ -88,9 +88,17 @@ export default function DataModelProvenancePanel({
     },
     {
       component: "STERI",
-      type: "MODELLED",
-      source: "Dynamic /api/steri multi-criteria calculation and scenario deltas.",
-      limitation: "Modelled decision-support index only; not a validated environmental forecast.",
+      type: steriOverview?.outputProvenance === "MODELLED" ? "MODELLED" : "HISTORICAL",
+      source:
+        steriOverview?.outputProvenance === "UNAVAILABLE"
+          ? "STERI calculation failed closed — verified water-quality/outfall measurements unavailable in baseline mode."
+          : steriOverview?.hasSyntheticInputs
+            ? "Dynamic /api/steri scenario model driven by explicit synthetic demo inputs and estimated sector baselines."
+            : "Dynamic /api/steri multi-criteria calculation and scenario deltas.",
+      limitation:
+        steriOverview?.outputProvenance === "UNAVAILABLE"
+          ? "Switch to Scenario Mode to run exploratory simulations with explicit synthetic inputs."
+          : "Modelled decision-support index only; not validated against physical environmental measurements.",
     },
     {
       component: "Flood Extent Surface",
@@ -110,9 +118,19 @@ export default function DataModelProvenancePanel({
     },
     {
       component: "Citizen Reports",
-      type: complaintProvenance?.sourceType === "DERIVED" ? "HISTORICAL" : "SIMULATED",
-      source: complaintProvenance?.sourceDescription || "Seeded geocoded complaint hotspot fallback.",
-      limitation: complaintProvenance?.fallback || "Seeded/demo reports are not verified public complaints.",
+      type:
+        complaintProvenance?.sourceType === "DERIVED"
+          ? "HISTORICAL"
+          : complaintProvenance?.sourceType === "SIMULATED"
+            ? "SIMULATED"
+            : "HISTORICAL",
+      source:
+        complaintProvenance?.sourceDescription ||
+        "Unavailable — no persisted citizen complaints supplied; synthetic demo fallback disabled unless explicitly enabled.",
+      limitation:
+        complaintProvenance?.sourceType === "UNAVAILABLE"
+          ? "Persisted complaint density unavailable offline without explicit demonstration opt-in."
+          : complaintProvenance?.fallback || "Seeded/demo reports are not verified public complaints.",
     },
   ];
 

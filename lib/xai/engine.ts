@@ -10,12 +10,12 @@ export function generateSteriExplanation(unit: SpatialRiskUnit): ExplanationResu
   const cs = unit.componentScores;
 
   const rawContribs = [
-    { key: "Pollution Anomaly History", val: cs.pollution, obs: `${(cs.pollution * 100).toFixed(0)}% severity` },
-    { key: "Noyyal Water Quality Stress", val: cs.waterQuality, obs: `${(cs.waterQuality * 100).toFixed(0)}% WQI stress` },
-    { key: "Monsoon Inundation & Drainage", val: cs.flood, obs: `${(cs.flood * 100).toFixed(0)}% flood risk` },
-    { key: "Groundwater Extraction Stress", val: cs.groundwater, obs: `${unit.metrics.groundwaterStagePct}% CGWB Draft` },
-    { key: "Industrial Facility Density", val: cs.industrialPressure, obs: `${unit.metrics.industrialUnits} Cluster Units` },
-    { key: "Citizen Complaint Intensity", val: cs.complaintIntensity, obs: `${unit.metrics.recentComplaints} Geotagged Reports` },
+    { key: "Pollution Influence", val: cs.pollution ?? 0, available: cs.pollution !== null, obs: cs.pollution !== null ? `${(cs.pollution * 100).toFixed(0)}% (${unit.componentProvenance?.pollution?.sourceType ?? "MODELLED"})` : "Unavailable" },
+    { key: "Noyyal Water Quality Risk", val: cs.waterQuality ?? 0, available: cs.waterQuality !== null, obs: cs.waterQuality !== null ? `${(cs.waterQuality * 100).toFixed(0)}% (${unit.componentProvenance?.waterQuality?.sourceType ?? "MODELLED"})` : "Unavailable" },
+    { key: "Flood Screening Risk", val: cs.flood, available: true, obs: `${(cs.flood * 100).toFixed(0)}% flood screening` },
+    { key: "Groundwater Extraction Stress", val: cs.groundwater, available: true, obs: `${unit.metrics.groundwaterStagePct}% CGWB Draft` },
+    { key: "Industrial Pressure", val: cs.industrialPressure ?? 0, available: cs.industrialPressure !== null, obs: cs.industrialPressure !== null ? `${unit.metrics.industrialUnits ?? 0} Cluster Units (${unit.componentProvenance?.industrialPressure?.sourceType ?? "SIMULATED"})` : "Unavailable" },
+    { key: "Citizen Complaint Intensity", val: cs.complaintIntensity ?? 0, available: cs.complaintIntensity !== null, obs: cs.complaintIntensity !== null ? `${unit.metrics.recentComplaints ?? 0} Reports (${unit.componentProvenance?.complaintIntensity?.sourceType ?? "DERIVED"})` : "Unavailable" },
   ];
 
   const totalRaw = rawContribs.reduce((acc, c) => acc + c.val, 0) || 1;
@@ -26,7 +26,7 @@ export function generateSteriExplanation(unit: SpatialRiskUnit): ExplanationResu
       contribution: Number(c.val.toFixed(3)),
       direction: c.val > 0.3 ? ("positive" as const) : ("negative" as const),
       value: c.obs,
-      normalizedContribution: Math.round((c.val / totalRaw) * 100),
+      normalizedContribution: c.available ? Math.round((c.val / totalRaw) * 100) : 0,
     }))
     .sort((a, b) => b.normalizedContribution - a.normalizedContribution);
 
@@ -36,17 +36,18 @@ export function generateSteriExplanation(unit: SpatialRiskUnit): ExplanationResu
     targetType: "steri_risk",
     explanationType: "DETERMINISTIC_RISK_FACTOR",
     explanationTitle: "Risk Factor Contribution Breakdown",
-    overallScore: unit.steriScore,
+    overallScore: unit.steriScore ?? 0,
     overallCategory: unit.riskCategory,
     contributions,
-    calculationVersion: "STERI-MultiCriteria v1.2",
+    calculationVersion: "STERI-MultiCriteria v1.4",
     timestamp: unit.timestamp || new Date().toISOString(),
     inputDataSources: [
       ...unit.provenance.realDataSources,
+      ...(unit.provenance.openDataMetadataSources ?? []),
       ...unit.provenance.simulatedDataSources,
       ...unit.provenance.derivedDataSources,
     ],
-    confidence: unit.confidence,
+    confidence: unit.confidence ?? 0,
     uncertaintyMargin: 0.04,
   };
 }

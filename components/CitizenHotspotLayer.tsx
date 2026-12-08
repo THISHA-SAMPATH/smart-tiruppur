@@ -7,15 +7,16 @@ import { ComplaintHotspot } from "@/lib/citizen/types";
 
 interface CitizenHotspotLayerProps {
   onSelectHotspot?: (hotspot: ComplaintHotspot) => void;
+  allowDemoData?: boolean;
 }
 
-export default function CitizenHotspotLayer({ onSelectHotspot }: CitizenHotspotLayerProps) {
+export default function CitizenHotspotLayer({ onSelectHotspot, allowDemoData = false }: CitizenHotspotLayerProps) {
   const [hotspots, setHotspots] = useState<ComplaintHotspot[]>([]);
 
   useEffect(() => {
-    const list = detectComplaintHotspots();
+    const list = detectComplaintHotspots(undefined, 500, { allowDemoData });
     setHotspots(list);
-  }, []);
+  }, [allowDemoData]);
 
   const getHotspotColor = (category: string) => {
     switch (category) {
