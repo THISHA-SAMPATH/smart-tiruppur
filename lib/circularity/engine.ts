@@ -104,7 +104,7 @@ export const DEMO_INDUSTRIAL_CIRCULARITY_FACILITIES: IndustrialWaterFacility[] =
     treatmentStatus: "DEGRADED",
     complianceStatus: "UNDER INVESTIGATION",
     isPotentialSourceCandidate: true,
-    anomalyNotes: "Downstream Kasipalayam Telemetry Station EC spike (3,450 µS/cm); Bayesian posterior 87%. Flagged as potential candidate for sampling.",
+    anomalyNotes: "Synthetic demo scenario facility configured for downstream proximity inspection priority checks (not measured telemetry).",
     isDemoData: true,
   },
   {

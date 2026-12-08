@@ -193,6 +193,10 @@ export interface AttributionCandidate {
   score: number;
   distanceMeters: number;
   travelTimeHours: number;
+  confidence?: number | null;
+  provenance?: "MEASURED" | "MODELLED" | "SIMULATED" | "ESTIMATED" | "UNAVAILABLE";
+  observedAt?: string | null;
+  isVerifiedCausalProof?: false;
   caveat: string;
 }
 
@@ -201,6 +205,7 @@ export async function runGuardedAttributionFetch(params: {
   requestSeq: number;
   getLatestSeq: () => number;
   signal: AbortSignal;
+  allowSyntheticInputs?: boolean;
   fetchImpl?: typeof fetch;
   onCommit: (candidates: AttributionCandidate[]) => void;
 }): Promise<boolean> {
@@ -213,11 +218,14 @@ export async function runGuardedAttributionFetch(params: {
   }
 
   const fetchFn = params.fetchImpl ?? fetch;
+  const query = new URLSearchParams({ stationId: params.stationId });
+  if (params.allowSyntheticInputs) {
+    query.set("allowSyntheticInputs", "true");
+  }
   try {
-    const response = await fetchFn(
-      `/api/attribution?stationId=${encodeURIComponent(params.stationId)}`,
-      { signal: params.signal },
-    );
+    const response = await fetchFn(`/api/attribution?${query.toString()}`, {
+      signal: params.signal,
+    });
     const payload = response.ok
       ? ((await response.json()) as { candidates?: AttributionCandidate[] })
       : null;

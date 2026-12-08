@@ -255,8 +255,10 @@ test("Phase 3A.4.6C: Overlay, scenario comparison, XAI, and UI components render
   // 3. XAI safely handles unavailable components
   const xaiUnavailable = generateSteriExplanation(unavailableOverview.units[0]);
   assert.equal(xaiUnavailable.overallCategory, "UNAVAILABLE");
-  assert.equal(xaiUnavailable.confidence, 0);
-  assert.ok(xaiUnavailable.contributions.some((c) => c.value === "Unavailable"));
+  assert.equal(xaiUnavailable.provenance, "UNAVAILABLE");
+  assert.equal(xaiUnavailable.overallScore, null);
+  assert.equal(xaiUnavailable.confidence, null);
+  assert.equal(xaiUnavailable.contributions.length, 0);
 
   // 4. Rendered React UI markup: no NaN, no "(Demo)" on steri_risk, no "3 Hardware"
   const unavailCardHtml = renderToStaticMarkup(

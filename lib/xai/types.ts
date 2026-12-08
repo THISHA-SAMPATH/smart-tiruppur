@@ -1,23 +1,34 @@
 // ---------------------------------------------------------------------------
-// EXPLAINABLE AI LAYER (XAI) — DOMAIN TYPES & SCHEMAS
-// Standardized reusable explanation shape for risk, attribution & predictions.
+// EXPLAINABLE RISK LAYER (XAI) — DOMAIN TYPES & SCHEMAS
+// Standardized reusable explanation shape with explicit scientific provenance.
 // ---------------------------------------------------------------------------
 
 export type FeatureDirection = "positive" | "negative";
 
-export type ExplanationType = "SHAP_AI_MODEL" | "DETERMINISTIC_RISK_FACTOR";
+export type XaiProvenanceType =
+  | "MEASURED"
+  | "MODELLED"
+  | "SIMULATED"
+  | "ESTIMATED"
+  | "UNAVAILABLE";
+
+export type ExplanationType =
+  | "DETERMINISTIC_RISK_FACTOR"
+  | "HEURISTIC_RANKING"
+  | "UNAVAILABLE";
 
 export interface FeatureContribution {
-  feature: string;                 // Human-readable feature name (e.g., "Pollution Anomaly")
-  contribution: number;            // Numeric raw contribution (e.g. +0.34)
+  feature: string;                 // Human-readable factor name
+  contribution: number;            // Numeric raw factor value
   direction: FeatureDirection;     // "positive" increases risk, "negative" reduces risk
-  value: number | string;         // Observed value (e.g., "3,450 µS/cm", "112% Draft", "Active U007")
-  normalizedContribution: number;  // Relative percentage 0–100% (e.g. 34)
+  value: number | string;          // Formatted input value or status
+  normalizedContribution: number;  // Relative percentage 0-100%
+  sourceProvenance?: XaiProvenanceType;
 }
 
 export interface ExplanationResult {
   id: string;
-  targetName: string;              // e.g., "Kasipalayam Noyyal Exit Sector"
+  targetName: string;
   targetType:
     | "pollution"
     | "water_quality"
@@ -26,18 +37,19 @@ export interface ExplanationResult {
     | "industrial_attribution"
     | "steri_risk"
     | "prediction";
+  provenance: XaiProvenanceType;
   explanationType: ExplanationType;
-  explanationTitle: string;        // e.g. "Risk Factor Contribution Breakdown" or "SHAP Feature Value Impact"
-  overallScore: number;            // 0.00 to 1.00
-  overallCategory: string;         // e.g., "CRITICAL", "HIGH", "INVESTIGATE"
-  
-  // Reusable array of contributions
+  explanationTitle: string;
+  overallScore: number | null;
+  overallCategory: string;
+  inputBasis: string;
+  methodDescription: string;
+
   contributions: FeatureContribution[];
-  
-  // Mandatory Provenance Metadata
-  calculationVersion: string;     // e.g. "STERI-XAI v1.2" or "NoyyalSense-Attribution-SHAP v2.1"
-  timestamp: string;
-  inputDataSources: string[];      // e.g. ["Hardware EC/pH Telemetry", "CGWB Piezometer Logs"]
-  confidence: number;             // 0.00 to 1.00
-  uncertaintyMargin?: number;     // e.g. ±0.04
+
+  calculationVersion: string;
+  timestamp: string | null;
+  inputDataSources: string[];
+  confidence: number | null;
+  uncertaintyMargin?: number | null;
 }

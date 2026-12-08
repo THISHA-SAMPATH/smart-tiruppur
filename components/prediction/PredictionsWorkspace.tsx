@@ -43,14 +43,20 @@ export default function PredictionsWorkspace() {
     };
   }, [horizon, targetType]);
 
-  const xaiExplanation = prediction
-    ? generateWaterQualityExplanation(
-        prediction.targetName,
-        prediction.inputs.ec || 2850,
-        prediction.inputs.ph || 6.8,
-        prediction.inputs.turbidity || 45,
-      )
-    : null;
+  const xaiExplanation =
+    prediction && targetType === "water_quality"
+      ? generateWaterQualityExplanation(
+          prediction.targetName,
+          typeof prediction.inputs.ec === "number" ? prediction.inputs.ec : null,
+          typeof prediction.inputs.ph === "number" ? prediction.inputs.ph : null,
+          typeof prediction.inputs.turbidity === "number" ? prediction.inputs.turbidity : null,
+          {
+            provenance: "SIMULATED",
+            timestamp: prediction.timestamp ?? null,
+            inputDataSources: [`Simulation scenario inputs (${prediction.modelProviderName})`],
+          },
+        )
+      : null;
 
   return (
     <div className="workspace-page">
