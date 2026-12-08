@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { calculateSteri, evaluateSteriModels, DEFAULT_STERI_WEIGHTS } from "@/lib/steri/calculator";
-import { SteriScenarioInput, SteriWeights } from "@/lib/steri/types";
+import { SteriCalculationOptions, SteriScenarioInput, SteriWeights } from "@/lib/steri/types";
 import { DatabaseUnavailableError, db } from "@/lib/db";
 import {
   apiGeneralLimiter,
@@ -200,11 +200,25 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: parsedScenario.error }, { status: 400 });
     }
 
+    const allowSyntheticParam = searchParams.get("allowSyntheticInputs");
+    const allowDemoComplaintsParam = searchParams.get("allowDemoComplaints");
+    if (allowSyntheticParam !== null && allowSyntheticParam !== "true" && allowSyntheticParam !== "false") {
+      return NextResponse.json({ error: "allowSyntheticInputs must be true or false." }, { status: 400 });
+    }
+    if (allowDemoComplaintsParam !== null && allowDemoComplaintsParam !== "true" && allowDemoComplaintsParam !== "false") {
+      return NextResponse.json({ error: "allowDemoComplaints must be true or false." }, { status: 400 });
+    }
+    const calcOptions: SteriCalculationOptions = {
+      allowSyntheticInputs: allowSyntheticParam === "true",
+      allowDemoComplaints: allowDemoComplaintsParam === "true",
+    };
+
     if (compare) {
       const comparison = evaluateSteriModels(
         customWeights,
         parsedScenario.value,
         await loadGeocodedReports(),
+        calcOptions,
       );
       return NextResponse.json(comparison);
     }
@@ -213,6 +227,7 @@ export async function GET(request: NextRequest) {
       customWeights,
       parsedScenario.value,
       await loadGeocodedReports(),
+      calcOptions,
     );
     return NextResponse.json(overview);
   } catch (error) {
@@ -256,14 +271,31 @@ export async function POST(request: NextRequest) {
     if (payload.compare !== undefined && typeof payload.compare !== "boolean") {
       return NextResponse.json({ error: "compare must be a boolean." }, { status: 400 });
     }
+    if (
+      payload.allowSyntheticInputs !== undefined &&
+      typeof payload.allowSyntheticInputs !== "boolean"
+    ) {
+      return NextResponse.json({ error: "allowSyntheticInputs must be a boolean." }, { status: 400 });
+    }
+    if (
+      payload.allowDemoComplaints !== undefined &&
+      typeof payload.allowDemoComplaints !== "boolean"
+    ) {
+      return NextResponse.json({ error: "allowDemoComplaints must be a boolean." }, { status: 400 });
+    }
 
     const compare = payload.compare === true;
+    const calcOptions: SteriCalculationOptions = {
+      allowSyntheticInputs: payload.allowSyntheticInputs === true,
+      allowDemoComplaints: payload.allowDemoComplaints === true,
+    };
 
     if (compare) {
       const comparison = evaluateSteriModels(
         parsedWeights.value,
         parsedScenario.value,
         await loadGeocodedReports(),
+        calcOptions,
       );
       return NextResponse.json(comparison);
     }
@@ -272,6 +304,7 @@ export async function POST(request: NextRequest) {
       parsedWeights.value,
       parsedScenario.value,
       await loadGeocodedReports(),
+      calcOptions,
     );
     return NextResponse.json(overview);
   } catch (error) {

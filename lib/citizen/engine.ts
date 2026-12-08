@@ -125,21 +125,33 @@ export const DEMO_GEOSPATIAL_COMPLAINTS: GeoComplaint[] = [
   },
 ];
 
+export interface DetectComplaintHotspotsOptions {
+  allowDemoData?: boolean;
+}
+
 /**
  * Detects spatial complaint clusters and builds environmental risk hotspots.
+ * Never silently falls back to synthetic demo complaints unless allowDemoData is explicitly true.
  */
 export function detectComplaintHotspots(
-  complaints: GeoComplaint[] = DEMO_GEOSPATIAL_COMPLAINTS,
-  radiusMeters: number = 500
+  complaints?: GeoComplaint[],
+  radiusMeters: number = 500,
+  options: DetectComplaintHotspotsOptions = {}
 ): ComplaintHotspot[] {
+  const sourceComplaints =
+    complaints !== undefined
+      ? complaints
+      : options.allowDemoData === true
+        ? DEMO_GEOSPATIAL_COMPLAINTS
+        : [];
   const hotspots: ComplaintHotspot[] = [];
   const visited = new Set<string>();
 
-  complaints.forEach((cmp) => {
+  sourceComplaints.forEach((cmp) => {
     if (visited.has(cmp.id)) return;
 
     // Find nearby complaints within radiusMeters
-    const cluster = complaints.filter((other) => {
+    const cluster = sourceComplaints.filter((other) => {
       const dist = calculateDistanceMeters(cmp.latitude, cmp.longitude, other.latitude, other.longitude);
       return dist <= radiusMeters;
     });

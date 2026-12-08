@@ -2,7 +2,16 @@ import { FLOOD_SCENARIOS, runFloodAnalysisPipeline } from "@/lib/flood/engine";
 import { detectComplaintHotspots, calculateDistanceMeters } from "@/lib/citizen/engine";
 import { ENVIRONMENTAL_SENSOR_REGISTRY } from "@/lib/digital-twin/sensors";
 import { INDUSTRIAL_OUTFALLS, INDUSTRIAL_UNITS_GEO } from "@/lib/digital-twin/industrial";
-import { BuildingExposureIndicator, SpatialMetrics, SteriComponentProvenance, SteriComponentScores, SteriScenarioInput } from "./types";
+import {
+  BuildingExposureIndicator,
+  ComplaintInputSource,
+  ObservedSensorReading,
+  SpatialMetrics,
+  SteriCalculationOptions,
+  SteriComponentProvenance,
+  SteriComponentScores,
+  SteriScenarioInput,
+} from "./types";
 
 export const WATER_QUALITY_ASSUMPTIONS = {
   ecBaselineUsCm: 1500,
@@ -57,9 +66,45 @@ export const STERI_SECTORS: SteriSectorDefinition[] = [
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 const sectorRadiusMeters = (areaKm2: number) => Math.sqrt(areaKm2 / Math.PI) * 1000;
 
-function nearestSensor(sector: SteriSectorDefinition) {
-  return ENVIRONMENTAL_SENSOR_REGISTRY.reduce((nearest, sensor) =>
-    calculateDistanceMeters(sector.lat, sector.lon, sensor.lat, sensor.lon) < calculateDistanceMeters(sector.lat, sector.lon, nearest.lat, nearest.lon) ? sensor : nearest
+interface ValidatedObservedSensor {
+  sensor_id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  ph: number;
+  ec: number;
+  turbidity: number;
+  flow: number;
+  confidence: number | null;
+}
+
+function getValidatedObservedSensors(raw?: ObservedSensorReading[]): ValidatedObservedSensor[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (s): s is ValidatedObservedSensor =>
+      Boolean(s) &&
+      Number.isFinite(s.lat) &&
+      Number.isFinite(s.lon) &&
+      typeof s.ph === "number" &&
+      Number.isFinite(s.ph) &&
+      typeof s.ec === "number" &&
+      Number.isFinite(s.ec) &&
+      typeof s.turbidity === "number" &&
+      Number.isFinite(s.turbidity) &&
+      typeof s.flow === "number" &&
+      Number.isFinite(s.flow),
+  );
+}
+
+function nearestFromList<T extends { lat: number; lon: number }>(
+  sector: SteriSectorDefinition,
+  sensors: T[],
+): T {
+  return sensors.reduce((nearest, sensor) =>
+    calculateDistanceMeters(sector.lat, sector.lon, sensor.lat, sensor.lon) <
+    calculateDistanceMeters(sector.lat, sector.lon, nearest.lat, nearest.lon)
+      ? sensor
+      : nearest,
   );
 }
 
@@ -88,52 +133,195 @@ function buildingExposure(sector: SteriSectorDefinition): BuildingExposureIndica
   };
 }
 
-export function calculateDynamicSectorInputs(sector: SteriSectorDefinition, scenarioInput?: SteriScenarioInput, realComplaintPoints?: SteriComplaintPoint[]) {
+export function calculateDynamicSectorInputs(
+  sector: SteriSectorDefinition,
+  scenarioInput?: SteriScenarioInput,
+  realComplaintPoints?: SteriComplaintPoint[],
+  options: SteriCalculationOptions = {},
+) {
   const scenario = resolveDynamicScenario(scenarioInput);
-  const sensor = nearestSensor(sector);
+  const allowSynthetic = options.allowSyntheticInputs === true;
+  const allowDemoComplaints = options.allowDemoComplaints === true;
+  const observedSensors = getValidatedObservedSensors(options.observedSensors);
+  const hasObservedSensors = observedSensors.length > 0;
   const loadMultiplier = Math.max(0, 1 + scenario.industrialLoadPctChange / 100);
   const pollutionMultiplier = Math.max(0, 1 + scenario.pollutionLoadPctChange / 100);
-  const maxSourceStrength = Math.max(...INDUSTRIAL_OUTFALLS.map((outfall) => outfall.flow_rate * outfall.concentration));
-  const sourceInfluence = INDUSTRIAL_OUTFALLS.reduce((total, outfall) => {
-    const sourceStrength = (outfall.flow_rate * outfall.concentration) / maxSourceStrength;
-    const sensorDistance = calculateDistanceMeters(sensor.lat, sensor.lon, outfall.lat, outfall.lon);
-    return total + sourceStrength * Math.exp(-sensorDistance / 8000);
-  }, 0);
-  const pollution = clamp(sourceInfluence * loadMultiplier * pollutionMultiplier);
-  const ec = clamp((sensor.ec - WATER_QUALITY_ASSUMPTIONS.ecBaselineUsCm) / (WATER_QUALITY_ASSUMPTIONS.ecHighRiskUsCm - WATER_QUALITY_ASSUMPTIONS.ecBaselineUsCm));
-  const ph = clamp(Math.abs(sensor.ph - WATER_QUALITY_ASSUMPTIONS.neutralPh) / WATER_QUALITY_ASSUMPTIONS.phDeviationAtFullRisk);
-  const turbidity = clamp(sensor.turbidity / WATER_QUALITY_ASSUMPTIONS.turbidityAtFullRisk);
-  const lowFlow = clamp((WATER_QUALITY_ASSUMPTIONS.lowFlowReference - sensor.flow) / WATER_QUALITY_ASSUMPTIONS.lowFlowReference);
-  const waterQuality = Number((0.45 * ec + 0.2 * ph + 0.2 * turbidity + 0.15 * lowFlow).toFixed(3));
+  const radius = sectorRadiusMeters(sector.areaKm2);
+
+  // 1. Water Quality & Pollution (fail closed unless verified observedSensors exist or synthetic opt-in is explicitly enabled)
+  const activeStation = hasObservedSensors
+    ? nearestFromList(sector, observedSensors)
+    : allowSynthetic
+      ? nearestFromList(sector, ENVIRONMENTAL_SENSOR_REGISTRY)
+      : null;
+
+  let waterQuality: number | null = null;
+  let waterQualityProv: SteriComponentProvenance;
+  if (hasObservedSensors && activeStation) {
+    const ec = clamp((activeStation.ec - WATER_QUALITY_ASSUMPTIONS.ecBaselineUsCm) / (WATER_QUALITY_ASSUMPTIONS.ecHighRiskUsCm - WATER_QUALITY_ASSUMPTIONS.ecBaselineUsCm));
+    const ph = clamp(Math.abs(activeStation.ph - WATER_QUALITY_ASSUMPTIONS.neutralPh) / WATER_QUALITY_ASSUMPTIONS.phDeviationAtFullRisk);
+    const turbidity = clamp(activeStation.turbidity / WATER_QUALITY_ASSUMPTIONS.turbidityAtFullRisk);
+    const lowFlow = clamp((WATER_QUALITY_ASSUMPTIONS.lowFlowReference - activeStation.flow) / WATER_QUALITY_ASSUMPTIONS.lowFlowReference);
+    waterQuality = Number((0.45 * ec + 0.2 * ph + 0.2 * turbidity + 0.15 * lowFlow).toFixed(3));
+    waterQualityProv = {
+      sourceType: "MEASURED",
+      sourceDescription: `Measured water-quality risk from verified ${activeStation.name} observations (pH, EC, turbidity, flow).`,
+      assumptions: [`EC ${WATER_QUALITY_ASSUMPTIONS.ecBaselineUsCm}–${WATER_QUALITY_ASSUMPTIONS.ecHighRiskUsCm} µS/cm; pH deviation ${WATER_QUALITY_ASSUMPTIONS.phDeviationAtFullRisk}; turbidity ${WATER_QUALITY_ASSUMPTIONS.turbidityAtFullRisk}; low-flow reference ${WATER_QUALITY_ASSUMPTIONS.lowFlowReference}.`],
+    };
+  } else if (allowSynthetic && activeStation) {
+    const ec = clamp((activeStation.ec - WATER_QUALITY_ASSUMPTIONS.ecBaselineUsCm) / (WATER_QUALITY_ASSUMPTIONS.ecHighRiskUsCm - WATER_QUALITY_ASSUMPTIONS.ecBaselineUsCm));
+    const ph = clamp(Math.abs(activeStation.ph - WATER_QUALITY_ASSUMPTIONS.neutralPh) / WATER_QUALITY_ASSUMPTIONS.phDeviationAtFullRisk);
+    const turbidity = clamp(activeStation.turbidity / WATER_QUALITY_ASSUMPTIONS.turbidityAtFullRisk);
+    const lowFlow = clamp((WATER_QUALITY_ASSUMPTIONS.lowFlowReference - activeStation.flow) / WATER_QUALITY_ASSUMPTIONS.lowFlowReference);
+    waterQuality = Number((0.45 * ec + 0.2 * ph + 0.2 * turbidity + 0.15 * lowFlow).toFixed(3));
+    waterQualityProv = {
+      sourceType: "SIMULATED",
+      sourceDescription: `Simulated water-quality demonstration input from synthetic ${activeStation.name} registry values (explicit scenario/demo opt-in; not observed telemetry).`,
+      assumptions: [`EC ${WATER_QUALITY_ASSUMPTIONS.ecBaselineUsCm}–${WATER_QUALITY_ASSUMPTIONS.ecHighRiskUsCm} µS/cm; pH deviation ${WATER_QUALITY_ASSUMPTIONS.phDeviationAtFullRisk}; turbidity ${WATER_QUALITY_ASSUMPTIONS.turbidityAtFullRisk}; low-flow reference ${WATER_QUALITY_ASSUMPTIONS.lowFlowReference}.`, "Uses synthetic demonstration sensor constants, not physical station measurements."],
+      fallback: "Explicit synthetic demonstration sensor registry association.",
+    };
+  } else {
+    waterQualityProv = {
+      sourceType: "UNAVAILABLE",
+      sourceDescription: "Unavailable — no verified TNPCB water-quality measurements supplied (TNPCB station metadata contains null parameters; synthetic sensor registry is isolated).",
+      assumptions: ["Fail-closed: synthetic ENVIRONMENTAL_SENSOR_REGISTRY values are excluded unless explicit demonstration/scenario opt-in is enabled."],
+      fallback: "Component returned as UNAVAILABLE (null).",
+    };
+  }
+
+  let pollution: number | null = null;
+  let pollutionProv: SteriComponentProvenance;
+  let industrialPressure: number | null = null;
+  let industrialProv: SteriComponentProvenance;
+  let industrialUnitCount: number | null = null;
+
+  if (allowSynthetic && activeStation) {
+    const maxSourceStrength = Math.max(...INDUSTRIAL_OUTFALLS.map((outfall) => outfall.flow_rate * outfall.concentration));
+    const sourceInfluence = INDUSTRIAL_OUTFALLS.reduce((total, outfall) => {
+      const sourceStrength = (outfall.flow_rate * outfall.concentration) / maxSourceStrength;
+      const sensorDistance = calculateDistanceMeters(activeStation.lat, activeStation.lon, outfall.lat, outfall.lon);
+      return total + sourceStrength * Math.exp(-sensorDistance / 8000);
+    }, 0);
+    pollution = clamp(sourceInfluence * loadMultiplier * pollutionMultiplier);
+    pollutionProv = {
+      sourceType: "SIMULATED",
+      sourceDescription: "Relative simulated outfall source influence aggregated at associated demonstration sensor (explicit scenario/demo opt-in).",
+      scenario: `Industrial ${scenario.industrialLoadPctChange >= 0 ? "+" : ""}${scenario.industrialLoadPctChange}%, pollution ${scenario.pollutionLoadPctChange >= 0 ? "+" : ""}${scenario.pollutionLoadPctChange}%`,
+      assumptions: ["Synthetic outfall strength = simulated flow × synthetic dye indicator.", "Distance-decay is a relative demonstration proxy, not calibrated effluent dispersion."],
+      fallback: "Explicit synthetic demonstration opt-in using synthetic outfalls.",
+    };
+
+    const nearbyUnits = INDUSTRIAL_UNITS_GEO.map((unit) => ({ unit, distance: calculateDistanceMeters(sector.lat, sector.lon, unit.lat, unit.lon) }));
+    const industrialRaw = nearbyUnits.reduce((total, item) => total + (item.distance <= radius ? 1 : Math.exp(-(item.distance - radius) / 5000) * 0.25) * (item.unit.flow / 210), 0) * loadMultiplier;
+    const allIndustrialRaw = STERI_SECTORS.map((other) => {
+      const otherRadius = sectorRadiusMeters(other.areaKm2);
+      return INDUSTRIAL_UNITS_GEO.reduce((total, unit) => {
+        const distance = calculateDistanceMeters(other.lat, other.lon, unit.lat, unit.lon);
+        return total + (distance <= otherRadius ? 1 : Math.exp(-(distance - otherRadius) / 5000) * 0.25) * (unit.flow / 210);
+      }, 0);
+    });
+    industrialPressure = clamp(industrialRaw / Math.max(...allIndustrialRaw, 1));
+    industrialUnitCount = nearbyUnits.filter((item) => item.distance <= radius).length;
+    industrialProv = {
+      sourceType: "SIMULATED",
+      sourceDescription: "Relative simulated industrial pressure from the 12 synthetic demo units, flow proxies, and sector proximity (explicit scenario/demo opt-in).",
+      scenario: `Industrial load ${scenario.industrialLoadPctChange >= 0 ? "+" : ""}${scenario.industrialLoadPctChange}%`,
+      assumptions: ["Sector footprint is an equivalent-area circle.", "Unit flow is a simulated demonstration strength, not an official factory registry or OCEMS record."],
+    };
+  } else {
+    pollutionProv = {
+      sourceType: "UNAVAILABLE",
+      sourceDescription: "Unavailable — observed effluent discharge measurements and routed telemetry are unavailable (synthetic outfalls require explicit demonstration opt-in).",
+      assumptions: ["Fail-closed: synthetic INDUSTRIAL_OUTFALLS are isolated unless allowSyntheticInputs is explicitly enabled."],
+      fallback: "Component returned as UNAVAILABLE (null).",
+    };
+    industrialProv = {
+      sourceType: "UNAVAILABLE",
+      sourceDescription: "Unavailable — official facility loading and OCEMS compliance measurements are unavailable (synthetic 12 demo units require explicit demonstration opt-in).",
+      assumptions: ["Fail-closed: synthetic INDUSTRIAL_UNITS_GEO are isolated unless allowSyntheticInputs is explicitly enabled."],
+      fallback: "Component returned as UNAVAILABLE (null).",
+    };
+  }
+
+  // 2. Flood & Groundwater (non-sensor components)
   const floodZone = runFloodAnalysisPipeline(scenario.floodPreset).affectedZones.find((zone) => zone.zoneId === sector.id);
   const flood = clamp((floodZone?.floodRiskScore || 0) * Math.max(0, 1 + scenario.rainfallPctChange / 100));
   const adjustedStage = sector.groundwaterStagePct * Math.max(0, 1 + scenario.groundwaterExtractionPctChange / 100);
   const groundwater = groundwaterCategoryScore[categoryFromStage(adjustedStage)];
-  const radius = sectorRadiusMeters(sector.areaKm2);
-  const nearbyUnits = INDUSTRIAL_UNITS_GEO.map((unit) => ({ unit, distance: calculateDistanceMeters(sector.lat, sector.lon, unit.lat, unit.lon) }));
-  const industrialRaw = nearbyUnits.reduce((total, item) => total + (item.distance <= radius ? 1 : Math.exp(-(item.distance - radius) / 5000) * 0.25) * (item.unit.flow / 210), 0) * loadMultiplier;
-  const allIndustrialRaw = STERI_SECTORS.map((other) => {
-    const otherRadius = sectorRadiusMeters(other.areaKm2);
-    return INDUSTRIAL_UNITS_GEO.reduce((total, unit) => {
-      const distance = calculateDistanceMeters(other.lat, other.lon, unit.lat, unit.lon);
-      return total + (distance <= otherRadius ? 1 : Math.exp(-(distance - otherRadius) / 5000) * 0.25) * (unit.flow / 210);
-    }, 0);
-  });
-  const industrialPressure = clamp(industrialRaw / Math.max(...allIndustrialRaw, 1));
-  const complaintPoints = realComplaintPoints?.length ? realComplaintPoints : detectComplaintHotspots().flatMap((hotspot) => hotspot.complaints);
-  const complaintSource = realComplaintPoints?.length ? "Persisted geocoded citizen reports" : "Seeded geocoded citizen-complaint hotspot dataset";
-  const complaintCount = complaintPoints.filter((complaint) => calculateDistanceMeters(sector.lat, sector.lon, complaint.latitude, complaint.longitude) <= radius).length;
-  const allComplaintCounts = STERI_SECTORS.map((other) => complaintPoints.filter((complaint) => calculateDistanceMeters(other.lat, other.lon, complaint.latitude, complaint.longitude) <= sectorRadiusMeters(other.areaKm2)).length);
-  const complaintIntensity = clamp(complaintCount / Math.max(...allComplaintCounts, 1));
+
+  // 3. Complaint Intensity (never silently falls back to DEMO_GEOSPATIAL_COMPLAINTS when realComplaintPoints is empty)
+  const hasRealComplaints = Array.isArray(realComplaintPoints) && realComplaintPoints.length > 0;
+  let complaintIntensity: number | null = null;
+  let complaintCount: number | null = null;
+  let complaintInputSource: ComplaintInputSource = "UNAVAILABLE";
+  let complaintProv: SteriComponentProvenance;
+
+  if (hasRealComplaints) {
+    const complaintPoints = realComplaintPoints;
+    complaintCount = complaintPoints.filter((complaint) => calculateDistanceMeters(sector.lat, sector.lon, complaint.latitude, complaint.longitude) <= radius).length;
+    const allComplaintCounts = STERI_SECTORS.map((other) => complaintPoints.filter((complaint) => calculateDistanceMeters(other.lat, other.lon, complaint.latitude, complaint.longitude) <= sectorRadiusMeters(other.areaKm2)).length);
+    complaintIntensity = clamp(complaintCount / Math.max(...allComplaintCounts, 1));
+    complaintInputSource = "PERSISTED_REPORTS";
+    complaintProv = {
+      sourceType: "DERIVED",
+      sourceDescription: "Persisted geocoded citizen reports aggregated within the sector analysis footprint.",
+      assumptions: ["Sector footprint is an equivalent-area circle."],
+    };
+  } else if (allowDemoComplaints) {
+    const demoPoints = detectComplaintHotspots(undefined, 500, { allowDemoData: true }).flatMap((hotspot) => hotspot.complaints);
+    complaintCount = demoPoints.filter((complaint) => calculateDistanceMeters(sector.lat, sector.lon, complaint.latitude, complaint.longitude) <= radius).length;
+    const allComplaintCounts = STERI_SECTORS.map((other) => demoPoints.filter((complaint) => calculateDistanceMeters(other.lat, other.lon, complaint.latitude, complaint.longitude) <= sectorRadiusMeters(other.areaKm2)).length);
+    complaintIntensity = clamp(complaintCount / Math.max(...allComplaintCounts, 1));
+    complaintInputSource = "DEMO_HOTSPOTS";
+    complaintProv = {
+      sourceType: "SIMULATED",
+      sourceDescription: "Seeded demonstration complaint hotspots aggregated within the sector analysis footprint (explicit demo opt-in; not real citizen reports).",
+      assumptions: ["Sector footprint is an equivalent-area circle.", "Uses DEMO_GEOSPATIAL_COMPLAINTS rather than verified persisted grievances."],
+      fallback: "Explicit demonstration complaint dataset opt-in.",
+    };
+  } else {
+    complaintProv = {
+      sourceType: "UNAVAILABLE",
+      sourceDescription: "Unavailable — no persisted geocoded citizen complaints supplied; synthetic DEMO_GEOSPATIAL_COMPLAINTS fallback is disabled.",
+      assumptions: ["Empty real complaint data never silently triggers demo complaint scoring."],
+      fallback: "Component returned as UNAVAILABLE (null).",
+    };
+  }
+
   const componentScores: SteriComponentScores = { pollution, waterQuality, flood, groundwater, industrialPressure, complaintIntensity };
   const componentProvenance: Record<keyof SteriComponentScores, SteriComponentProvenance> = {
-    pollution: { sourceType: "SIMULATED", sourceDescription: "Relative simulated source influence aggregated at the nearest simulated sensor.", scenario: `Industrial ${scenario.industrialLoadPctChange >= 0 ? "+" : ""}${scenario.industrialLoadPctChange}%, pollution ${scenario.pollutionLoadPctChange >= 0 ? "+" : ""}${scenario.pollutionLoadPctChange}%`, assumptions: ["Synthetic outfall strength = simulated flow × synthetic dye indicator.", "Distance-decay is a visual/model input, not calibrated dispersion."], fallback: "Nearest simulated sensor is used because sector-to-river sensor routing is not available to the server calculator." },
-    waterQuality: { sourceType: "SIMULATED", sourceDescription: `Modelled water-quality risk from ${sensor.name} pH, EC, turbidity, and flow.`, assumptions: [`EC ${WATER_QUALITY_ASSUMPTIONS.ecBaselineUsCm}–${WATER_QUALITY_ASSUMPTIONS.ecHighRiskUsCm} µS/cm; pH deviation ${WATER_QUALITY_ASSUMPTIONS.phDeviationAtFullRisk}; turbidity ${WATER_QUALITY_ASSUMPTIONS.turbidityAtFullRisk}; low-flow reference ${WATER_QUALITY_ASSUMPTIONS.lowFlowReference}.`, "All thresholds are configurable model assumptions, not regulatory standards."], fallback: "Nearest simulated sensor association." },
+    pollution: pollutionProv,
+    waterQuality: waterQualityProv,
     flood: { sourceType: "MODELLED", sourceDescription: "Modelled flood-engine sector score from static estimated sector elevation, slope, and river-distance parameters (no raster DEM sampled).", scenario: `${scenario.floodPreset}: ${FLOOD_SCENARIOS[scenario.floodPreset].description}`, assumptions: ["Rainfall percentage scales the modelled sector flood score.", "Underlying flood-engine elevation, slope, and river-distance inputs are predefined estimated constants, not raster DEM measurements."], fallback: floodZone ? undefined : "No matching flood-engine zone; uses 0." },
     groundwater: { sourceType: "DERIVED", sourceDescription: "Existing groundwater assessment category mapping represented by sector baseline stage metadata.", scenario: `Extraction ${scenario.groundwaterExtractionPctChange >= 0 ? "+" : ""}${scenario.groundwaterExtractionPctChange}%`, assumptions: ["Safe=0.20, Semi Critical=0.45, Critical=0.70, Over Exploited=0.90.", "The local calculator does not fetch new groundwater observations." ] },
-    industrialPressure: { sourceType: "SIMULATED", sourceDescription: "Relative simulated industrial pressure from the 12 simulated units, source flow proxy, and sector proximity.", scenario: `Industrial load ${scenario.industrialLoadPctChange >= 0 ? "+" : ""}${scenario.industrialLoadPctChange}%`, assumptions: ["Sector footprint is an equivalent-area circle.", "Unit flow is a simulated relative strength, not a facility record." ] },
-    complaintIntensity: { sourceType: realComplaintPoints?.length ? "DERIVED" : "SIMULATED", sourceDescription: `${complaintSource} aggregated within the sector analysis footprint.`, assumptions: ["Sector footprint is an equivalent-area circle."], fallback: realComplaintPoints?.length ? undefined : "Seeded/simulated complaints are used when geocoded submitted reports are unavailable." },
+    industrialPressure: industrialProv,
+    complaintIntensity: complaintProv,
   };
-  const metrics: SpatialMetrics = { activeSensors: 1, industrialUnits: nearbyUnits.filter((item) => item.distance <= radius).length, groundwaterStagePct: Number(adjustedStage.toFixed(1)), recentComplaints: complaintCount, noyyalProximityMeters: Math.round(calculateDistanceMeters(sector.lat, sector.lon, sensor.lat, sensor.lon)), elevationMetersASL: sector.elevationMetersASL };
-  return { componentScores, componentProvenance, metrics, buildingExposure: buildingExposure(sector), confidence: sensor.confidence };
+
+  const metrics: SpatialMetrics = {
+    activeSensors: hasObservedSensors ? observedSensors.length : allowSynthetic ? 1 : 0,
+    industrialUnits: industrialUnitCount,
+    groundwaterStagePct: Number(adjustedStage.toFixed(1)),
+    recentComplaints: complaintCount,
+    noyyalProximityMeters: activeStation ? Math.round(calculateDistanceMeters(sector.lat, sector.lon, activeStation.lat, activeStation.lon)) : null,
+    elevationMetersASL: sector.elevationMetersASL,
+  };
+
+  // Never fabricate numeric confidence from synthetic sensor constants; only pass validated observed confidence if present.
+  const observedConfidence =
+    hasObservedSensors && !allowSynthetic && typeof activeStation?.confidence === "number" && Number.isFinite(activeStation.confidence)
+      ? activeStation.confidence
+      : null;
+
+  return {
+    componentScores,
+    componentProvenance,
+    metrics,
+    buildingExposure: buildingExposure(sector),
+    confidence: observedConfidence,
+    hasSyntheticInputs: allowSynthetic || complaintInputSource === "DEMO_HOTSPOTS",
+    hasMeasuredSensorInputs: hasObservedSensors,
+    hasObservedComplaints: hasRealComplaints,
+    complaintInputSource,
+  };
 }

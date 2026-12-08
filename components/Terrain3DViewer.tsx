@@ -141,26 +141,35 @@ export interface SelectedNodeInfo {
   riskCategory?: string;
   dominantFactorLabel?: string;
   componentScores?: {
-    pollution: number;
-    waterQuality: number;
+    pollution: number | null;
+    waterQuality: number | null;
     flood: number;
     groundwater: number;
-    industrialPressure: number;
-    complaintIntensity: number;
+    industrialPressure: number | null;
+    complaintIntensity: number | null;
   };
   provenance?: {
     realDataSources: string[];
+    openDataMetadataSources?: string[];
     simulatedDataSources: string[];
     derivedDataSources: string[];
     historicalDataSources: string[];
   };
+  outputProvenance?: "MODELLED" | "UNAVAILABLE";
+  inputBasis?: string;
+  hasSyntheticInputs?: boolean;
+  hasMeasuredSensorInputs?: boolean;
+  componentProvenance?: Record<
+    "pollution" | "waterQuality" | "flood" | "groundwater" | "industrialPressure" | "complaintIntensity",
+    { sourceType: string; sourceDescription: string }
+  >;
   recommendation?: string;
   timestamp?: string;
   scenario?: SteriCityOverview["scenario"];
-  baselineSteriScore?: number;
-  scenarioDelta?: number;
+  baselineSteriScore?: number | null;
+  scenarioDelta?: number | null;
   buildingCount?: number;
-  industrialUnitCount?: number;
+  industrialUnitCount?: number | null;
   simulatedSensorAssociations?: number;
   isSimulated?: boolean;
   raw?: any;
@@ -188,135 +197,6 @@ interface Terrain3DViewerProps {
   onSelectNode: (node: SelectedNodeInfo | null) => void;
   onExitTrace?: () => void;
 }
-
-/* Retired static fixture. Dynamic sectors are created via buildSteriRiskOverlay below.
-  {
-    id: "angeripalayam",
-    name: "Angeripalayam Fabric Processing Sector",
-    lat: 11.1420,
-    lon: 77.3310,
-    steriScore: 0.74,
-    riskCategory: "VERY HIGH",
-    symbol: "▲",
-    color: 0xea580c,
-    dominantFactorLabel: "Industrial Unit Cluster Density",
-    componentScores: { pollution: 0.88, waterQuality: 0.76, flood: 0.35, groundwater: 0.72, industrialPressure: 0.92, complaintIntensity: 0.80 },
-    confidence: 0.89,
-    timestamp: new Date().toISOString(),
-    provenance: {
-      realDataSources: ["TNPCB Telemetry Station 001", "Municipal Effluent Logs"],
-      simulatedDataSources: ["Chemical Plume Dispersion Engine"],
-      derivedDataSources: ["Bayesian Unit 007 Anomaly Attribution (87%)"],
-      historicalDataSources: ["TNPCB 2024 Industrial Registry"],
-    },
-    recommendation: "Deploy targeted TNPCB mobile inspection team to Angeripalayam and mandate real-time OCEMS telemetry audit.",
-  },
-  {
-    id: "kasipalayam",
-    name: "Kasipalayam Noyyal Urban Exit Sector",
-    lat: 11.1190,
-    lon: 77.3950,
-    steriScore: 0.82,
-    riskCategory: "CRITICAL",
-    symbol: "!",
-    color: 0xdc2626,
-    dominantFactorLabel: "Noyyal Water Quality Degradation",
-    componentScores: { pollution: 0.82, waterQuality: 0.90, flood: 0.78, groundwater: 0.85, industrialPressure: 0.75, complaintIntensity: 0.72 },
-    confidence: 0.92,
-    timestamp: new Date().toISOString(),
-    provenance: {
-      realDataSources: ["Kasipalayam Bridge Hardware Sensor (Live pH/EC/Turbidity)"],
-      simulatedDataSources: ["Noyyal Downstream Hydrodynamic Model"],
-      derivedDataSources: ["Water Quality Index (WQI) Derivation"],
-      historicalDataSources: ["CGWB 2023 Groundwater Baseline"],
-    },
-    recommendation: "Trigger automated river aeration & emergency discharge regulation along Noyyal channel near Kasipalayam.",
-  },
-  {
-    id: "firka_south",
-    name: "Tiruppur South FIRKA",
-    lat: 11.0820,
-    lon: 77.3550,
-    steriScore: 0.63,
-    riskCategory: "VERY HIGH",
-    symbol: "▲",
-    color: 0xea580c,
-    dominantFactorLabel: "Groundwater Depletion Stress",
-    componentScores: { pollution: 0.48, waterQuality: 0.55, flood: 0.40, groundwater: 0.94, industrialPressure: 0.70, complaintIntensity: 0.65 },
-    confidence: 0.94,
-    timestamp: new Date().toISOString(),
-    provenance: {
-      realDataSources: ["CGWB State Piezometer Network (8 Piezometers)"],
-      simulatedDataSources: ["GEC-2015 Recharge/Extraction Simulator"],
-      derivedDataSources: ["FIRKA Groundwater Stress Derivation"],
-      historicalDataSources: ["CGWB 2023 Official Dynamic Assessment"],
-    },
-    recommendation: "Restrict commercial deep borewell extraction and mandate rainwater harvesting injection wells across Tiruppur South.",
-  },
-  {
-    id: "firka_north",
-    name: "Tiruppur North FIRKA",
-    lat: 11.1320,
-    lon: 77.3450,
-    steriScore: 0.58,
-    riskCategory: "HIGH",
-    symbol: "▲",
-    color: 0xd97706,
-    dominantFactorLabel: "Industrial Unit Cluster Density",
-    componentScores: { pollution: 0.65, waterQuality: 0.60, flood: 0.25, groundwater: 0.81, industrialPressure: 0.84, complaintIntensity: 0.58 },
-    confidence: 0.90,
-    timestamp: new Date().toISOString(),
-    provenance: {
-      realDataSources: ["North Tiruppur Piezometer Station"],
-      simulatedDataSources: ["Urban Runoff Simulation"],
-      derivedDataSources: ["Spatial Kriging Interpolation"],
-      historicalDataSources: ["State Groundwater Department Records"],
-    },
-    recommendation: "Audit CETP hydraulic capacity and enforce zero-liquid-discharge (ZLD) compliance caps for textile units in Tiruppur North.",
-  },
-  {
-    id: "arulpuram",
-    name: "Arulpuram CETP Dyeing Hub",
-    lat: 11.0835,
-    lon: 77.3210,
-    steriScore: 0.52,
-    riskCategory: "HIGH",
-    symbol: "▲",
-    color: 0xd97706,
-    dominantFactorLabel: "Industrial Unit Cluster Density",
-    componentScores: { pollution: 0.52, waterQuality: 0.45, flood: 0.30, groundwater: 0.68, industrialPressure: 0.88, complaintIntensity: 0.40 },
-    confidence: 0.95,
-    timestamp: new Date().toISOString(),
-    provenance: {
-      realDataSources: ["CETP Online Continuous Effluent Monitoring (OCEMS)", "DPP Green Ledger SHA-256"],
-      simulatedDataSources: ["CETP Hydraulic Load Model"],
-      derivedDataSources: ["DPP Compliance Audit Derivation"],
-      historicalDataSources: ["TNPCB ZLD Certification Database"],
-    },
-    recommendation: "Maintain continuous environmental monitoring and routine GIS telemetry surveillance in Arulpuram.",
-  },
-  {
-    id: "mangalam",
-    name: "Mangalam Noyyal Upstream Sector",
-    lat: 11.1065,
-    lon: 77.2600,
-    steriScore: 0.28,
-    riskCategory: "MODERATE",
-    symbol: "●",
-    color: 0xca8a04,
-    dominantFactorLabel: "Monsoon Inundation & Drainage Risk",
-    componentScores: { pollution: 0.15, waterQuality: 0.22, flood: 0.50, groundwater: 0.45, industrialPressure: 0.18, complaintIntensity: 0.12 },
-    confidence: 0.96,
-    timestamp: new Date().toISOString(),
-    provenance: {
-      realDataSources: ["Mangalam Bridge Telemetry Station (Station 001)"],
-      simulatedDataSources: ["Upstream River Discharge Simulator"],
-      derivedDataSources: ["Baseline Water Quality Standard"],
-      historicalDataSources: ["Public Works Dept (PWD) Hydrological Survey"],
-    },
-    recommendation: "Clear municipal stormwater drainage choke points and activate monsoon inundation warning sensors in Mangalam.",
-  },
-*/
 
 export default function Terrain3DViewer({
   lighting,
@@ -1267,9 +1147,14 @@ export default function Terrain3DViewer({
             riskCategory: uData.data.riskCategory,
             dominantFactorLabel: uData.data.dominantFactorLabel,
             componentScores: uData.data.componentScores,
+            componentProvenance: uData.data.componentProvenance,
             confidence: uData.data.confidence,
             timestamp: uData.data.timestamp,
             provenance: uData.data.provenance,
+            outputProvenance: uData.data.outputProvenance,
+            inputBasis: uData.data.inputBasis,
+            hasSyntheticInputs: uData.data.hasSyntheticInputs,
+            hasMeasuredSensorInputs: uData.data.hasMeasuredSensorInputs,
             recommendation: uData.data.recommendation,
             scenario: uData.data.scenario,
             baselineSteriScore: uData.data.baselineSteriScore,
@@ -1277,7 +1162,6 @@ export default function Terrain3DViewer({
             buildingCount: uData.data.buildingCount,
             industrialUnitCount: uData.data.industrialUnitCount,
             simulatedSensorAssociations: uData.data.simulatedSensorAssociations,
-            isSimulated: uData.data.isSimulated,
             raw: uData.data,
           });
         } else if (uData.type === "road") {
@@ -1500,8 +1384,11 @@ export default function Terrain3DViewer({
             }
           } else if (uData.type === "steri_risk") {
             name = uData.data.name;
-            value = `STERI Score: ${uData.data.steriScore?.toFixed(3)} (${uData.data.riskCategory})`;
-            badgeType = "MODELLED";
+            value =
+              typeof uData.data.steriScore === "number"
+                ? `STERI Score: ${uData.data.steriScore.toFixed(3)} (${uData.data.riskCategory}${uData.data.hasSyntheticInputs ? " · Synth. Inputs" : ""})`
+                : `STERI Score: Unavailable`;
+            badgeType = uData.data.outputProvenance === "UNAVAILABLE" ? "HISTORICAL" : "MODELLED";
           } else if (uData.type === "groundwater") {
             const firka = resolveFirkaHitByFaceIndex(hit.object, hit.faceIndex, hit.instanceId);
             if (firka) {

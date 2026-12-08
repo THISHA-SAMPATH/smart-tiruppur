@@ -80,7 +80,7 @@ export default function SteriSpatialRiskLayer({ onSelectUnit }: SteriSpatialRisk
             <Tooltip sticky direction="top">
               <div style={{ fontFamily: "sans-serif", fontSize: "12px", fontWeight: 600 }}>
                 <span style={{ color: colors.stroke, marginRight: "4px" }}>{symbol}</span>
-                {unit.name}: <strong>{unit.riskCategory} RISK</strong> ({unit.steriScore.toFixed(3)})
+                {unit.name}: <strong>{unit.riskCategory} RISK</strong> ({typeof unit.steriScore === "number" ? unit.steriScore.toFixed(3) : "Unavailable"})
               </div>
             </Tooltip>
 
@@ -124,7 +124,7 @@ export default function SteriSpatialRiskLayer({ onSelectUnit }: SteriSpatialRisk
                       STERI Score
                     </span>
                     <div style={{ fontSize: "20px", fontWeight: 800, color: colors.stroke, fontFamily: "monospace" }}>
-                      {unit.steriScore.toFixed(3)} <span style={{ fontSize: "11px", color: "#94a3b8" }}>/ 1.0</span>
+                      {typeof unit.steriScore === "number" ? unit.steriScore.toFixed(3) : "Unavailable"} {typeof unit.steriScore === "number" && <span style={{ fontSize: "11px", color: "#94a3b8" }}>/ 1.0</span>}
                     </div>
                   </div>
 
@@ -146,11 +146,11 @@ export default function SteriSpatialRiskLayer({ onSelectUnit }: SteriSpatialRisk
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px" }}>
                     <div style={{ background: "#f1f5f9", padding: "3px 6px", borderRadius: "3px", display: "flex", justifyContent: "space-between" }}>
                       <span style={{ color: "#475569" }}>Pollution:</span>
-                      <strong style={{ fontFamily: "monospace" }}>{(unit.componentScores.pollution * 100).toFixed(0)}%</strong>
+                      <strong style={{ fontFamily: "monospace" }}>{typeof unit.componentScores.pollution === "number" ? `${(unit.componentScores.pollution * 100).toFixed(0)}%` : "Unavailable"}</strong>
                     </div>
                     <div style={{ background: "#f1f5f9", padding: "3px 6px", borderRadius: "3px", display: "flex", justifyContent: "space-between" }}>
                       <span style={{ color: "#475569" }}>Water Quality:</span>
-                      <strong style={{ fontFamily: "monospace" }}>{(unit.componentScores.waterQuality * 100).toFixed(0)}%</strong>
+                      <strong style={{ fontFamily: "monospace" }}>{typeof unit.componentScores.waterQuality === "number" ? `${(unit.componentScores.waterQuality * 100).toFixed(0)}%` : "Unavailable"}</strong>
                     </div>
                     <div style={{ background: "#f1f5f9", padding: "3px 6px", borderRadius: "3px", display: "flex", justifyContent: "space-between" }}>
                       <span style={{ color: "#475569" }}>Flood Risk:</span>
@@ -162,20 +162,20 @@ export default function SteriSpatialRiskLayer({ onSelectUnit }: SteriSpatialRisk
                     </div>
                     <div style={{ background: "#f1f5f9", padding: "3px 6px", borderRadius: "3px", display: "flex", justifyContent: "space-between" }}>
                       <span style={{ color: "#475569" }}>Industrial Load:</span>
-                      <strong style={{ fontFamily: "monospace" }}>{(unit.componentScores.industrialPressure * 100).toFixed(0)}%</strong>
+                      <strong style={{ fontFamily: "monospace" }}>{typeof unit.componentScores.industrialPressure === "number" ? `${(unit.componentScores.industrialPressure * 100).toFixed(0)}%` : "Unavailable"}</strong>
                     </div>
                     <div style={{ background: "#f1f5f9", padding: "3px 6px", borderRadius: "3px", display: "flex", justifyContent: "space-between" }}>
                       <span style={{ color: "#475569" }}>Complaints:</span>
-                      <strong style={{ fontFamily: "monospace" }}>{(unit.componentScores.complaintIntensity * 100).toFixed(0)}%</strong>
+                      <strong style={{ fontFamily: "monospace" }}>{typeof unit.componentScores.complaintIntensity === "number" ? `${(unit.componentScores.complaintIntensity * 100).toFixed(0)}%` : "Unavailable"}</strong>
                     </div>
                   </div>
                 </div>
 
                 {/* Metadata & Provenance */}
                 <div style={{ fontSize: "10px", color: "#64748b", borderTop: "1px solid #e2e8f0", paddingTop: "6px", marginBottom: "8px" }}>
-                  <div><strong>Model Confidence:</strong> {(unit.confidence * 100).toFixed(0)}% Confidence</div>
+                  <div><strong>Validation Status:</strong> {typeof unit.confidence === "number" ? `${(unit.confidence * 100).toFixed(0)}% Observed Confidence` : unit.outputProvenance === "UNAVAILABLE" ? "Unavailable (No Telemetry)" : "Unvalidated (Synthetic/Estimated)"}</div>
                   <div><strong>Last Updated:</strong> {new Date(unit.timestamp).toLocaleTimeString()}</div>
-                  <div><strong>Data Provenance:</strong> {unit.provenance.realDataSources.length} Hardware · {unit.provenance.simulatedDataSources.length} Models</div>
+                  <div><strong>Data Provenance:</strong> {unit.provenance.realDataSources.length} Observed Sources · {unit.provenance.simulatedDataSources.length} Simulated Inputs</div>
                 </div>
 
                 {/* Risk Methodology Expandable Details */}
@@ -190,7 +190,9 @@ export default function SteriSpatialRiskLayer({ onSelectUnit }: SteriSpatialRisk
                     STERI = wp*Pollution + ww*WaterQuality + wf*Flood + wg*Groundwater + wi*Industry + wc*Complaints
                   </div>
                   <p style={{ margin: 0, fontSize: "9.5px", color: "#64748b" }}>
-                    Integrates hardware IoT telemetry, hydrodynamic flood simulations, Bayesian source attribution, and CGWB piezometer baselines.
+                    {unit.outputProvenance === "UNAVAILABLE"
+                      ? "Measurement-backed components fail closed when observed telemetry is unavailable."
+                      : "Synthesizes modelled flood screening, CGWB FIRKA baselines, and explicit synthetic/reported inputs. Not a validated hydraulic forecast."}
                   </p>
                 </details>
               </div>

@@ -92,6 +92,7 @@ export default function Terrain3DPage() {
   const [steriUnavailable, setSteriUnavailable] = useState(false);
   const steriRequestSeqRef = useRef<number>(0);
   const steriBaselineStateRef = useRef<SteriBaselineState>(createSteriBaselineState());
+  const steriScenarioBaselineStateRef = useRef<SteriBaselineState>(createSteriBaselineState());
   const lastManualRunNonceRef = useRef<number>(0);
   const groundwaterRequestSeqRef = useRef<number>(0);
   const [compareWithBaseline, setCompareWithBaseline] = useState(false);
@@ -153,6 +154,7 @@ export default function Terrain3DPage() {
       dischargeLoadPct: dischargeLoad,
       groundwaterDraftPct: groundwaterDraft,
     });
+    const useSyntheticScenarioInputs = mode === "SCENARIO";
 
     const postSteri = async (
       body: { scenario: ReturnType<typeof buildSteriScenarioPayload> },
@@ -161,7 +163,11 @@ export default function Terrain3DPage() {
       const response = await fetch("/api/steri", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(
+          useSyntheticScenarioInputs
+            ? { ...body, allowSyntheticInputs: true, allowDemoComplaints: true }
+            : body,
+        ),
         signal,
       });
       if (!response.ok) throw new Error(`STERI API request failed (${response.status})`);
@@ -185,11 +191,15 @@ export default function Terrain3DPage() {
           groundwaterDraftPct: 100,
         });
 
+        const activeBaselineState = useSyntheticScenarioInputs
+          ? steriScenarioBaselineStateRef.current
+          : steriBaselineStateRef.current;
+
         const { current, baseline } = await executeSteriFetch({
           mode,
           scenarioPayload: scenario,
           baselinePayload,
-          baselineState: steriBaselineStateRef.current,
+          baselineState: activeBaselineState,
           signal: controller.signal,
           postSteri,
         });
@@ -489,18 +499,22 @@ export default function Terrain3DPage() {
           <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
             <span style={{ color: "#64748b" }}>STERI</span>
             <strong style={{ color: "#0f172a" }}>
-              {steriOverview?.citywideScore !== undefined ? steriOverview.citywideScore.toFixed(3) : steriUnavailable ? "Unavailable" : "Loading..."}
+              {typeof steriOverview?.citywideScore === "number"
+                ? `${steriOverview.citywideScore.toFixed(3)}${steriOverview.hasSyntheticInputs ? " (Synth.)" : ""}`
+                : steriOverview?.outputProvenance === "UNAVAILABLE" || steriUnavailable
+                  ? "Unavailable"
+                  : "Loading..."}
             </strong>
-            <SourceBadge type="MODELLED" />
+            <SourceBadge type={steriOverview?.outputProvenance === "MODELLED" ? "MODELLED" : "HISTORICAL"} />
           </div>
           <span style={{ color: "#cbd5e1" }}>·</span>
           <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-            <strong style={{ color: "#b91c1c" }}>
-              {steriOverview?.units
+            <strong style={{ color: steriOverview?.outputProvenance === "MODELLED" ? "#b91c1c" : "#475569" }}>
+              {steriOverview?.units && steriOverview.outputProvenance === "MODELLED"
                 ? `${steriOverview.units.filter((u) => u.riskCategory === "HIGH" || u.riskCategory === "VERY HIGH" || u.riskCategory === "CRITICAL").length}/${steriOverview.units.length} modelled high-risk`
                 : "Risk sectors unavailable"}
             </strong>
-            <SourceBadge type="MODELLED" />
+            <SourceBadge type={steriOverview?.outputProvenance === "MODELLED" ? "MODELLED" : "HISTORICAL"} />
           </div>
           <span style={{ color: "#cbd5e1" }}>·</span>
           <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>

@@ -14,7 +14,7 @@ export default function SteriInspectorModal({ unit, onClose }: SteriInspectorMod
   if (!unit) return null;
 
   const badge = getRiskBadgeStyle(unit.riskCategory);
-  const scorePct = Math.round(unit.steriScore * 100);
+  const scorePct = typeof unit.steriScore === "number" ? Math.round(unit.steriScore * 100) : 0;
 
   return (
     <div
@@ -100,9 +100,11 @@ export default function SteriInspectorModal({ unit, onClose }: SteriInspectorMod
             <span className="small muted">STERI Spatial Score</span>
             <div style={{ display: "flex", alignItems: "baseline", gap: "6px", marginTop: "2px" }}>
               <span className="mono" style={{ fontSize: "28px", fontWeight: 800, color: badge.color }}>
-                {unit.steriScore.toFixed(3)}
+                {typeof unit.steriScore === "number" ? unit.steriScore.toFixed(3) : "Unavailable"}
               </span>
-              <span className="small muted">/ 1.000</span>
+              {typeof unit.steriScore === "number" && (
+                <span className="small muted">/ 1.000</span>
+              )}
             </div>
             <div
               style={{
@@ -130,15 +132,21 @@ export default function SteriInspectorModal({ unit, onClose }: SteriInspectorMod
               {unit.dominantFactorLabel}
             </strong>
             <span className="small muted" style={{ fontSize: "11px" }}>
-              Sub-Score: {(unit.componentScores[unit.dominantFactor] * 100).toFixed(0)}/100
+              {unit.dominantFactor && typeof unit.componentScores[unit.dominantFactor] === "number"
+                ? `Sub-Score: ${(unit.componentScores[unit.dominantFactor]! * 100).toFixed(0)}/100`
+                : "Sub-Score: Unavailable"}
             </span>
           </div>
 
           <div>
-            <span className="small muted">Model Confidence & Timestamp</span>
+            <span className="small muted">Validation Status &amp; Timestamp</span>
             <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "4px" }}>
               <span className="badge badge-normal" style={{ fontSize: "11px" }}>
-                {(unit.confidence * 100).toFixed(0)}% Confidence
+                {typeof unit.confidence === "number"
+                  ? `${(unit.confidence * 100).toFixed(0)}% Observed Confidence`
+                  : unit.outputProvenance === "UNAVAILABLE"
+                    ? "Unavailable (No Telemetry)"
+                    : "Unvalidated (Synthetic/Estimated)"}
               </span>
             </div>
             <span className="small muted mono" style={{ fontSize: "10px", display: "block", marginTop: "4px" }}>
@@ -173,12 +181,15 @@ export default function SteriInspectorModal({ unit, onClose }: SteriInspectorMod
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
             {(Object.keys(unit.componentScores) as Array<keyof typeof unit.componentScores>).map((key) => {
               const score = unit.componentScores[key];
-              const pct = Math.round(score * 100);
+              const pct = typeof score === "number" ? Math.round(score * 100) : 0;
               const isDominant = key === unit.dominantFactor;
-              let barColor = "#0284c7";
-              if (score >= 0.8) barColor = "#dc2626";
-              else if (score >= 0.6) barColor = "#d97706";
-              else if (score < 0.3) barColor = "#16a34a";
+              let barColor = "#64748b";
+              if (typeof score === "number") {
+                barColor = "#0284c7";
+                if (score >= 0.8) barColor = "#dc2626";
+                else if (score >= 0.6) barColor = "#d97706";
+                else if (score < 0.3) barColor = "#16a34a";
+              }
 
               return (
                 <div
@@ -195,7 +206,9 @@ export default function SteriInspectorModal({ unit, onClose }: SteriInspectorMod
                       {COMPONENT_LABELS[key]} {isDominant && "★"}
                     </span>
                     <span className="mono" style={{ fontWeight: 700, color: barColor }}>
-                      {score.toFixed(2)} · {classifyRiskCategory(score)}
+                      {typeof score === "number"
+                        ? `${score.toFixed(2)} · ${classifyRiskCategory(score)}`
+                        : "Unavailable · UNAVAILABLE"}
                     </span>
                   </div>
                   <div
@@ -239,13 +252,31 @@ export default function SteriInspectorModal({ unit, onClose }: SteriInspectorMod
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", fontSize: "12px" }}>
             <div style={{ padding: "10px", background: "rgba(22, 163, 74, 0.05)", borderRadius: "var(--radius-sm)", border: "1px solid rgba(22, 163, 74, 0.2)" }}>
               <span style={{ color: "#16a34a", fontWeight: 700, display: "block", marginBottom: "4px" }}>
-                OBSERVED / OPEN DATA
+                VERIFIED MEASUREMENTS / REPORTS
               </span>
-              <ul style={{ margin: 0, paddingLeft: "16px", color: "var(--color-slate-text)" }}>
-                {unit.provenance.realDataSources.map((src, i) => (
-                  <li key={i}>{src}</li>
-                ))}
-              </ul>
+              {unit.provenance.realDataSources.length > 0 ? (
+                <ul style={{ margin: 0, paddingLeft: "16px", color: "var(--color-slate-text)" }}>
+                  {unit.provenance.realDataSources.map((src, i) => (
+                    <li key={i}>{src}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="small muted" style={{ margin: 0 }}>
+                  None supplied (TNPCB JSON supplies location metadata only; zero measured pollutant parameters).
+                </p>
+              )}
+              {unit.provenance.openDataMetadataSources && unit.provenance.openDataMetadataSources.length > 0 && (
+                <>
+                  <span style={{ color: "#0284c7", fontWeight: 700, display: "block", marginTop: "8px", marginBottom: "4px" }}>
+                    OPEN DATA METADATA (NON-MEASUREMENT)
+                  </span>
+                  <ul style={{ margin: 0, paddingLeft: "16px", color: "var(--color-slate-text)" }}>
+                    {unit.provenance.openDataMetadataSources.map((src, i) => (
+                      <li key={i}>{src}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </div>
 
             <div style={{ padding: "10px", background: "rgba(2, 132, 199, 0.05)", borderRadius: "var(--radius-sm)", border: "1px solid rgba(2, 132, 199, 0.2)" }}>

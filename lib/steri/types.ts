@@ -3,7 +3,7 @@
 // Research-oriented spatial environmental risk scoring engine for Tiruppur.
 // ---------------------------------------------------------------------------
 
-export type RiskCategory = "LOW" | "MODERATE" | "HIGH" | "VERY HIGH" | "CRITICAL";
+export type RiskCategory = "LOW" | "MODERATE" | "HIGH" | "VERY HIGH" | "CRITICAL" | "UNAVAILABLE";
 
 export interface SteriWeights {
   pollution: number;          // wp (default 0.20) - Effluent anomalies & chemical risk
@@ -15,16 +15,17 @@ export interface SteriWeights {
 }
 
 export interface SteriComponentScores {
-  pollution: number;          // Normalized 0.0 - 1.0
-  waterQuality: number;       // Normalized 0.0 - 1.0
-  flood: number;              // Normalized 0.0 - 1.0
-  groundwater: number;        // Normalized 0.0 - 1.0
-  industrialPressure: number; // Normalized 0.0 - 1.0
-  complaintIntensity: number; // Normalized 0.0 - 1.0
+  pollution: number | null;          // Normalized 0.0 - 1.0, or null when unavailable
+  waterQuality: number | null;       // Normalized 0.0 - 1.0, or null when unavailable
+  flood: number;                     // Normalized 0.0 - 1.0 (modelled screening index)
+  groundwater: number;               // Normalized 0.0 - 1.0 (derived category index)
+  industrialPressure: number | null; // Normalized 0.0 - 1.0, or null when unavailable
+  complaintIntensity: number | null; // Normalized 0.0 - 1.0, or null when unavailable
 }
 
 export interface SpatialDataProvenance {
-  realDataSources: string[];
+  realDataSources: string[];         // Strictly verified measurements or persisted citizen reports (empty when unavailable)
+  openDataMetadataSources?: string[]; // Spatial metadata / open map layers (do not supply pollutant readings)
   simulatedDataSources: string[];
   derivedDataSources: string[];
   historicalDataSources: string[];
@@ -32,15 +33,47 @@ export interface SpatialDataProvenance {
 
 export interface SpatialMetrics {
   activeSensors: number;
-  industrialUnits: number;
+  industrialUnits: number | null;
   groundwaterStagePct: number;
-  recentComplaints: number;
-  noyyalProximityMeters: number;
+  recentComplaints: number | null;
+  noyyalProximityMeters: number | null;
   elevationMetersASL: number;
 }
 
 /** Shared provenance vocabulary used by the STERI and Digital Twin UIs. */
-export type SteriSourceType = "SIMULATED" | "DERIVED" | "OPEN_DATA" | "MODELLED";
+export type SteriSourceType =
+  | "MEASURED"
+  | "MODELLED"
+  | "SIMULATED"
+  | "ESTIMATED"
+  | "DERIVED"
+  | "OPEN_DATA"
+  | "UNAVAILABLE";
+
+export type SteriOutputProvenance = "MODELLED" | "UNAVAILABLE";
+export type SteriInputBasis = "VERIFIED_MEASUREMENTS" | "SYNTHETIC_DEMO" | "UNAVAILABLE_MEASUREMENTS";
+export type ComplaintInputSource = "PERSISTED_REPORTS" | "DEMO_HOTSPOTS" | "UNAVAILABLE";
+
+export interface ObservedSensorReading {
+  sensor_id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  ph: number | null;
+  ec: number | null;
+  turbidity: number | null;
+  flow: number | null;
+  confidence?: number | null;
+}
+
+export interface SteriCalculationOptions {
+  /** Must be explicitly true to allow synthetic ENVIRONMENTAL_SENSOR_REGISTRY / INDUSTRIAL_UNITS_GEO / INDUSTRIAL_OUTFALLS. Defaults to false. */
+  allowSyntheticInputs?: boolean;
+  /** Must be explicitly true to fall back to DEMO_GEOSPATIAL_COMPLAINTS when persisted real complaints are absent. Defaults to false. */
+  allowDemoComplaints?: boolean;
+  /** Optional observed monitoring station readings with finite measured parameters. */
+  observedSensors?: ObservedSensorReading[];
+}
 
 /** Traceable metadata for a calculated STERI component. */
 export interface SteriComponentProvenance {
@@ -77,26 +110,33 @@ export interface SpatialRiskUnit {
   areaKm2: number;
   
   // Aggregate Risk Scores
-  steriScore: number;            // Normalized 0.00 - 1.00
+  steriScore: number | null;     // Normalized 0.00 - 1.00, or null when required inputs are unavailable
   riskCategory: RiskCategory;
-  dominantFactor: keyof SteriComponentScores;
+  dominantFactor: keyof SteriComponentScores | null;
   dominantFactorLabel: string;
   recommendation: string;
-  
+
   // Component Breakdown
   componentScores: SteriComponentScores;
   componentProvenance: Record<keyof SteriComponentScores, SteriComponentProvenance>;
   buildingExposure: BuildingExposureIndicator;
-  
+
   // Provenance & Metadata
-  confidence: number;            // 0.00 - 1.00 (e.g. 0.89)
+  confidence: number | null;     // Observed validation confidence only; null when unvalidated or synthetic
+  outputProvenance?: SteriOutputProvenance;
+  inputBasis?: SteriInputBasis;
+  hasSyntheticInputs?: boolean;
+  hasMeasuredSensorInputs?: boolean;
+  hasObservedComplaints?: boolean;
+  complaintInputSource?: ComplaintInputSource;
+  unavailableComponents?: Array<keyof SteriComponentScores>;
   timestamp: string;
   provenance: SpatialDataProvenance;
   metrics: SpatialMetrics;
 }
 
 export interface SteriCityOverview {
-  citywideScore: number;
+  citywideScore: number | null;
   citywideCategory: RiskCategory;
   totalSpatialUnits: number;
   dominantCitywideFactor: string;
@@ -104,8 +144,21 @@ export interface SteriCityOverview {
   units: SpatialRiskUnit[];
   timestamp: string;
   scenario: Required<SteriScenarioInput>;
-  baselineCitywideScore: number;
-  scenarioDelta: number;
+  baselineCitywideScore: number | null;
+  scenarioDelta: number | null;
+  outputProvenance?: SteriOutputProvenance;
+  inputBasis?: SteriInputBasis;
+  allowSyntheticInputs?: boolean;
+  allowDemoComplaints?: boolean;
+  hasSyntheticInputs?: boolean;
+  hasMeasuredSensorInputs?: boolean;
+  hasObservedComplaints?: boolean;
+  unavailableComponents?: Array<keyof SteriComponentScores>;
+  complaintInputProvenance?: {
+    sourceType: "DERIVED" | "SIMULATED" | "UNAVAILABLE";
+    source: string;
+    count: number | null;
+  };
   modelInfo: {
     name: string;
     version: string;
@@ -121,7 +174,7 @@ export interface SteriModelComparison {
   comparisonMetrics: {
     maxDeltaUnitId: string;
     maxDeltaUnitName: string;
-    scoreDelta: number;
+    scoreDelta: number | null;
     explanation: string;
   };
 }

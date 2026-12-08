@@ -21,6 +21,7 @@ import {
 
 export default function SteriWorkspace() {
   const [weights, setWeights] = useState<SteriWeights>(DEFAULT_STERI_WEIGHTS);
+  const [useSyntheticDemo, setUseSyntheticDemo] = useState<boolean>(false);
   const [overview, setOverview] = useState<SteriCityOverview>(() =>
     calculateSteri(DEFAULT_STERI_WEIGHTS),
   );
@@ -43,20 +44,24 @@ export default function SteriWorkspace() {
 
   useEffect(() => {
     const controller = new AbortController();
+    const calcOptions = {
+      allowSyntheticInputs: useSyntheticDemo,
+      allowDemoComplaints: useSyntheticDemo,
+    };
     const refresh = async () => {
       setIsRefreshing(true);
       try {
         const request = {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ weights, scenario }),
+          body: JSON.stringify({ weights, scenario, ...calcOptions }),
           signal: controller.signal,
         };
         const [overviewResponse, comparisonResponse] = await Promise.all([
           fetch("/api/steri", request),
           fetch("/api/steri", {
             ...request,
-            body: JSON.stringify({ weights, scenario, compare: true }),
+            body: JSON.stringify({ weights, scenario, ...calcOptions, compare: true }),
           }),
         ]);
         if (!overviewResponse.ok || !comparisonResponse.ok) {
@@ -66,8 +71,8 @@ export default function SteriWorkspace() {
         setComparison((await comparisonResponse.json()) as SteriModelComparison);
       } catch (error) {
         if ((error as Error).name !== "AbortError") {
-          setOverview(calculateSteri(weights, scenario));
-          setComparison(evaluateSteriModels(weights, scenario));
+          setOverview(calculateSteri(weights, scenario, undefined, calcOptions));
+          setComparison(evaluateSteriModels(weights, scenario, undefined, calcOptions));
         }
       } finally {
         if (!controller.signal.aborted) setIsRefreshing(false);
@@ -75,7 +80,7 @@ export default function SteriWorkspace() {
     };
     void refresh();
     return () => controller.abort();
-  }, [weights, scenario]);
+  }, [weights, scenario, useSyntheticDemo]);
 
   const handleResetDefaults = () => {
     setWeights(DEFAULT_STERI_WEIGHTS);
@@ -133,17 +138,26 @@ export default function SteriWorkspace() {
               }}
             >
               <div>
-                <strong>Dynamic scenario inputs</strong>
+                <strong>Dynamic scenario &amp; demonstration inputs</strong>
                 <p className="small muted" style={{ margin: "4px 0 0" }}>
-                  These alter modelled components only; they are not validated forecasts.{" "}
+                  Live water-quality telemetry is unavailable; by default STERI fails closed. Enable demonstration inputs to simulate scenarios with synthetic sensors and seeded complaints (not validated forecasts).{" "}
                   {isRefreshing ? "Refreshing calculated inputs…" : ""}
                 </p>
+                <label className="small" style={{ display: "inline-flex", alignItems: "center", gap: "6px", marginTop: "8px", fontWeight: 600, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={useSyntheticDemo}
+                    onChange={(e) => setUseSyntheticDemo(e.target.checked)}
+                  />
+                  Enable synthetic demonstration sensors &amp; seeded complaints (SIMULATED)
+                </label>
               </div>
               <span className="mono small">
-                Baseline {overview.baselineCitywideScore.toFixed(3)} · Scenario{" "}
-                {overview.citywideScore.toFixed(3)} · Δ{" "}
-                {overview.scenarioDelta >= 0 ? "+" : ""}
-                {overview.scenarioDelta.toFixed(3)}
+                Baseline {typeof overview.baselineCitywideScore === "number" ? overview.baselineCitywideScore.toFixed(3) : "Unavailable"} · Scenario{" "}
+                {typeof overview.citywideScore === "number" ? overview.citywideScore.toFixed(3) : "Unavailable"} · Δ{" "}
+                {typeof overview.scenarioDelta === "number"
+                  ? `${overview.scenarioDelta >= 0 ? "+" : ""}${overview.scenarioDelta.toFixed(3)}`
+                  : "Unavailable"}
               </span>
             </div>
             <div

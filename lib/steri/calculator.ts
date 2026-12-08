@@ -1,9 +1,33 @@
-import { RiskCategory, SteriWeights, SteriComponentScores, SpatialRiskUnit, SteriCityOverview, SteriModelComparison, SteriScenarioInput } from "./types";
-import { calculateDynamicSectorInputs, DEFAULT_DYNAMIC_SCENARIO, resolveDynamicScenario, STERI_SECTORS, SteriComplaintPoint } from "./dynamic";
+import {
+  RiskCategory,
+  SteriWeights,
+  SteriComponentScores,
+  SpatialRiskUnit,
+  SteriCityOverview,
+  SteriModelComparison,
+  SteriScenarioInput,
+  SteriCalculationOptions,
+  SteriInputBasis,
+} from "./types";
+import {
+  calculateDynamicSectorInputs,
+  DEFAULT_DYNAMIC_SCENARIO,
+  resolveDynamicScenario,
+  STERI_SECTORS,
+  SteriComplaintPoint,
+} from "./dynamic";
 
-export const DEFAULT_STERI_WEIGHTS: SteriWeights = { pollution: 0.20, waterQuality: 0.20, flood: 0.15, groundwater: 0.15, industrialPressure: 0.15, complaintIntensity: 0.15 };
+export const DEFAULT_STERI_WEIGHTS: SteriWeights = {
+  pollution: 0.20,
+  waterQuality: 0.20,
+  flood: 0.15,
+  groundwater: 0.15,
+  industrialPressure: 0.15,
+  complaintIntensity: 0.15,
+};
 
-export function classifyRiskCategory(score: number): RiskCategory {
+export function classifyRiskCategory(score: number | null): RiskCategory {
+  if (score === null || !Number.isFinite(score)) return "UNAVAILABLE";
   if (score < 0.20) return "LOW";
   if (score < 0.40) return "MODERATE";
   if (score < 0.60) return "HIGH";
@@ -12,7 +36,12 @@ export function classifyRiskCategory(score: number): RiskCategory {
 }
 
 export const COMPONENT_LABELS: Record<keyof SteriComponentScores, string> = {
-  pollution: "Relative Simulated Pollution Influence", waterQuality: "Modelled Water-Quality Risk", flood: "Monsoon Inundation & Drainage Risk", groundwater: "Groundwater Depletion Stress", industrialPressure: "Relative Simulated Industrial Pressure", complaintIntensity: "Citizen Complaint Intensity",
+  pollution: "Pollution Influence",
+  waterQuality: "Water-Quality Risk",
+  flood: "Flood Screening Risk (Modelled)",
+  groundwater: "Groundwater Depletion Stress",
+  industrialPressure: "Industrial Pressure",
+  complaintIntensity: "Citizen Complaint Intensity",
 };
 
 export function normalizeWeights(weights: Partial<SteriWeights>): SteriWeights {
@@ -22,56 +51,300 @@ export function normalizeWeights(weights: Partial<SteriWeights>): SteriWeights {
   return Object.fromEntries(Object.entries(merged).map(([key, value]) => [key, Number((value / total).toFixed(4))])) as unknown as SteriWeights;
 }
 
-function recommendation(dominant: keyof SteriComponentScores, name: string): string {
+function recommendation(dominant: keyof SteriComponentScores | null, name: string): string {
+  if (!dominant) {
+    return `Verified water-quality, outfall, and complaint measurements are currently unavailable for ${name}. Acquire field telemetry or enable explicit demonstration mode to explore hypothetical scenarios.`;
+  }
   const entries: Record<keyof SteriComponentScores, string> = {
-    pollution: `Review simulated source-to-sensor influence and prioritize field verification near ${name}.`, waterQuality: `Review the modelled water-quality inputs and confirm conditions with appropriate monitoring near ${name}.`, flood: `Review drainage preparedness near ${name}; this remains a simplified terrain estimate.`, groundwater: `Review groundwater extraction conditions and the underlying assessment source for ${name}.`, industrialPressure: `Review relative simulated industrial loading and CETP capacity assumptions near ${name}.`, complaintIntensity: `Review complaint evidence and distinguish seeded/demo reports from submitted reports near ${name}.`,
+    pollution: `Review modelled source-to-sensor influence and prioritize field verification near ${name}.`,
+    waterQuality: `Review water-quality inputs and confirm conditions with field monitoring near ${name}.`,
+    flood: `Review drainage preparedness near ${name}; the flood component remains a screening model over static estimated parameters.`,
+    groundwater: `Review groundwater extraction conditions and the underlying CGWB assessment baseline for ${name}.`,
+    industrialPressure: `Review relative industrial loading and CETP capacity assumptions near ${name}.`,
+    complaintIntensity: `Review complaint evidence and verify submitted citizen reports near ${name}.`,
   };
   return entries[dominant];
 }
 
-function calculateOverview(customWeights: Partial<SteriWeights> = {}, scenarioInput: SteriScenarioInput = DEFAULT_DYNAMIC_SCENARIO, realComplaintPoints?: SteriComplaintPoint[]): SteriCityOverview {
+function calculateOverview(
+  customWeights: Partial<SteriWeights> = {},
+  scenarioInput: SteriScenarioInput = DEFAULT_DYNAMIC_SCENARIO,
+  realComplaintPoints?: SteriComplaintPoint[],
+  options: SteriCalculationOptions = {},
+): SteriCityOverview {
   const weights = normalizeWeights(customWeights);
   const scenario = resolveDynamicScenario(scenarioInput);
+  const componentKeys = Object.keys(DEFAULT_STERI_WEIGHTS) as Array<keyof SteriComponentScores>;
+
   const units: SpatialRiskUnit[] = STERI_SECTORS.map((sector) => {
-    const dynamic = calculateDynamicSectorInputs(sector, scenario, realComplaintPoints);
+    const dynamic = calculateDynamicSectorInputs(sector, scenario, realComplaintPoints, options);
     const scores = dynamic.componentScores;
-    const steriScore = Number((weights.pollution * scores.pollution + weights.waterQuality * scores.waterQuality + weights.flood * scores.flood + weights.groundwater * scores.groundwater + weights.industrialPressure * scores.industrialPressure + weights.complaintIntensity * scores.complaintIntensity).toFixed(3));
-    const dominantFactor = (Object.keys(scores) as Array<keyof SteriComponentScores>).reduce((current, key) => scores[key] * weights[key] > scores[current] * weights[current] ? key : current, "pollution");
+
+    const unavailableComponents = componentKeys.filter((k) => scores[k] === null);
+    const weightedUnavailable = componentKeys.filter((k) => weights[k] > 0 && scores[k] === null);
+
+    let steriScore: number | null = null;
+    let dominantFactor: keyof SteriComponentScores | null = null;
+    let dominantFactorLabel = "Unavailable (Required inputs missing)";
+    let outputProvenance: "MODELLED" | "UNAVAILABLE" = "UNAVAILABLE";
+
+    if (weightedUnavailable.length === 0) {
+      let weightedSum = 0;
+      for (const k of componentKeys) {
+        weightedSum += weights[k] * (scores[k] ?? 0);
+      }
+      steriScore = Number(weightedSum.toFixed(3));
+      dominantFactor = componentKeys.reduce(
+        (current, key) =>
+          (scores[key] ?? -1) * weights[key] > (scores[current] ?? -1) * weights[current]
+            ? key
+            : current,
+        componentKeys.find((k) => scores[k] !== null) ?? "flood",
+      );
+      dominantFactorLabel = COMPONENT_LABELS[dominantFactor];
+      outputProvenance = "MODELLED";
+    }
+
+    const inputBasis: SteriInputBasis = dynamic.hasSyntheticInputs
+      ? "SYNTHETIC_DEMO"
+      : dynamic.hasMeasuredSensorInputs
+        ? "VERIFIED_MEASUREMENTS"
+        : "UNAVAILABLE_MEASUREMENTS";
+
+    const realDataSources: string[] = [];
+    if (dynamic.hasMeasuredSensorInputs) {
+      realDataSources.push("Verified observed monitoring station parameters");
+    }
+    if (dynamic.hasObservedComplaints) {
+      realDataSources.push("Persisted geocoded citizen reports (excluding rejected)");
+    }
+
+    const simulatedDataSources: string[] = [];
+    if (options.allowSyntheticInputs === true && !dynamic.hasMeasuredSensorInputs) {
+      simulatedDataSources.push(
+        "Synthetic demonstration sensor constants (ENVIRONMENTAL_SENSOR_REGISTRY)",
+        "Synthetic demonstration industrial units and outfall proxies",
+      );
+    }
+    if (dynamic.complaintInputSource === "DEMO_HOTSPOTS") {
+      simulatedDataSources.push("Seeded demonstration complaint hotspots (DEMO_GEOSPATIAL_COMPLAINTS)");
+    }
+
+    const openDataMetadataSources = [
+      "public/geo/tnpcb-noyyal-stations.json (station coordinates & metadata only; zero measured readings)",
+      "public/geo/tiruppur-buildings.geojson (OSM building footprint metadata)",
+      "public/geo/tiruppur-roads.geojson (OSM/TNGIS road geometry metadata)",
+    ];
+
     return {
-      ...sector, ...dynamic, steriScore, riskCategory: classifyRiskCategory(steriScore), dominantFactor, dominantFactorLabel: COMPONENT_LABELS[dominantFactor], recommendation: recommendation(dominantFactor, sector.name), timestamp: new Date().toISOString(),
+      ...sector,
+      componentScores: scores,
+      componentProvenance: dynamic.componentProvenance,
+      metrics: dynamic.metrics,
+      buildingExposure: dynamic.buildingExposure,
+      confidence: dynamic.confidence,
+      steriScore,
+      riskCategory: classifyRiskCategory(steriScore),
+      dominantFactor,
+      dominantFactorLabel,
+      recommendation: recommendation(dominantFactor, sector.name),
+      outputProvenance,
+      inputBasis,
+      hasSyntheticInputs: dynamic.hasSyntheticInputs,
+      hasMeasuredSensorInputs: dynamic.hasMeasuredSensorInputs,
+      hasObservedComplaints: dynamic.hasObservedComplaints,
+      complaintInputSource: dynamic.complaintInputSource,
+      unavailableComponents,
+      timestamp: new Date().toISOString(),
       provenance: {
-        realDataSources: ["public/geo/tnpcb-noyyal-stations.json (station metadata only)", "public/geo/tiruppur-buildings.geojson (OSM building footprints)", "public/geo/tiruppur-roads.geojson (road geometry)"],
-        simulatedDataSources: ["Synthetic demonstration sensor network", "Simulated industrial outfalls and source influence", "Flood-engine scenario inputs"],
+        realDataSources,
+        openDataMetadataSources,
+        simulatedDataSources,
         derivedDataSources: ["Spatial normalization and sector aggregation", "OSM building-count indicator"],
-        historicalDataSources: ["CGWB FIRKA centroid reference metadata (tiruppur-firka-boundaries.geojson contains no boundary polygons)", "Groundwater category baseline represented by existing sector metadata", "Seeded/demo citizen complaint dataset"],
+        historicalDataSources: [
+          "CGWB FIRKA centroid reference metadata (tiruppur-firka-boundaries.geojson contains no boundary polygons)",
+          "Groundwater category baseline represented by existing sector metadata",
+        ],
       },
     };
   });
-  const citywideScore = Number((units.reduce((sum, unit) => sum + unit.steriScore, 0) / units.length).toFixed(3));
-  const dominantCitywideFactor = (Object.keys(DEFAULT_STERI_WEIGHTS) as Array<keyof SteriComponentScores>).reduce((current, key) => units.reduce((sum, unit) => sum + unit.componentScores[key] * weights[key], 0) > units.reduce((sum, unit) => sum + unit.componentScores[current] * weights[current], 0) ? key : current, "pollution");
+
+  const allScored = units.length > 0 && units.every((u) => typeof u.steriScore === "number" && Number.isFinite(u.steriScore));
+  const citywideScore = allScored
+    ? Number((units.reduce((sum, unit) => sum + (unit.steriScore ?? 0), 0) / units.length).toFixed(3))
+    : null;
+
+  const dominantCitywideFactor = allScored
+    ? COMPONENT_LABELS[
+        componentKeys.reduce(
+          (current, key) =>
+            units.reduce((sum, unit) => sum + (unit.componentScores[key] ?? 0) * weights[key], 0) >
+            units.reduce((sum, unit) => sum + (unit.componentScores[current] ?? 0) * weights[current], 0)
+              ? key
+              : current,
+          "flood",
+        )
+      ]
+    : "Unavailable (Verified sensor or explicit demo inputs required)";
+
+  const firstUnit = units[0];
+  const anySynthetic = units.some((u) => u.hasSyntheticInputs);
+  const anyMeasuredSensors = units.some((u) => u.hasMeasuredSensorInputs);
+  const anyRealComplaints = units.some((u) => u.hasObservedComplaints);
+  const unavailableUnion = Array.from(new Set(units.flatMap((u) => u.unavailableComponents ?? [])));
+  const overviewOutputProvenance: "MODELLED" | "UNAVAILABLE" = allScored ? "MODELLED" : "UNAVAILABLE";
+  const overviewInputBasis: SteriInputBasis = anySynthetic
+    ? "SYNTHETIC_DEMO"
+    : anyMeasuredSensors
+      ? "VERIFIED_MEASUREMENTS"
+      : "UNAVAILABLE_MEASUREMENTS";
+
+  const complaintCountTotal = anyRealComplaints
+    ? realComplaintPoints?.length ?? 0
+    : options.allowDemoComplaints === true
+      ? firstUnit?.metrics.recentComplaints ?? null
+      : null;
+
+  const complaintInputProvenance = {
+    sourceType: (anyRealComplaints
+      ? "DERIVED"
+      : options.allowDemoComplaints === true
+        ? "SIMULATED"
+        : "UNAVAILABLE") as "DERIVED" | "SIMULATED" | "UNAVAILABLE",
+    source: anyRealComplaints
+      ? "Persisted geocoded citizen reports"
+      : options.allowDemoComplaints === true
+        ? "Seeded demonstration complaint hotspots (explicit opt-in)"
+        : "Unavailable — no persisted citizen complaints supplied",
+    count: complaintCountTotal,
+  };
+
   return {
-    citywideScore, citywideCategory: classifyRiskCategory(citywideScore), totalSpatialUnits: units.length, dominantCitywideFactor: COMPONENT_LABELS[dominantCitywideFactor], weights, units, timestamp: new Date().toISOString(), scenario, baselineCitywideScore: citywideScore, scenarioDelta: 0,
-    modelInfo: { name: "Smart Tiruppur Environmental Risk Index (STERI)", version: "v1.3-Dynamic-Research", formula: "STERI_i = Σ (w_k × S_{k,i})", description: "Dynamic, scenario-aware multi-criteria decision-support model using existing simulated, derived, service-based, demo, and open-data inputs. It is not a validated environmental forecast." },
+    citywideScore,
+    citywideCategory: classifyRiskCategory(citywideScore),
+    totalSpatialUnits: units.length,
+    dominantCitywideFactor,
+    weights,
+    units,
+    timestamp: new Date().toISOString(),
+    scenario,
+    baselineCitywideScore: citywideScore,
+    scenarioDelta: allScored ? 0 : null,
+    outputProvenance: overviewOutputProvenance,
+    inputBasis: overviewInputBasis,
+    allowSyntheticInputs: options.allowSyntheticInputs === true,
+    allowDemoComplaints: options.allowDemoComplaints === true,
+    hasSyntheticInputs: anySynthetic,
+    hasMeasuredSensorInputs: anyMeasuredSensors,
+    hasObservedComplaints: anyRealComplaints,
+    unavailableComponents: unavailableUnion,
+    complaintInputProvenance,
+    modelInfo: {
+      name: "Smart Tiruppur Environmental Risk Index (STERI)",
+      version: "v1.4-Provenance-Aware",
+      formula: "STERI_i = Σ (w_k × S_{k,i})",
+      description:
+        overviewOutputProvenance === "UNAVAILABLE"
+          ? "Fail-closed: required measurement-backed inputs (sensor water quality, outfall loading, industrial compliance, and/or citizen complaints) are unavailable. Enable explicit demonstration/scenario inputs to run exploratory simulations."
+          : anySynthetic
+            ? "Modelled scenario score computed from explicit synthetic demonstration sensor/industrial inputs and estimated sector parameters. Not validated against measured field observations."
+            : "Modelled multi-criteria risk index over supplied observations and modelled screening components. Not an externally validated environmental forecast.",
+    },
   };
 }
 
-/** Calculates the existing six components from repository systems and documented model assumptions. */
-export function calculateSteri(customWeights: Partial<SteriWeights> = {}, scenarioInput: SteriScenarioInput = DEFAULT_DYNAMIC_SCENARIO, realComplaintPoints?: SteriComplaintPoint[]): SteriCityOverview {
-  const overview = calculateOverview(customWeights, scenarioInput, realComplaintPoints);
+/** Calculates STERI components; fails closed on unavailable measurements unless explicit synthetic/demo opt-in is passed. */
+export function calculateSteri(
+  customWeights: Partial<SteriWeights> = {},
+  scenarioInput: SteriScenarioInput = DEFAULT_DYNAMIC_SCENARIO,
+  realComplaintPoints?: SteriComplaintPoint[],
+  options: SteriCalculationOptions = {},
+): SteriCityOverview {
+  const overview = calculateOverview(customWeights, scenarioInput, realComplaintPoints, options);
   const isBaseline = Object.entries(overview.scenario).every(([key, value]) => value === DEFAULT_DYNAMIC_SCENARIO[key as keyof SteriScenarioInput]);
-  if (isBaseline) return overview;
-  const baseline = calculateOverview(customWeights, DEFAULT_DYNAMIC_SCENARIO, realComplaintPoints);
-  return { ...overview, baselineCitywideScore: baseline.citywideScore, scenarioDelta: Number((overview.citywideScore - baseline.citywideScore).toFixed(3)) };
+  if (isBaseline || overview.citywideScore === null) return overview;
+  const baseline = calculateOverview(customWeights, DEFAULT_DYNAMIC_SCENARIO, realComplaintPoints, options);
+  const baselineScore = baseline.citywideScore;
+  const scenarioDelta =
+    baselineScore !== null ? Number((overview.citywideScore - baselineScore).toFixed(3)) : null;
+  return { ...overview, baselineCitywideScore: baselineScore, scenarioDelta };
 }
 
-export function evaluateSteriModels(customWeights: Partial<SteriWeights> = {}, scenarioInput: SteriScenarioInput = DEFAULT_DYNAMIC_SCENARIO, realComplaintPoints?: SteriComplaintPoint[]): SteriModelComparison {
-  const steriWeighted = calculateSteri(customWeights, scenarioInput, realComplaintPoints);
+export function evaluateSteriModels(
+  customWeights: Partial<SteriWeights> = {},
+  scenarioInput: SteriScenarioInput = DEFAULT_DYNAMIC_SCENARIO,
+  realComplaintPoints?: SteriComplaintPoint[],
+  options: SteriCalculationOptions = {},
+): SteriModelComparison {
+  const steriWeighted = calculateSteri(customWeights, scenarioInput, realComplaintPoints, options);
   const equalWeights: SteriWeights = { pollution: 1 / 6, waterQuality: 1 / 6, flood: 1 / 6, groundwater: 1 / 6, industrialPressure: 1 / 6, complaintIntensity: 1 / 6 };
-  const baselineEqualWeight = calculateSteri(equalWeights, scenarioInput, realComplaintPoints);
-  const maxRiskUnits = steriWeighted.units.map((unit) => { const score = Number(Math.max(...Object.values(unit.componentScores)).toFixed(3)); return { ...unit, steriScore: score, riskCategory: classifyRiskCategory(score) }; });
-  const maxRiskScore = Number((maxRiskUnits.reduce((sum, unit) => sum + unit.steriScore, 0) / maxRiskUnits.length).toFixed(3));
-  const maxRiskConservative: SteriCityOverview = { ...steriWeighted, citywideScore: maxRiskScore, citywideCategory: classifyRiskCategory(maxRiskScore), units: maxRiskUnits, modelInfo: { name: "Conservative Max-Risk Baseline", version: "v1.0-Max", formula: "STERI_i = max_k (S_{k,i})", description: "Worst-case single-factor vulnerability evaluation." } };
-  let maxDelta = -1; let maxDeltaUnitId = ""; let maxDeltaUnitName = "";
-  steriWeighted.units.forEach((unit) => { const comparison = baselineEqualWeight.units.find((candidate) => candidate.id === unit.id); const delta = comparison ? Math.abs(unit.steriScore - comparison.steriScore) : 0; if (delta > maxDelta) { maxDelta = delta; maxDeltaUnitId = unit.id; maxDeltaUnitName = unit.name; } });
-  return { steriWeighted, baselineEqualWeight, maxRiskConservative, comparisonMetrics: { maxDeltaUnitId, maxDeltaUnitName, scoreDelta: Number(maxDelta.toFixed(3)), explanation: `The greatest weighting variance occurs in ${maxDeltaUnitName} (Δ = ${maxDelta.toFixed(3)}).` } };
+  const baselineEqualWeight = calculateSteri(equalWeights, scenarioInput, realComplaintPoints, options);
+
+  const maxRiskUnits = steriWeighted.units.map((unit) => {
+    const numericVals = Object.values(unit.componentScores).filter(
+      (v): v is number => typeof v === "number" && Number.isFinite(v),
+    );
+    const hasUnavailable = (unit.unavailableComponents?.length ?? 0) > 0;
+    const score =
+      !hasUnavailable && numericVals.length > 0 ? Number(Math.max(...numericVals).toFixed(3)) : null;
+    return {
+      ...unit,
+      steriScore: score,
+      riskCategory: classifyRiskCategory(score),
+      outputProvenance: (score !== null ? "MODELLED" : "UNAVAILABLE") as "MODELLED" | "UNAVAILABLE",
+    };
+  });
+
+  const maxAllScored = maxRiskUnits.every((u) => typeof u.steriScore === "number");
+  const maxRiskScore = maxAllScored
+    ? Number((maxRiskUnits.reduce((sum, unit) => sum + (unit.steriScore ?? 0), 0) / maxRiskUnits.length).toFixed(3))
+    : null;
+
+  const maxRiskConservative: SteriCityOverview = {
+    ...steriWeighted,
+    citywideScore: maxRiskScore,
+    citywideCategory: classifyRiskCategory(maxRiskScore),
+    units: maxRiskUnits,
+    outputProvenance: maxAllScored ? "MODELLED" : "UNAVAILABLE",
+    modelInfo: {
+      name: "Conservative Max-Risk Baseline",
+      version: "v1.1-Max",
+      formula: "STERI_i = max_k (S_{k,i})",
+      description: maxAllScored
+        ? "Worst-case single-factor vulnerability evaluation across modelled/simulated inputs."
+        : "Unavailable — required measurement-backed components are missing.",
+    },
+  };
+
+  let maxDelta = -1;
+  let maxDeltaUnitId = "";
+  let maxDeltaUnitName = "";
+  steriWeighted.units.forEach((unit) => {
+    const comparison = baselineEqualWeight.units.find((candidate) => candidate.id === unit.id);
+    if (unit.steriScore === null || comparison?.steriScore === null || comparison === undefined) {
+      return;
+    }
+    const delta = Math.abs(unit.steriScore - comparison.steriScore);
+    if (delta > maxDelta) {
+      maxDelta = delta;
+      maxDeltaUnitId = unit.id;
+      maxDeltaUnitName = unit.name;
+    }
+  });
+
+  const scoreDelta = maxDelta >= 0 ? Number(maxDelta.toFixed(3)) : null;
+  return {
+    steriWeighted,
+    baselineEqualWeight,
+    maxRiskConservative,
+    comparisonMetrics: {
+      maxDeltaUnitId,
+      maxDeltaUnitName,
+      scoreDelta,
+      explanation:
+        scoreDelta !== null
+          ? `The greatest weighting variance occurs in ${maxDeltaUnitName} (Δ = ${scoreDelta.toFixed(3)}).`
+          : "Weighting variance is unavailable while required measurement-backed components are missing.",
+    },
+  };
 }

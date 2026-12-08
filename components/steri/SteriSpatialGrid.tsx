@@ -27,7 +27,7 @@ export default function SteriSpatialGrid({ units, onSelectUnit }: SteriSpatialGr
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "16px" }}>
         {units.map((u) => {
           const badge = getRiskBadgeStyle(u.riskCategory);
-          const scorePct = Math.round(u.steriScore * 100);
+          const scorePct = typeof u.steriScore === "number" ? Math.round(u.steriScore * 100) : 0;
 
           return (
             <div
@@ -89,9 +89,11 @@ export default function SteriSpatialGrid({ units, onSelectUnit }: SteriSpatialGr
                   <span className="small muted" style={{ fontSize: "11px" }}>STERI Score</span>
                   <div style={{ display: "flex", alignItems: "baseline", gap: "4px" }}>
                     <span className="mono" style={{ fontSize: "22px", fontWeight: 800, color: badge.color }}>
-                      {u.steriScore.toFixed(3)}
+                      {typeof u.steriScore === "number" ? u.steriScore.toFixed(3) : "Unavailable"}
                     </span>
-                    <span className="small muted" style={{ fontSize: "11px" }}>/ 1.0</span>
+                    {typeof u.steriScore === "number" && (
+                      <span className="small muted" style={{ fontSize: "11px" }}>/ 1.0</span>
+                    )}
                   </div>
                 </div>
 
@@ -139,7 +141,7 @@ export default function SteriSpatialGrid({ units, onSelectUnit }: SteriSpatialGr
                         {k.substring(0, 6)}:
                       </span>
                       <span className="mono" style={{ fontWeight: 700 }}>
-                        {(val * 100).toFixed(0)}
+                        {typeof val === "number" ? (val * 100).toFixed(0) : "Unavail."}
                       </span>
                     </div>
                   );
@@ -149,7 +151,11 @@ export default function SteriSpatialGrid({ units, onSelectUnit }: SteriSpatialGr
               {/* Provenance Tag Footer */}
               <div style={{ marginTop: "12px", paddingTop: "10px", borderTop: "1px solid var(--hairline)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <span className="small muted" style={{ fontSize: "10px" }}>
-                  {(u.confidence * 100).toFixed(0)}% model-input confidence · {u.metrics.activeSensors} simulated sensor association
+                  {typeof u.confidence === "number"
+                    ? `${(u.confidence * 100).toFixed(0)}% observed confidence`
+                    : u.outputProvenance === "UNAVAILABLE"
+                      ? "Unavailable · No live telemetry"
+                      : "Unvalidated · Synthetic/Estimated inputs"}
                 </span>
                 <span className="small" style={{ fontSize: "11px", fontWeight: 700, color: "#2563eb" }}>
                   Inspect Sector 🔍
