@@ -16,6 +16,7 @@ type PrismaModule = typeof import("../lib/prisma");
 type BootstrapModule = typeof import("../lib/admin-bootstrap");
 type LoginRoute = typeof import("../app/api/auth/login/route");
 type MeRoute = typeof import("../app/api/auth/me/route");
+type RegisterRoute = typeof import("../app/api/auth/register/route");
 type AdminUsersRoute = typeof import("../app/api/admin/users/route");
 type AdminUserIdRoute = typeof import("../app/api/admin/users/[id]/route");
 type CitizenReportsRoute = typeof import("../app/api/citizen-reports/route");
@@ -36,6 +37,7 @@ let prismaMod: PrismaModule;
 let bootstrapMod: BootstrapModule;
 let loginRoute: LoginRoute;
 let meRoute: MeRoute;
+let registerRoute: RegisterRoute;
 let adminUsersRoute: AdminUsersRoute;
 let adminUserIdRoute: AdminUserIdRoute;
 let citizenReportsRoute: CitizenReportsRoute;
@@ -224,6 +226,7 @@ describe("Phase 1.1 Real PostgreSQL Integration Suite (smart-tiruppur-test)", ()
     bootstrapMod = await import("../lib/admin-bootstrap");
     loginRoute = await import("../app/api/auth/login/route");
     meRoute = await import("../app/api/auth/me/route");
+    registerRoute = await import("../app/api/auth/register/route");
     adminUsersRoute = await import("../app/api/admin/users/route");
     adminUserIdRoute = await import("../app/api/admin/users/[id]/route");
     citizenReportsRoute = await import("../app/api/citizen-reports/route");
@@ -2298,7 +2301,7 @@ describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against sm
     const postRevalVerify = await auditVerifyMod.verifyPersistedActionAuditChain({ batchSize: 100 });
     assert.equal(postRevalVerify.valid, true);
 
-    // Deactivate audited test actor accounts rather than hard-deleting them (immutable audit preservation)
+    // Clean up temporary PostgreSQL accounts created in this test
     await prismaMod.prisma.user.updateMany({
       where: { id: { in: [pgAdmin.id, pgRegulator.id] } },
       data: { active: false, tokenVersion: { increment: 1 } },
@@ -2306,5 +2309,71 @@ describe("Phase 2C.1 Persistent Actions & Tamper-Evident Audit Ledger against sm
     await prismaMod.prisma.user.deleteMany({
       where: { id: { in: [pgGroundwater.id, tempActor.id] } },
     });
+  });
+
+  it("public POST /api/auth/register persists CITIZEN account in PostgreSQL, issues verified cookie, rejects duplicates & escalation", async () => {
+    await securityMod.clearAllRateLimitersForTest();
+    const uniqueEmail = `Pg.Citizen.${RUN_TAG}@Example.Local`;
+    const normalizedEmail = uniqueEmail.toLowerCase();
+
+    const escRes = await registerRoute.POST(
+      makeNextRequest("/api/auth/register", {
+        method: "POST",
+        body: {
+          name: "Escalation Attempt",
+          email: normalizedEmail,
+          password: "PgCitizenPass!2026",
+          role: "ADMIN",
+        },
+      }),
+    );
+    assert.equal(escRes.status, 400);
+
+    const regRes = await registerRoute.POST(
+      makeNextRequest("/api/auth/register", {
+        method: "POST",
+        body: {
+          name: "PG Citizen",
+          email: `  ${uniqueEmail}  `,
+          password: "PgCitizenPass!2026",
+          confirmPassword: "PgCitizenPass!2026",
+        },
+      }),
+    );
+    assert.equal(regRes.status, 201);
+    const regBody = (await regRes.json()) as {
+      success: boolean;
+      user: { id: string; email: string; role: string };
+    };
+    assert.equal(regBody.success, true);
+    assert.equal(regBody.user.email, normalizedEmail);
+    assert.equal(regBody.user.role, "CITIZEN");
+    trackUserId(regBody.user.id);
+
+    const setCookie = regRes.headers.get("set-cookie") || "";
+    const tokenMatch = setCookie.match(new RegExp(`${authMod.SESSION_COOKIE_NAME}=([^;]+)`));
+    assert.ok(tokenMatch?.[1]);
+
+    const meRes = await meRoute.GET(
+      makeNextRequest("/api/auth/me", { token: tokenMatch[1] }),
+    );
+    assert.equal(meRes.status, 200);
+    const meJson = (await meRes.json()) as { user: { id: string; role: string } };
+    assert.equal(meJson.user.id, regBody.user.id);
+    assert.equal(meJson.user.role, "CITIZEN");
+
+    const dupRes = await registerRoute.POST(
+      makeNextRequest("/api/auth/register", {
+        method: "POST",
+        body: {
+          name: "Duplicate PG Citizen",
+          email: normalizedEmail.toUpperCase(),
+          password: "PgCitizenPass!2026",
+        },
+      }),
+    );
+    assert.equal(dupRes.status, 409);
+
+    await prismaMod.prisma.user.deleteMany({ where: { id: regBody.user.id } });
   });
 });

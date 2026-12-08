@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { expect, test } from "@playwright/test";
 import {
   E2EUserRegistry,
@@ -7,6 +8,7 @@ import {
   withIsolatedContext,
   type CreatedTestUser,
 } from "./helpers/auth";
+import { getSharedE2EPrisma } from "./helpers/safety.mjs";
 
 if (process.env.RUN_BROWSER_E2E_TESTS !== "1") {
   throw new Error(
@@ -593,6 +595,142 @@ test.describe("Phase 1.2 Milestone 2 — Authentication, Navigation & RBAC E2E",
         undefined,
         regulatorStorageState,
       );
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Phase AUTH-1 — Citizen Registration & Login UX E2E (14–16)
+  // -------------------------------------------------------------------------
+
+  test("14. Sign up link uses in-app /signup (no mailto:/Outlook), Sign In button is explicit, and links navigate cleanly", async ({
+    browser,
+  }) => {
+    await withIsolatedContext(browser, async (page) => {
+      await page.goto("/login", { waitUntil: "domcontentloaded" });
+      await expect(page.locator("#login-submit-btn")).toHaveText("Sign In");
+      await expect(page.getByText(/issued directly by platform administrators/i)).toBeVisible();
+      expect(await page.locator('a[href^="mailto:"]').count()).toBe(0);
+
+      const signUpLink = page.locator("#login-signup-link");
+      await expect(signUpLink).toHaveText("Sign up");
+      await expect(signUpLink).toHaveAttribute("href", "/signup");
+
+      await signUpLink.click();
+      await expect(page).toHaveURL(/\/signup$/);
+      await expect(page.getByRole("heading", { name: "Create Citizen Account" })).toBeVisible();
+      await expect(page.getByText(/standard Citizen account/i)).toBeVisible();
+
+      // Footer link returns cleanly to /login
+      const backToLogin = page.locator("#signup-login-link");
+      await expect(backToLogin).toHaveAttribute("href", "/login");
+      await backToLogin.click();
+      await expect(page).toHaveURL(/\/login$/);
+
+      // Home "/" revealed login card also has zero mailto: links
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: /Skip Intro/i }).click();
+      await page.waitForTimeout(300);
+      expect(await page.locator('a[href^="mailto:"]').count()).toBe(0);
+      await expect(page.locator("#login-signup-link")).toHaveAttribute("href", "/signup");
+    });
+  });
+
+  test("15. Public citizen registration creates a CITIZEN session, redirects to /citizen, and blocks privileged routes", async ({
+    browser,
+  }) => {
+    const newCitizenEmail = `E2ESignup_${Date.now()}_${crypto.randomBytes(3).toString("hex")}@e2e.smarttiruppur.local`;
+    const prisma = getSharedE2EPrisma();
+    try {
+      await withIsolatedContext(browser, async (page) => {
+        await page.goto("/signup", { waitUntil: "domcontentloaded" });
+        await page.locator("#signup-name").fill("New Civic Resident");
+        await page.locator("#signup-email").fill(newCitizenEmail);
+        await page.locator("#signup-password").fill("CivicWater#2026");
+        await page.locator("#signup-confirm-password").fill("CivicWater#2026");
+
+        const regResPromise = page.waitForResponse((r) => r.url().includes("/api/auth/register"));
+        await page.locator("#signup-submit-btn").click();
+        const regRes = await regResPromise;
+        expect(regRes.status()).toBe(201);
+
+        await page.waitForURL(/\/citizen$/, { timeout: 15_000 });
+        await expect(page.locator("h1")).toContainText("Public Environmental Overview");
+
+        const session = await getSessionStatus(page);
+        expect(session.status).toBe(200);
+        expect(session.user?.email).toBe(newCitizenEmail.toLowerCase());
+        expect(session.user?.role).toBe("CITIZEN");
+
+        // Newly registered citizen cannot access ADMIN or REGULATOR routes
+        await page.goto("/admin", { waitUntil: "domcontentloaded" });
+        await expect(page).toHaveURL(/\/citizen$/);
+        await page.goto("/regulator", { waitUntil: "domcontentloaded" });
+        await expect(page).toHaveURL(/\/citizen$/);
+
+        // Duplicate registration rejects uniformly even against existing privileged user email
+        await logoutViaUI(page, { userFirstName: "New" });
+        await page.goto("/signup", { waitUntil: "domcontentloaded" });
+        await page.locator("#signup-name").fill("Duplicate Check");
+        await page.locator("#signup-email").fill(regulatorUser.email.toUpperCase());
+        await page.locator("#signup-password").fill("CivicWater#2026");
+        await page.locator("#signup-confirm-password").fill("CivicWater#2026");
+        const dupPromise = page.waitForResponse((r) => r.url().includes("/api/auth/register"));
+        await page.locator("#signup-submit-btn").click();
+        const dupRes = await dupPromise;
+        expect(dupRes.status()).toBe(409);
+        const dupAlert = page.locator('[role="alert"]:not(#__next-route-announcer__)');
+        await expect(dupAlert).toContainText("An account with this email address already exists.");
+        await expect(dupAlert).not.toContainText(/regulator|admin|privileged/i);
+      });
+    } finally {
+      await prisma.user.deleteMany({
+        where: { email: newCitizenEmail.toLowerCase() },
+      });
+    }
+  });
+
+  test("16. Signup rejects password mismatch & escalation API calls, and Login handles non-JSON errors safely", async ({
+    browser,
+  }) => {
+    await withIsolatedContext(browser, async (page) => {
+      await page.goto("/signup", { waitUntil: "domcontentloaded" });
+      await page.locator("#signup-name").fill("Mismatch User");
+      await page.locator("#signup-email").fill("mismatch@e2e.smarttiruppur.local");
+      await page.locator("#signup-password").fill("ValidPass123!");
+      await page.locator("#signup-confirm-password").fill("DifferentPass123!");
+      await page.locator("#signup-submit-btn").click();
+      await expect(page.locator('[role="alert"]:not(#__next-route-announcer__)')).toContainText("Passwords do not match.");
+
+      // Direct API escalation attempt must be rejected with 400
+      const escalationStatus = await page.evaluate(async () => {
+        const res = await fetch("/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: "Esc Attacker",
+            email: "esc.attacker@e2e.smarttiruppur.local",
+            password: "ValidPass123!",
+            role: "ADMIN",
+          }),
+        });
+        return res.status;
+      });
+      expect(escalationStatus).toBe(400);
+
+      // Non-JSON proxy/gateway response on login displays actionable error cleanly
+      await page.goto("/login", { waitUntil: "domcontentloaded" });
+      await page.route("**/api/auth/login", async (route) => {
+        await route.fulfill({
+          status: 502,
+          contentType: "text/html",
+          body: "<html><body>Bad Gateway</body></html>",
+        });
+      });
+      await page.locator("#login-email").fill(citizenUser.email);
+      await page.locator("#login-password").fill(citizenUser.password);
+      await page.locator("#login-submit-btn").click();
+      await expect(page.locator('[role="alert"]:not(#__next-route-announcer__)')).toContainText(/temporarily unavailable \(502\)/i);
+      await page.unroute("**/api/auth/login");
     });
   });
 });

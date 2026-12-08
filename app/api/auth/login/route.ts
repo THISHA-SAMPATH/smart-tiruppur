@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { DatabaseUnavailableError, db } from "@/lib/db";
 import { comparePassword } from "@/lib/password";
-import { AuthConfigError, createSessionToken, SESSION_COOKIE_NAME } from "@/lib/auth";
+import {
+  AuthConfigError,
+  createAuthenticatedSession,
+  SESSION_COOKIE_NAME,
+} from "@/lib/auth";
 import {
   applyRateLimit,
   databaseUnavailableResponse,
@@ -105,32 +109,14 @@ export async function POST(request: Request) {
       loginGlobalEmailFailureLimiter.resetKey(globalEmailKey),
     ]);
 
-    const userPayload = {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-      industryUnitId: user.industryUnitId,
-      organization: user.organization,
-    };
-
-    const token = await createSessionToken({
-      ...userPayload,
-      tokenVersion: typeof user.tokenVersion === "number" ? user.tokenVersion : 0,
-    });
+    const { token, userPayload, cookieOptions } = await createAuthenticatedSession(user);
 
     const response = NextResponse.json({
       success: true,
       user: userPayload,
     });
 
-    response.cookies.set(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24 * 7,
-    });
+    response.cookies.set(SESSION_COOKIE_NAME, token, cookieOptions);
 
     return response;
   } catch (error) {

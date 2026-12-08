@@ -25,6 +25,7 @@ export async function middleware(request: NextRequest) {
   // Authoritative session redirect for /login is handled in app/login/page.tsx.
   if (
     pathname === "/login" ||
+    pathname === "/signup" ||
     pathname === "/about" ||
     pathname === "/map" ||
     pathname === "/" ||
