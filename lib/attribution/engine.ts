@@ -1,8 +1,10 @@
 import { INDUSTRIAL_OUTFALLS, INDUSTRIAL_UNITS_GEO } from "@/lib/digital-twin/industrial";
 import { ENVIRONMENTAL_SENSOR_REGISTRY } from "@/lib/digital-twin/sensors";
+import type { CanonicalOutputProvenance, CanonicalProvenance } from "@/lib/provenance/types";
+import { buildCanonicalProvenance, normalizeOutputProvenance } from "@/lib/provenance/adapters";
 
 export type RiverPoint = [number, number]; // longitude, latitude
-export type AttributionProvenance = "MEASURED" | "MODELLED" | "SIMULATED" | "ESTIMATED" | "UNAVAILABLE";
+export type AttributionProvenance = CanonicalOutputProvenance;
 
 export interface RiverSegment {
   id: string;
@@ -37,7 +39,16 @@ export interface AttributionStationInput {
   lat: number;
   lon: number;
   measurementsAvailable?: boolean;
-  sourceType?: AttributionProvenance;
+  sourceType?: AttributionProvenance | string;
+  authority?: string | null;
+  license?: string | null;
+}
+
+export interface AttributionSourceRecord {
+  name: string;
+  authority: string | null;
+  license: string | null;
+  hasTelemetryReadings: boolean;
 }
 
 export interface UpstreamRankingResponse {
@@ -47,6 +58,8 @@ export interface UpstreamRankingResponse {
   method: string;
   observedAt: string | null;
   candidates: Candidate[];
+  sourceAttribution: AttributionSourceRecord[];
+  canonicalProvenance: CanonicalProvenance;
 }
 
 export interface RankUpstreamSourcesOptions {
@@ -132,7 +145,9 @@ export function rankUpstreamSources(
     : null;
 
   const activeStation =
-    providedStation && providedStation.measurementsAvailable === true
+    providedStation &&
+    providedStation.measurementsAvailable === true &&
+    normalizeOutputProvenance(providedStation.sourceType ?? "MEASURED") !== "SIMULATED"
       ? providedStation
       : allowSynthetic
         ? providedStation ?? syntheticStation
@@ -145,7 +160,16 @@ export function rankUpstreamSources(
   const normalizedObservedMs = parseOptionalTimestampMs(observedAt);
   const normalizedObservedAt =
     normalizedObservedMs !== null ? new Date(normalizedObservedMs).toISOString() : null;
-  const provenance: AttributionProvenance = allowSynthetic ? "SIMULATED" : "MODELLED";
+  const stationHasMeasuredTelemetry =
+    providedStation?.measurementsAvailable === true && !allowSynthetic;
+  const provenance: AttributionProvenance = stationHasMeasuredTelemetry
+    ? "MODELLED"
+    : allowSynthetic
+      ? "SIMULATED"
+      : "UNAVAILABLE";
+  if (provenance === "UNAVAILABLE") {
+    return [];
+  }
   const stationSnap = nearest([activeStation.lon, activeStation.lat], graph);
   const maxLoadProduct = Math.max(
     ...INDUSTRIAL_OUTFALLS.map((item) => item.flow_rate * item.concentration),
@@ -209,34 +233,106 @@ export function evaluateUpstreamInspectionPriority(
   options: RankUpstreamSourcesOptions = {},
 ): UpstreamRankingResponse {
   const allowSynthetic = options.allowSyntheticInputs === true;
-  const stationHasMeasurements = options.station?.measurementsAvailable === true;
+  const providedStation = options.station ?? null;
+  const stationHasMeasurements =
+    providedStation?.measurementsAvailable === true &&
+    normalizeOutputProvenance(providedStation.sourceType ?? "MEASURED") !== "SIMULATED";
   const normalizedObservedMs = parseOptionalTimestampMs(observedAt);
   const normalizedObservedAt =
     normalizedObservedMs !== null ? new Date(normalizedObservedMs).toISOString() : null;
 
+  const osmRiverSource: AttributionSourceRecord = {
+    name: "OpenStreetMap Noyyal River LineString geometry",
+    authority: "OpenStreetMap contributors",
+    license: "ODbL (Open Database License)",
+    hasTelemetryReadings: false,
+  };
+  const stationSource: AttributionSourceRecord | null = providedStation
+    ? {
+        name: providedStation.name,
+        authority: providedStation.authority ?? null,
+        license: providedStation.license ?? null,
+        hasTelemetryReadings: stationHasMeasurements,
+      }
+    : null;
+  const sourceAttribution = [
+    ...(graph.length > 0 ? [osmRiverSource] : []),
+    ...(stationSource ? [stationSource] : []),
+  ];
+  const method =
+    "Heuristic river-snap distance & relative outfall-load screening (proximity does not establish causality)";
+
   if (!graph.length || (!stationHasMeasurements && !allowSynthetic)) {
+    const unavailableReason = !graph.length
+      ? "River network geometry unavailable."
+      : "No verified monitoring station observations supplied (station metadata and open-data geometry alone do not establish telemetry); synthetic candidate ranking requires explicit demonstration opt-in.";
     return {
       status: "UNAVAILABLE",
       provenance: "UNAVAILABLE",
-      inputBasis: !graph.length
-        ? "River network geometry unavailable."
-        : "No verified monitoring station observations supplied; synthetic candidate ranking requires explicit demonstration opt-in.",
-      method: "Heuristic river-snap distance & relative outfall-load screening (proximity does not establish causality)",
+      inputBasis: unavailableReason,
+      method,
       observedAt: normalizedObservedAt,
       candidates: [],
+      sourceAttribution,
+      canonicalProvenance: buildCanonicalProvenance({
+        outputProvenance: "UNAVAILABLE",
+        inputProvenance: graph.length > 0 ? "OPEN_DATA_GEOMETRY" : "UNAVAILABLE",
+        measurementAvailability: providedStation ? "METADATA_ONLY" : "UNAVAILABLE",
+        sources: sourceAttribution.map((s) => ({
+          name: s.name,
+          authority: s.authority,
+          observedAt: s.hasTelemetryReadings ? normalizedObservedAt : null,
+          hasTelemetryReadings: s.hasTelemetryReadings,
+          caveats: s.license ? [`License: ${s.license}`] : [],
+        })),
+        methodology: {
+          name: method,
+          isValidatedAgainstObservations: false,
+          limitations: ["Candidate ranking withheld because observed station telemetry is unavailable."],
+        },
+        uncertainty: { supported: false, basis: "UNAVAILABLE" },
+        timestamp: normalizedObservedAt,
+      }),
     };
   }
 
   const candidates = rankUpstreamSources(graph, stationId, normalizedObservedAt, velocityMps, options);
-  const provenance: AttributionProvenance = allowSynthetic ? "SIMULATED" : "MODELLED";
+  const provenance: AttributionProvenance = stationHasMeasurements ? "MODELLED" : "SIMULATED";
+  const inputBasis = stationHasMeasurements
+    ? "Verified monitoring station parameters paired with OpenStreetMap Noyyal LineString geometry."
+    : "Explicit synthetic demonstration sensors, outfalls, and unit proxies paired with OpenStreetMap Noyyal LineString geometry.";
+
   return {
-    status: allowSynthetic ? "SIMULATED" : "AVAILABLE",
+    status: stationHasMeasurements ? "AVAILABLE" : "SIMULATED",
     provenance,
-    inputBasis: allowSynthetic
-      ? "Explicit synthetic demonstration sensors, outfalls, and unit proxies paired with OpenStreetMap Noyyal LineString geometry."
-      : "Verified monitoring station parameters paired with OpenStreetMap Noyyal LineString geometry.",
-    method: "Heuristic river-snap distance & relative outfall-load screening (proximity does not establish causality)",
+    inputBasis,
+    method,
     observedAt: normalizedObservedAt,
     candidates,
+    sourceAttribution,
+    canonicalProvenance: buildCanonicalProvenance({
+      outputProvenance: provenance,
+      inputProvenance: stationHasMeasurements ? "MIXED" : "SYNTHETIC_DEMO",
+      measurementAvailability: stationHasMeasurements ? "AVAILABLE" : "UNAVAILABLE",
+      sources: sourceAttribution.map((s) => ({
+        name: s.name,
+        authority: s.authority,
+        observedAt: s.hasTelemetryReadings ? normalizedObservedAt : null,
+        hasTelemetryReadings: s.hasTelemetryReadings,
+        caveats: s.license ? [`License: ${s.license}`] : [],
+      })),
+      methodology: {
+        name: method,
+        isValidatedAgainstObservations: false,
+        assumptions: [`Flow velocity heuristic ${velocityMps} m/s (${FLOW_VELOCITY_UNCERTAINTY}).`],
+        limitations: ["Proximity/load heuristic only; does not establish causal discharge proof."],
+      },
+      uncertainty: {
+        supported: false,
+        basis: stationHasMeasurements ? "UNAVAILABLE" : "UNVALIDATED_SYNTHETIC",
+        note: `Confidence unavailable (${FLOW_VELOCITY_UNCERTAINTY}).`,
+      },
+      timestamp: normalizedObservedAt,
+    }),
   };
 }

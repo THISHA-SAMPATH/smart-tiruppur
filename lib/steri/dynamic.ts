@@ -175,6 +175,8 @@ export function calculateDynamicSectorInputs(
     waterQuality = Number((0.45 * ec + 0.2 * ph + 0.2 * turbidity + 0.15 * lowFlow).toFixed(3));
     waterQualityProv = {
       sourceType: "MEASURED",
+      inputProvenance: "VERIFIED_OBSERVATIONS",
+      measurementAvailability: "AVAILABLE",
       sourceDescription: `Measured water-quality risk from verified ${activeStation.name} observations (pH, EC, turbidity, flow).`,
       assumptions: [`EC ${WATER_QUALITY_ASSUMPTIONS.ecBaselineUsCm}–${WATER_QUALITY_ASSUMPTIONS.ecHighRiskUsCm} µS/cm; pH deviation ${WATER_QUALITY_ASSUMPTIONS.phDeviationAtFullRisk}; turbidity ${WATER_QUALITY_ASSUMPTIONS.turbidityAtFullRisk}; low-flow reference ${WATER_QUALITY_ASSUMPTIONS.lowFlowReference}.`],
     };
@@ -186,6 +188,8 @@ export function calculateDynamicSectorInputs(
     waterQuality = Number((0.45 * ec + 0.2 * ph + 0.2 * turbidity + 0.15 * lowFlow).toFixed(3));
     waterQualityProv = {
       sourceType: "SIMULATED",
+      inputProvenance: "SYNTHETIC_DEMO",
+      measurementAvailability: "UNAVAILABLE",
       sourceDescription: `Simulated water-quality demonstration input from synthetic ${activeStation.name} registry values (explicit scenario/demo opt-in; not observed telemetry).`,
       assumptions: [`EC ${WATER_QUALITY_ASSUMPTIONS.ecBaselineUsCm}–${WATER_QUALITY_ASSUMPTIONS.ecHighRiskUsCm} µS/cm; pH deviation ${WATER_QUALITY_ASSUMPTIONS.phDeviationAtFullRisk}; turbidity ${WATER_QUALITY_ASSUMPTIONS.turbidityAtFullRisk}; low-flow reference ${WATER_QUALITY_ASSUMPTIONS.lowFlowReference}.`, "Uses synthetic demonstration sensor constants, not physical station measurements."],
       fallback: "Explicit synthetic demonstration sensor registry association.",
@@ -193,6 +197,8 @@ export function calculateDynamicSectorInputs(
   } else {
     waterQualityProv = {
       sourceType: "UNAVAILABLE",
+      inputProvenance: "UNAVAILABLE",
+      measurementAvailability: "UNAVAILABLE",
       sourceDescription: "Unavailable — no verified TNPCB water-quality measurements supplied (TNPCB station metadata contains null parameters; synthetic sensor registry is isolated).",
       assumptions: ["Fail-closed: synthetic ENVIRONMENTAL_SENSOR_REGISTRY values are excluded unless explicit demonstration/scenario opt-in is enabled."],
       fallback: "Component returned as UNAVAILABLE (null).",
@@ -215,6 +221,8 @@ export function calculateDynamicSectorInputs(
     pollution = clamp(sourceInfluence * loadMultiplier * pollutionMultiplier);
     pollutionProv = {
       sourceType: "SIMULATED",
+      inputProvenance: "SYNTHETIC_DEMO",
+      measurementAvailability: "UNAVAILABLE",
       sourceDescription: "Relative simulated outfall source influence aggregated at associated demonstration sensor (explicit scenario/demo opt-in).",
       scenario: `Industrial ${scenario.industrialLoadPctChange >= 0 ? "+" : ""}${scenario.industrialLoadPctChange}%, pollution ${scenario.pollutionLoadPctChange >= 0 ? "+" : ""}${scenario.pollutionLoadPctChange}%`,
       assumptions: ["Synthetic outfall strength = simulated flow × synthetic dye indicator.", "Distance-decay is a relative demonstration proxy, not calibrated effluent dispersion."],
@@ -234,6 +242,8 @@ export function calculateDynamicSectorInputs(
     industrialUnitCount = nearbyUnits.filter((item) => item.distance <= radius).length;
     industrialProv = {
       sourceType: "SIMULATED",
+      inputProvenance: "SYNTHETIC_DEMO",
+      measurementAvailability: "UNAVAILABLE",
       sourceDescription: "Relative simulated industrial pressure from the 12 synthetic demo units, flow proxies, and sector proximity (explicit scenario/demo opt-in).",
       scenario: `Industrial load ${scenario.industrialLoadPctChange >= 0 ? "+" : ""}${scenario.industrialLoadPctChange}%`,
       assumptions: ["Sector footprint is an equivalent-area circle.", "Unit flow is a simulated demonstration strength, not an official factory registry or OCEMS record."],
@@ -241,12 +251,16 @@ export function calculateDynamicSectorInputs(
   } else {
     pollutionProv = {
       sourceType: "UNAVAILABLE",
+      inputProvenance: "UNAVAILABLE",
+      measurementAvailability: "UNAVAILABLE",
       sourceDescription: "Unavailable — observed effluent discharge measurements and routed telemetry are unavailable (synthetic outfalls require explicit demonstration opt-in).",
       assumptions: ["Fail-closed: synthetic INDUSTRIAL_OUTFALLS are isolated unless allowSyntheticInputs is explicitly enabled."],
       fallback: "Component returned as UNAVAILABLE (null).",
     };
     industrialProv = {
       sourceType: "UNAVAILABLE",
+      inputProvenance: "UNAVAILABLE",
+      measurementAvailability: "UNAVAILABLE",
       sourceDescription: "Unavailable — official facility loading and OCEMS compliance measurements are unavailable (synthetic 12 demo units require explicit demonstration opt-in).",
       assumptions: ["Fail-closed: synthetic INDUSTRIAL_UNITS_GEO are isolated unless allowSyntheticInputs is explicitly enabled."],
       fallback: "Component returned as UNAVAILABLE (null).",
@@ -255,7 +269,9 @@ export function calculateDynamicSectorInputs(
 
   // 2. Flood & Groundwater (non-sensor components)
   const floodZone = runFloodAnalysisPipeline(scenario.floodPreset).affectedZones.find((zone) => zone.zoneId === sector.id);
-  const flood = clamp((floodZone?.floodRiskScore || 0) * Math.max(0, 1 + scenario.rainfallPctChange / 100));
+  const flood = floodZone
+    ? clamp(floodZone.floodRiskScore * Math.max(0, 1 + scenario.rainfallPctChange / 100))
+    : null;
   const adjustedStage = sector.groundwaterStagePct * Math.max(0, 1 + scenario.groundwaterExtractionPctChange / 100);
   const groundwater = groundwaterCategoryScore[categoryFromStage(adjustedStage)];
 
@@ -274,6 +290,8 @@ export function calculateDynamicSectorInputs(
     complaintInputSource = "PERSISTED_REPORTS";
     complaintProv = {
       sourceType: "DERIVED",
+      inputProvenance: "PERSISTED_REPORTS",
+      measurementAvailability: "PARTIAL",
       sourceDescription: "Persisted geocoded citizen reports aggregated within the sector analysis footprint.",
       assumptions: ["Sector footprint is an equivalent-area circle."],
     };
@@ -285,6 +303,8 @@ export function calculateDynamicSectorInputs(
     complaintInputSource = "DEMO_HOTSPOTS";
     complaintProv = {
       sourceType: "SIMULATED",
+      inputProvenance: "SYNTHETIC_DEMO",
+      measurementAvailability: "UNAVAILABLE",
       sourceDescription: "Seeded demonstration complaint hotspots aggregated within the sector analysis footprint (explicit demo opt-in; not real citizen reports).",
       assumptions: ["Sector footprint is an equivalent-area circle.", "Uses DEMO_GEOSPATIAL_COMPLAINTS rather than verified persisted grievances."],
       fallback: "Explicit demonstration complaint dataset opt-in.",
@@ -292,6 +312,8 @@ export function calculateDynamicSectorInputs(
   } else {
     complaintProv = {
       sourceType: "UNAVAILABLE",
+      inputProvenance: "UNAVAILABLE",
+      measurementAvailability: "UNAVAILABLE",
       sourceDescription: "Unavailable — no persisted geocoded citizen complaints supplied; synthetic DEMO_GEOSPATIAL_COMPLAINTS fallback is disabled.",
       assumptions: ["Empty real complaint data never silently triggers demo complaint scoring."],
       fallback: "Component returned as UNAVAILABLE (null).",
@@ -302,8 +324,32 @@ export function calculateDynamicSectorInputs(
   const componentProvenance: Record<keyof SteriComponentScores, SteriComponentProvenance> = {
     pollution: pollutionProv,
     waterQuality: waterQualityProv,
-    flood: { sourceType: "MODELLED", sourceDescription: "Modelled flood-engine sector score from static estimated sector elevation, slope, and river-distance parameters (no raster DEM sampled).", scenario: `${scenario.floodPreset}: ${FLOOD_SCENARIOS[scenario.floodPreset].description}`, assumptions: ["Rainfall percentage scales the modelled sector flood score.", "Underlying flood-engine elevation, slope, and river-distance inputs are predefined estimated constants, not raster DEM measurements."], fallback: floodZone ? undefined : "No matching flood-engine zone; uses 0." },
-    groundwater: { sourceType: "DERIVED", sourceDescription: "Existing groundwater assessment category mapping represented by sector baseline stage metadata.", scenario: `Extraction ${scenario.groundwaterExtractionPctChange >= 0 ? "+" : ""}${scenario.groundwaterExtractionPctChange}%`, assumptions: ["Safe=0.20, Semi Critical=0.45, Critical=0.70, Over Exploited=0.90.", "The local calculator does not fetch new groundwater observations." ] },
+    flood:
+      flood !== null
+        ? {
+            sourceType: "MODELLED",
+            inputProvenance: "STATIC_ESTIMATED_PARAMS",
+            measurementAvailability: "UNAVAILABLE",
+            sourceDescription: "Modelled flood-engine sector score from static estimated sector elevation, slope, and river-distance parameters (no raster DEM sampled).",
+            scenario: `${scenario.floodPreset}: ${FLOOD_SCENARIOS[scenario.floodPreset].description}`,
+            assumptions: ["Rainfall percentage scales the modelled sector flood score.", "Underlying flood-engine elevation, slope, and river-distance inputs are predefined estimated constants, not raster DEM measurements."],
+          }
+        : {
+            sourceType: "UNAVAILABLE",
+            inputProvenance: "UNAVAILABLE",
+            measurementAvailability: "UNAVAILABLE",
+            sourceDescription: "Unavailable — no matching flood-engine sector exists for this sector identifier.",
+            assumptions: ["Fail-closed: missing flood zone returns null instead of coercing to zero."],
+            fallback: "Component returned as UNAVAILABLE (null).",
+          },
+    groundwater: {
+      sourceType: "DERIVED",
+      inputProvenance: "HISTORICAL_ASSESSMENT",
+      measurementAvailability: "UNAVAILABLE",
+      sourceDescription: "Existing groundwater assessment category mapping represented by sector baseline stage metadata.",
+      scenario: `Extraction ${scenario.groundwaterExtractionPctChange >= 0 ? "+" : ""}${scenario.groundwaterExtractionPctChange}%`,
+      assumptions: ["Safe=0.20, Semi Critical=0.45, Critical=0.70, Over Exploited=0.90.", "The local calculator does not fetch new groundwater observations."],
+    },
     industrialPressure: industrialProv,
     complaintIntensity: complaintProv,
   };

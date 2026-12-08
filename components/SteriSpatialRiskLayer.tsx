@@ -154,7 +154,7 @@ export default function SteriSpatialRiskLayer({ onSelectUnit }: SteriSpatialRisk
                     </div>
                     <div style={{ background: "#f1f5f9", padding: "3px 6px", borderRadius: "3px", display: "flex", justifyContent: "space-between" }}>
                       <span style={{ color: "#475569" }}>Flood Risk:</span>
-                      <strong style={{ fontFamily: "monospace" }}>{(unit.componentScores.flood * 100).toFixed(0)}%</strong>
+                      <strong style={{ fontFamily: "monospace" }}>{typeof unit.componentScores.flood === "number" ? `${(unit.componentScores.flood * 100).toFixed(0)}%` : "Unavailable"}</strong>
                     </div>
                     <div style={{ background: "#f1f5f9", padding: "3px 6px", borderRadius: "3px", display: "flex", justifyContent: "space-between" }}>
                       <span style={{ color: "#475569" }}>Groundwater:</span>

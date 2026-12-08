@@ -9,6 +9,8 @@ import {
   SteriCalculationOptions,
   SteriInputBasis,
 } from "./types";
+import type { CanonicalInputProvenance, MeasurementAvailability } from "@/lib/provenance/types";
+import { buildCanonicalProvenance } from "@/lib/provenance/adapters";
 import {
   calculateDynamicSectorInputs,
   DEFAULT_DYNAMIC_SCENARIO,
@@ -136,6 +138,69 @@ function calculateOverview(
       "public/geo/tiruppur-roads.geojson (OSM/TNGIS road geometry metadata)",
     ];
 
+    const unitInputProvenance: CanonicalInputProvenance =
+      dynamic.hasMeasuredSensorInputs && (dynamic.hasSyntheticInputs || dynamic.hasObservedComplaints)
+        ? "MIXED"
+        : dynamic.hasSyntheticInputs
+          ? "SYNTHETIC_DEMO"
+          : dynamic.hasMeasuredSensorInputs
+            ? "VERIFIED_OBSERVATIONS"
+            : dynamic.hasObservedComplaints
+              ? "MIXED"
+              : "UNAVAILABLE";
+
+    const unitMeasurementAvailability: MeasurementAvailability =
+      dynamic.hasMeasuredSensorInputs && dynamic.hasObservedComplaints
+        ? "AVAILABLE"
+        : dynamic.hasMeasuredSensorInputs || dynamic.hasObservedComplaints
+          ? "PARTIAL"
+          : "UNAVAILABLE";
+
+    const unitCanonicalProvenance = buildCanonicalProvenance({
+      outputProvenance,
+      inputProvenance: unitInputProvenance,
+      measurementAvailability: unitMeasurementAvailability,
+      sources: [
+        ...realDataSources.map((src) => ({
+          name: src,
+          authority: dynamic.hasMeasuredSensorInputs ? "Monitoring Station / Persisted DB" : "Persisted Citizen Reports",
+          hasTelemetryReadings: src.includes("monitoring station"),
+        })),
+        ...simulatedDataSources.map((src) => ({
+          name: src,
+          hasTelemetryReadings: false,
+          caveats: ["Synthetic demonstration dataset; not live telemetry."],
+        })),
+        ...openDataMetadataSources.map((src) => ({
+          name: src,
+          hasTelemetryReadings: false,
+          caveats: ["Metadata/open-data geometry only; no pollutant readings."],
+        })),
+      ],
+      methodology: {
+        name: "Smart Tiruppur Environmental Risk Index (STERI)",
+        version: "v1.4-Provenance-Aware",
+        isValidatedAgainstObservations: false,
+        assumptions: ["STERI_i = Σ (w_k × S_{k,i}); fails closed to UNAVAILABLE when weighted measurement inputs are missing."],
+        limitations: [
+          outputProvenance === "UNAVAILABLE"
+            ? "Required telemetry or persisted reports unavailable."
+            : "Unvalidated multi-criteria decision index; not calibrated against physical field monitoring.",
+        ],
+      },
+      uncertainty: {
+        supported: typeof dynamic.confidence === "number" && dynamic.hasMeasuredSensorInputs && !dynamic.hasSyntheticInputs,
+        confidence: dynamic.confidence,
+        basis: dynamic.hasMeasuredSensorInputs && !dynamic.hasSyntheticInputs
+          ? "OBSERVED_VARIANCE"
+          : dynamic.hasSyntheticInputs
+            ? "UNVALIDATED_SYNTHETIC"
+            : "UNAVAILABLE",
+        note: dynamic.confidence === null ? "Confidence unavailable unless supplied by verified monitoring observations." : null,
+      },
+      timestamp: null,
+    });
+
     return {
       ...sector,
       componentScores: scores,
@@ -171,6 +236,7 @@ function calculateOverview(
           "Groundwater category baseline represented by existing sector metadata",
         ],
       },
+      canonicalProvenance: unitCanonicalProvenance,
     };
   });
 
@@ -224,6 +290,49 @@ function calculateOverview(
     count: complaintCountTotal,
   };
 
+  const overviewCanonicalProvenance = buildCanonicalProvenance({
+    outputProvenance: overviewOutputProvenance,
+    inputProvenance:
+      anyMeasuredSensors && (anySynthetic || anyRealComplaints)
+        ? "MIXED"
+        : anySynthetic
+          ? "SYNTHETIC_DEMO"
+          : anyMeasuredSensors
+            ? "VERIFIED_OBSERVATIONS"
+            : anyRealComplaints
+              ? "MIXED"
+              : "UNAVAILABLE",
+    measurementAvailability:
+      anyMeasuredSensors && anyRealComplaints
+        ? "AVAILABLE"
+        : anyMeasuredSensors || anyRealComplaints
+          ? "PARTIAL"
+          : "UNAVAILABLE",
+    sources: [
+      ...(anyMeasuredSensors ? [{ name: "Verified Monitoring Station Observations", hasTelemetryReadings: true }] : []),
+      ...(anyRealComplaints ? [{ name: "Persisted Geocoded Citizen Reports", hasTelemetryReadings: false }] : []),
+      ...(anySynthetic ? [{ name: "Explicit Synthetic Demonstration Inputs", hasTelemetryReadings: false }] : []),
+      {
+        name: "TNPCB / CPCB NWMP Station Metadata",
+        authority: "TNPCB",
+        hasTelemetryReadings: false,
+        caveats: ["Coordinates & metadata only; zero measured readings supplied."],
+      },
+    ],
+    methodology: {
+      name: "Smart Tiruppur Environmental Risk Index (STERI)",
+      version: "v1.4-Provenance-Aware",
+      isValidatedAgainstObservations: false,
+    },
+    uncertainty: {
+      supported: anyMeasuredSensors && !anySynthetic,
+      confidence: null,
+      basis: anySynthetic ? "UNVALIDATED_SYNTHETIC" : "UNAVAILABLE",
+      note: "Citywide aggregate does not fabricate statistical confidence without empirical validation.",
+    },
+    timestamp: null,
+  });
+
   return {
     citywideScore,
     citywideCategory: classifyRiskCategory(citywideScore),
@@ -245,6 +354,7 @@ function calculateOverview(
     unavailableComponents: unavailableUnion,
     complaintInputProvenance,
     buildingSummary: options.buildingSummary ?? null,
+    canonicalProvenance: overviewCanonicalProvenance,
     modelInfo: {
       name: "Smart Tiruppur Environmental Risk Index (STERI)",
       version: "v1.4-Provenance-Aware",
@@ -312,6 +422,21 @@ export function evaluateSteriModels(
     citywideCategory: classifyRiskCategory(maxRiskScore),
     units: maxRiskUnits,
     outputProvenance: maxAllScored ? "MODELLED" : "UNAVAILABLE",
+    canonicalProvenance: buildCanonicalProvenance({
+      outputProvenance: maxAllScored ? "MODELLED" : "UNAVAILABLE",
+      inputProvenance: steriWeighted.canonicalProvenance?.inputProvenance ?? "UNAVAILABLE",
+      measurementAvailability: steriWeighted.canonicalProvenance?.measurementAvailability ?? "UNAVAILABLE",
+      sources: steriWeighted.canonicalProvenance?.sources ?? [],
+      methodology: {
+        name: "Conservative Max-Risk Baseline",
+        version: "v1.1-Max",
+        isValidatedAgainstObservations: false,
+      },
+      uncertainty: {
+        supported: false,
+        basis: steriWeighted.hasSyntheticInputs ? "UNVALIDATED_SYNTHETIC" : "UNAVAILABLE",
+      },
+    }),
     modelInfo: {
       name: "Conservative Max-Risk Baseline",
       version: "v1.1-Max",

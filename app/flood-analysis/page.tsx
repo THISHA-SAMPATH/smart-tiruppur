@@ -165,7 +165,12 @@ export default function FloodAnalysisPage() {
 
                 <div style={{ fontSize: "11px", paddingTop: "8px", borderTop: "1px solid var(--hairline)", display: "flex", justifyContent: "space-between" }} className="muted">
                   <span>Static Reference Labels: {zone.estimatedAffectedInfrastructure.length} Items</span>
-                  <span>Static Baseline Count: {zone.nearbyCitizenComplaintsCount} Reports</span>
+                  <span>
+                    Observed Complaints:{" "}
+                    {typeof zone.nearbyCitizenComplaintsCount === "number"
+                      ? `${zone.nearbyCitizenComplaintsCount} Reports`
+                      : "Unavailable (not queried)"}
+                  </span>
                 </div>
               </div>
             );

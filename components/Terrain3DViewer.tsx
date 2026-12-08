@@ -148,7 +148,7 @@ export interface SelectedNodeInfo {
   componentScores?: {
     pollution: number | null;
     waterQuality: number | null;
-    flood: number;
+    flood: number | null;
     groundwater: number;
     industrialPressure: number | null;
     complaintIntensity: number | null;
