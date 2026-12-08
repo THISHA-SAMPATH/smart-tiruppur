@@ -6,15 +6,22 @@ import * as THREE from "three";
 import { parseValidatedTerrainGrid } from "../lib/digital-twin/dem-grid";
 import {
   buildHydrologyLayers,
+  buildSimulatedSourceTransport,
   deduplicateHydrologyChains,
   DEFAULT_RIVER_DISPLAY_WIDTH_METERS,
   DEFAULT_TRIBUTARY_DISPLAY_WIDTH_METERS,
   parseGeoJSONToHydrologyDataset,
   resolveHydrologyHitByFaceIndex,
   RIVER_SURFACE_ELEV_OFFSET,
+  TRANSPORT_PARTICLE_SURFACE_OFFSET,
 } from "../lib/digital-twin/hydrology";
+import { buildIndustrialLayer } from "../lib/digital-twin/industrial";
 import { disposeObject3DResources } from "../lib/digital-twin/renderer-lifecycle";
-import { getTerrainCanvasBounds } from "../lib/digital-twin/terrain";
+import {
+  buildTerrainLayer,
+  createTerrainSurfaceSampler,
+  getTerrainCanvasBounds,
+} from "../lib/digital-twin/terrain";
 import { LayerBuilderContext, TerrainGrid } from "../lib/digital-twin/types";
 import {
   DEFAULT_VERTICAL_EXAGGERATION,
@@ -324,5 +331,201 @@ describe("Phase 3A.3C: Noyyal River Clipping, DEM Alignment, Batching & Provenan
     });
     assert.equal(disposedProtected, false, "Protected shared river geometry must not dispose");
     assert.equal(stats.geometriesDisposed, 1, "Centerline LineSegments geometry should still dispose");
+  });
+});
+
+function createSlopedChannelTerrainGrid(): TerrainGrid {
+  const width = 61;
+  const height = 61;
+  const minLat = 10.9;
+  const maxLat = 11.32;
+  const minLon = 77.12;
+  const maxLon = 77.56;
+  const elevations: number[] = [];
+  let minElevation = Number.POSITIVE_INFINITY;
+  let maxElevation = Number.NEGATIVE_INFINITY;
+
+  for (let row = 0; row < height; row++) {
+    const tLat = row / (height - 1);
+    const lat = maxLat - tLat * (maxLat - minLat);
+    for (let col = 0; col < width; col++) {
+      const tLon = col / (width - 1);
+      const lon = minLon + tLon * (maxLon - minLon);
+      const dx = (lon - 77.34) * 38;
+      const dz = (lat - 11.11) * 38;
+      // Combine longitudinal undulations + steep cross-slope gradient
+      const elev = 305 + 14 * Math.exp(-((dx + dz) * (dx + dz)) * 0.4) + 12 * (lat - 11.11) * 15;
+      elevations.push(elev);
+      minElevation = Math.min(minElevation, elev);
+      maxElevation = Math.max(maxElevation, elev);
+    }
+  }
+
+  return {
+    width,
+    height,
+    elevations,
+    minElevation,
+    maxElevation,
+    bounds: { minLat, maxLat, minLon, maxLon },
+    sourceType: "REAL",
+    datasetName: "Synthetic Cross-Sloped Channel DEM",
+  };
+}
+
+describe("Phase 3A.4.2B.2: Terrain-Aware Noyyal River Surface & Particle Attachment", () => {
+  afterEach(() => {
+    setActiveTerrainGrid(null);
+    setVerticalExaggeration(DEFAULT_VERTICAL_EXAGGERATION);
+  });
+
+  it("subdivides long river segments along terrain seams, matches rendered triangles, and eliminates cross-bank tilt", () => {
+    const grid = createSlopedChannelTerrainGrid();
+    const ctx = createHydroContext(grid);
+    const terrainRes = buildTerrainLayer(ctx);
+    terrainRes.terrainMesh.updateMatrixWorld(true);
+    const sampler = createTerrainSurfaceSampler(grid);
+
+    ctx.hydrologyDataset = parseGeoJSONToHydrologyDataset(
+      {
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            id: "way/long-noyyal-slope",
+            properties: { name: "Noyyal", waterway: "river" },
+            geometry: {
+              type: "LineString",
+              // Long single segment (~12 world units) crossing steep cross-slope and diagonal ridge
+              coordinates: [
+                [77.30, 11.085],
+                [77.38, 11.135],
+              ],
+            },
+          },
+        ],
+      },
+      "OpenStreetMap",
+      "OPEN_DATA",
+    );
+
+    const hydroRes = buildHydrologyLayers(ctx);
+    assert.equal(hydroRes.isRiverCurveGrounded, true);
+    const riverMesh = hydroRes.riverGroup.getObjectByName("OSM_Noyyal_River_Batch") as THREE.Mesh;
+    assert.ok(riverMesh);
+
+    const pos = riverMesh.geometry.getAttribute("position");
+    const idx = riverMesh.geometry.getIndex()!;
+    // Subdivided across terrain seams (>20 verts for a single 2-coord LineString)
+    assert.ok(pos.count > 24, `Expected terrain-seam river subdivision (>24 verts), got ${pos.count}`);
+
+    // Zero cross-bank tilt: every left/right pair shares exact water-plane elevation
+    for (let vi = 0; vi < pos.count; vi += 2) {
+      const ly = pos.getY(vi);
+      const ry = pos.getY(vi + 1);
+      assert.equal(ly, ry, `Expected zero cross-bank tilt at vertex pair ${vi}: ly=${ly}, ry=${ry}`);
+    }
+
+    // Zero triangle midpoints dipping below actual rendered Three.js terrain triangles
+    const raycaster = new THREE.Raycaster();
+    for (let ti = 0; ti < idx.count / 3; ti++) {
+      const i0 = idx.getX(ti * 3);
+      const i1 = idx.getX(ti * 3 + 1);
+      const i2 = idx.getX(ti * 3 + 2);
+      const mx = (pos.getX(i0) + pos.getX(i1) + pos.getX(i2)) / 3;
+      const my = (pos.getY(i0) + pos.getY(i1) + pos.getY(i2)) / 3;
+      const mz = (pos.getZ(i0) + pos.getZ(i1) + pos.getZ(i2)) / 3;
+      raycaster.set(new THREE.Vector3(mx, 200, mz), new THREE.Vector3(0, -1, 0));
+      const hits = raycaster.intersectObject(terrainRes.terrainMesh, false);
+      assert.equal(hits.length, 1);
+      const triY = sampler.sampleWorldY(mx, mz)!;
+      assert.ok(Math.abs(triY - hits[0].point.y) < 1e-4);
+      assert.ok(
+        my >= hits[0].point.y + RIVER_SURFACE_ELEV_OFFSET * 0.9,
+        `River triangle ${ti} dipped below terrain: my=${my}, tri=${hits[0].point.y}`,
+      );
+    }
+
+    const hit = resolveHydrologyHitByFaceIndex(riverMesh, 0);
+    assert.equal(hit?.featureId, "way/long-noyyal-slope");
+    assert.match(hit!.demAlignmentNote, /zero cross-bank tilt|Level cross-bank/i);
+    assert.match(hit!.unavailableFieldsNote, /depth.*water level.*flow direction.*unavailable/i);
+
+    disposeObject3DResources(terrainRes.terrainGroup);
+    disposeObject3DResources(hydroRes.riverGroup);
+  });
+
+  it("achieves zero cross-bank tilt and zero below-terrain midpoints on real Noyyal corridor and keeps transport particles attached", () => {
+    const terrainGrid = parseValidatedTerrainGrid(JSON.parse(fs.readFileSync(DEM_GRID_PATH, "utf8")));
+    const rawNoyyal = JSON.parse(fs.readFileSync(NOYYAL_GEO_PATH, "utf8"));
+
+    const ctx = createHydroContext(terrainGrid);
+    ctx.hydrologyDataset = parseGeoJSONToHydrologyDataset(rawNoyyal, "OpenStreetMap", "OPEN_DATA");
+    const sampler = createTerrainSurfaceSampler(terrainGrid);
+
+    const hydroRes = buildHydrologyLayers(ctx);
+    assert.equal(hydroRes.isRiverCurveGrounded, true);
+    assert.equal(hydroRes.flowParticles.length, 0);
+    assert.equal(hydroRes.stats.riverDrawCalls, 1);
+    assert.equal(hydroRes.stats.totalDrawCalls, 2);
+
+    const riverMesh = hydroRes.riverGroup.getObjectByName("OSM_Noyyal_River_Batch") as THREE.Mesh;
+    riverMesh.updateMatrixWorld(true);
+    const pos = riverMesh.geometry.getAttribute("position");
+    const idx = riverMesh.geometry.getIndex()!;
+
+    for (let vi = 0; vi < pos.count; vi += 2) {
+      assert.equal(pos.getY(vi), pos.getY(vi + 1), `Cross-bank tilt found at vertex pair ${vi}`);
+    }
+
+    let belowMidpoints = 0;
+    for (let ti = 0; ti < idx.count / 3; ti++) {
+      const i0 = idx.getX(ti * 3);
+      const i1 = idx.getX(ti * 3 + 1);
+      const i2 = idx.getX(ti * 3 + 2);
+      const mx = (pos.getX(i0) + pos.getX(i1) + pos.getX(i2)) / 3;
+      const my = (pos.getY(i0) + pos.getY(i1) + pos.getY(i2)) / 3;
+      const mz = (pos.getZ(i0) + pos.getZ(i1) + pos.getZ(i2)) / 3;
+      const triY = sampler.sampleWorldY(mx, mz);
+      if (triY !== null && my < triY) belowMidpoints++;
+    }
+    assert.equal(belowMidpoints, 0);
+
+    // Simulated transport particles attach closely to the corrected Noyyal river curve/surface
+    ctx.activeWaterwayCurve = hydroRes.riverCurve;
+    const indRes = buildIndustrialLayer(ctx);
+    const transport = buildSimulatedSourceTransport(indRes.outfallConnections, {
+      riverGrounded: hydroRes.isRiverCurveGrounded,
+    });
+    assert.ok(transport.particles.length > 0);
+    assert.ok(transport.instancedMesh);
+    assert.match(transport.instancedMesh.userData.label, /NOT MEASURED RIVER FLOW/i);
+
+    const raycaster = new THREE.Raycaster();
+    for (const particle of transport.particles) {
+      const t = Math.min(0.999, particle.connection.waterwayT + 0.5 * (1 - particle.connection.waterwayT));
+      const curvePt = hydroRes.riverCurve.getPoint(t);
+      const particleY = curvePt.y + TRANSPORT_PARTICLE_SURFACE_OFFSET;
+      raycaster.set(new THREE.Vector3(curvePt.x, 200, curvePt.z), new THREE.Vector3(0, -1, 0));
+      const hits = raycaster.intersectObject(riverMesh, false);
+      const refY = hits.length > 0 ? hits[0].point.y : curvePt.y;
+      assert.ok(
+        Math.abs(particleY - refY) < 0.08,
+        `Particle detached from river surface: particleY=${particleY}, surfaceY=${refY}`,
+      );
+    }
+
+    // Ungrounded river cleanly disables simulated transport particles instead of floating unanchored
+    const disabledTransport = buildSimulatedSourceTransport(indRes.outfallConnections, {
+      riverGrounded: false,
+    });
+    assert.equal(disabledTransport.particles.length, 0);
+    assert.equal(disabledTransport.instancedMesh, null);
+    assert.ok(disabledTransport.disabledReason);
+
+    disposeObject3DResources(hydroRes.riverGroup);
+    disposeObject3DResources(indRes.unitsGroup);
+    disposeObject3DResources(indRes.dischargePathsGroup);
+    disposeObject3DResources(transport.group);
   });
 });

@@ -13,7 +13,7 @@ import {
   loadRealTiruppurTerrainGrid,
   type TerrainSourceSummary,
 } from "@/lib/digital-twin/dem-grid";
-import { buildHydrologyLayers, buildSimulatedSourceTransport, parseGeoJSONToHydrologyDataset, resolveHydrologyHitByFaceIndex, SimulatedTransportParticle } from "@/lib/digital-twin/hydrology";
+import { buildHydrologyLayers, buildSimulatedSourceTransport, parseGeoJSONToHydrologyDataset, resolveHydrologyHitByFaceIndex, SimulatedTransportParticle, TRANSPORT_PARTICLE_SURFACE_OFFSET } from "@/lib/digital-twin/hydrology";
 import { buildRoadsLayer, parseGeoJSONToRoadDataset, resolveRoadHitByFaceIndex } from "@/lib/digital-twin/roads";
 import {
   applyBuildingViewModeScale,
@@ -818,8 +818,8 @@ export default function Terrain3DViewer({
       const unitConnection = outfallConnectionByUnitIdRef.current.get(selectedUnitId);
       if (unitConnection) {
         const outfallLineGeo = new THREE.BufferGeometry().setFromPoints([
-          unitConnection.outfallPosition.clone().setY(unitConnection.outfallPosition.y + 0.12),
-          unitConnection.waterwayPosition.clone().setY(unitConnection.waterwayPosition.y + 0.35),
+          unitConnection.outfallPosition.clone().setY(unitConnection.outfallPosition.y + 0.06),
+          unitConnection.waterwayPosition.clone().setY(unitConnection.waterwayPosition.y + 0.08),
         ]);
         traceGroup.add(
           new THREE.Line(
@@ -837,7 +837,7 @@ export default function Terrain3DViewer({
         for (let i = 0; i <= steps; i++) {
           const t = startT + (1.0 - startT) * (i / steps);
           const p = curve.getPoint(Math.min(0.999, t));
-          p.y += 0.35;
+          p.y += 0.08;
           pts.push(p);
         }
         const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
@@ -1190,7 +1190,9 @@ export default function Terrain3DViewer({
     unitsGroupRef.current.add(industrialRes.unitsGroup);
     dischargePathsGroupRef.current.clear();
     dischargePathsGroupRef.current.add(industrialRes.dischargePathsGroup);
-    const sourceTransport = buildSimulatedSourceTransport(industrialRes.outfallConnections);
+    const sourceTransport = buildSimulatedSourceTransport(industrialRes.outfallConnections, {
+      riverGrounded: hydroRes.isRiverCurveGrounded,
+    });
     pollutionPlumeGroupRef.current.add(sourceTransport.group);
     const sourceTransportInstancedMesh = sourceTransport.instancedMesh;
     const simulatedTransportParticles: SimulatedTransportParticle[] = sourceTransport.particles;
@@ -1817,13 +1819,18 @@ export default function Terrain3DViewer({
           const t = (elapsedTime * 0.08 + idx / flowCount) % 1;
           riverCurve.getPoint(t, flowPos);
           riverCurve.getTangent(t, flowTangent);
-          arrow.position.set(flowPos.x, flowPos.y + 0.35, flowPos.z);
+          arrow.position.set(flowPos.x, flowPos.y + TRANSPORT_PARTICLE_SURFACE_OFFSET, flowPos.z);
           flowLookTarget.copy(flowPos).add(flowTangent);
           arrow.lookAt(flowLookTarget);
         }
 
-        // SIMULATED SOURCE-TO-RIVER TRANSPORT VISUALIZATION (single InstancedMesh matrix update)
-        if (activeLayers.pollution && sourceTransportInstancedMesh && simulatedTransportParticles.length > 0) {
+        // SIMULATED SOURCE-TO-RIVER TRANSPORT VISUALIZATION (single InstancedMesh matrix update; illustrative speed only)
+        if (
+          activeLayers.pollution &&
+          hydroRes.isRiverCurveGrounded &&
+          sourceTransportInstancedMesh &&
+          simulatedTransportParticles.length > 0
+        ) {
           for (let idx = 0; idx < simulatedTransportParticles.length; idx++) {
             const { instanceIndex, connection, phase } = simulatedTransportParticles[idx];
             const cycle = (elapsedTime * 0.12 + phase) % 1;
@@ -1833,7 +1840,7 @@ export default function Terrain3DViewer({
               const t = Math.min(0.999, connection.waterwayT + ((cycle - 0.2) / 0.8) * (1 - connection.waterwayT));
               riverCurve.getPoint(t, transportPos);
             }
-            transportPos.y += 0.3;
+            transportPos.y += TRANSPORT_PARTICLE_SURFACE_OFFSET;
             transportMatrix.makeTranslation(transportPos.x, transportPos.y, transportPos.z);
             sourceTransportInstancedMesh.setMatrixAt(instanceIndex, transportMatrix);
           }
