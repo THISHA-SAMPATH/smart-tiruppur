@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import PredictionChart from "@/components/prediction/PredictionChart";
 import ExplainableRiskCard from "@/components/xai/ExplainableRiskCard";
+import SourceBadge from "@/components/provenance/SourceBadge";
 import {
   TimeSeriesPrediction,
   PredictionHorizon,
@@ -14,6 +15,7 @@ import { generateWaterQualityExplanation } from "@/lib/xai/engine";
 export default function PredictionsWorkspace() {
   const [horizon, setHorizon] = useState<PredictionHorizon>("+3h");
   const [targetType, setTargetType] = useState<TargetMetricType>("water_quality");
+  const [allowSimulation, setAllowSimulation] = useState<boolean>(false);
   const [prediction, setPrediction] = useState<TimeSeriesPrediction | null>(null);
   const [allPredictions, setAllPredictions] = useState<TimeSeriesPrediction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -28,8 +30,11 @@ export default function PredictionsWorkspace() {
         targetType,
         {},
         horizon,
+        { allowSimulation },
       );
-      const allPreds = await predictionService.getAllTargetPredictions(horizon);
+      const allPreds = await predictionService.getAllTargetPredictions(horizon, {
+        allowSimulation,
+      });
 
       if (isMounted) {
         setPrediction(mainPred);
@@ -41,7 +46,7 @@ export default function PredictionsWorkspace() {
     return () => {
       isMounted = false;
     };
-  }, [horizon, targetType]);
+  }, [horizon, targetType, allowSimulation]);
 
   const xaiExplanation =
     prediction && targetType === "water_quality"
@@ -51,9 +56,12 @@ export default function PredictionsWorkspace() {
           typeof prediction.inputs.ph === "number" ? prediction.inputs.ph : null,
           typeof prediction.inputs.turbidity === "number" ? prediction.inputs.turbidity : null,
           {
-            provenance: "SIMULATED",
+            provenance: prediction.canonicalProvenance.outputProvenance,
             timestamp: prediction.timestamp ?? null,
-            inputDataSources: [`Simulation scenario inputs (${prediction.modelProviderName})`],
+            inputDataSources:
+              prediction.canonicalProvenance.sources.length > 0
+                ? prediction.canonicalProvenance.sources.map((s: { name: string }) => s.name)
+                : ["Unavailable (no water-quality measurements supplied)"],
           },
         )
       : null;
@@ -63,13 +71,13 @@ export default function PredictionsWorkspace() {
       <header className="workspace-header">
         <div>
           <p className="eyebrow">ENVIRONMENTAL INTELLIGENCE · RESEARCH MODULE</p>
-          <h1>Environmental Early Warning & Time-Series Predictions</h1>
+          <h1>Environmental Early Warning &amp; Time-Series Predictions</h1>
           <p>
-            Generic time-series predictive architecture generating +1h, +3h, +6h, and +24h risk forecasts for Noyyal water quality, industrial discharge anomalies, monsoon flood levels, and aquifer draft.
+            Provenance-aware time-series forecasting (+1h, +3h, +6h, and +24h). Predictions fail closed to UNAVAILABLE unless observed inputs are supplied or demonstration simulation mode is explicitly enabled.
           </p>
         </div>
 
-        <div style={{ display: "flex", gap: "8px", marginTop: "12px" }}>
+        <div style={{ display: "flex", gap: "8px", marginTop: "12px", flexWrap: "wrap", alignItems: "center" }}>
           {[
             { id: "water_quality", label: "Noyyal Water Quality 🌊" },
             { id: "pollution", label: "Industrial Pollution Anomaly 🏭" },
@@ -86,13 +94,36 @@ export default function PredictionsWorkspace() {
               {item.label}
             </button>
           ))}
+
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              marginLeft: "auto",
+              padding: "6px 10px",
+              borderRadius: "6px",
+              border: "1px solid var(--hairline)",
+              background: allowSimulation ? "var(--turmeric-soft, #fef3c7)" : "var(--paper-raised)",
+              fontSize: "12px",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={allowSimulation}
+              onChange={(e) => setAllowSimulation(e.target.checked)}
+            />
+            <span>Enable Demonstration Simulation Mode</span>
+          </label>
         </div>
       </header>
 
       {loading || !prediction ? (
         <div style={{ padding: "40px", textAlign: "center" }} className="card">
           <span className="pulse" />
-          <p className="muted small">Generating Early Warning Time-Series Forecasts…</p>
+          <p className="muted small">Evaluating Early Warning Time-Series Provenance…</p>
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "24px", marginTop: "16px" }}>
@@ -105,7 +136,11 @@ export default function PredictionsWorkspace() {
           {xaiExplanation && (
             <ExplainableRiskCard
               explanation={xaiExplanation}
-              titleOverride={`WHY IS ${prediction.targetName.toUpperCase()} FORECAST AT ${prediction.predictedValue} ${prediction.unitOfMeasure}?`}
+              titleOverride={
+                prediction.predictedValue !== null
+                  ? `WHY IS ${prediction.targetName.toUpperCase()} FORECAST AT ${prediction.predictedValue} ${prediction.unitOfMeasure}?`
+                  : `${prediction.targetName.toUpperCase()} — EXPLANATION UNAVAILABLE`
+              }
             />
           )}
 
@@ -136,6 +171,7 @@ export default function PredictionsWorkspace() {
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "flex-start",
+                      gap: "8px",
                     }}
                   >
                     <div>
@@ -146,9 +182,7 @@ export default function PredictionsWorkspace() {
                         {pred.targetName}
                       </h4>
                     </div>
-                    <span className="badge badge-normal" style={{ fontSize: "10px" }}>
-                      {pred.riskCategory}
-                    </span>
+                    <SourceBadge type={pred.canonicalProvenance.outputProvenance} />
                   </div>
 
                   <div
@@ -162,8 +196,13 @@ export default function PredictionsWorkspace() {
                     <div>
                       <span className="small muted">Current</span>
                       <div className="mono" style={{ fontSize: "16px", fontWeight: 700 }}>
-                        {pred.currentValue}{" "}
-                        <span style={{ fontSize: "10px" }}>{pred.unitOfMeasure}</span>
+                        {pred.currentValue !== null ? (
+                          <>
+                            {pred.currentValue} <span style={{ fontSize: "10px" }}>{pred.unitOfMeasure}</span>
+                          </>
+                        ) : (
+                          <span style={{ fontSize: "13px", color: "#64748b" }}>Unavailable</span>
+                        )}
                       </div>
                     </div>
 
@@ -171,10 +210,19 @@ export default function PredictionsWorkspace() {
                       <span className="small muted">Predicted ({horizon})</span>
                       <div
                         className="mono"
-                        style={{ fontSize: "18px", fontWeight: 800, color: "#d97706" }}
+                        style={{
+                          fontSize: "18px",
+                          fontWeight: 800,
+                          color: pred.predictedValue !== null ? "#d97706" : "#64748b",
+                        }}
                       >
-                        {pred.predictedValue}{" "}
-                        <span style={{ fontSize: "10px" }}>{pred.unitOfMeasure}</span>
+                        {pred.predictedValue !== null ? (
+                          <>
+                            {pred.predictedValue} <span style={{ fontSize: "10px" }}>{pred.unitOfMeasure}</span>
+                          </>
+                        ) : (
+                          <span style={{ fontSize: "13px" }}>Unavailable</span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -190,8 +238,12 @@ export default function PredictionsWorkspace() {
                     }}
                     className="muted"
                   >
-                    <span>⚡ {pred.mode}</span>
-                    <span>{(pred.confidence * 100).toFixed(0)}% Conf.</span>
+                    <span>{pred.mode}</span>
+                    <span>
+                      {pred.confidence !== null
+                        ? `${(pred.confidence * 100).toFixed(0)}% Conf.`
+                        : "Conf. Unavailable"}
+                    </span>
                   </div>
                 </div>
               ))}
