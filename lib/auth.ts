@@ -299,6 +299,50 @@ export async function verifySessionToken(
   }
 }
 
+export interface SessionUserFields {
+  id: string;
+  name: string;
+  email: string;
+  role: RoleType;
+  industryUnitId: string | null;
+  organization: string | null;
+  tokenVersion?: number;
+}
+
+export function buildSessionUserPayload(user: SessionUserFields) {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    industryUnitId: user.industryUnitId ?? null,
+    organization: user.organization ?? null,
+  };
+}
+
+export function getSessionCookieOptions() {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax" as const,
+    path: "/",
+    maxAge: 60 * 60 * 24 * 7,
+  };
+}
+
+export async function createAuthenticatedSession(user: SessionUserFields) {
+  const userPayload = buildSessionUserPayload(user);
+  const token = await createSessionToken({
+    ...userPayload,
+    tokenVersion: typeof user.tokenVersion === "number" ? user.tokenVersion : 0,
+  });
+  return {
+    token,
+    userPayload,
+    cookieOptions: getSessionCookieOptions(),
+  };
+}
+
 /** Get session user from Next.js server components or API routes */
 export async function getCurrentUser(): Promise<UserSessionPayload | null> {
   try {

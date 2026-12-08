@@ -18,6 +18,7 @@ type AttributionRoute = typeof import("../app/api/attribution/route");
 type LoginRoute = typeof import("../app/api/auth/login/route");
 type LogoutRoute = typeof import("../app/api/auth/logout/route");
 type MeRoute = typeof import("../app/api/auth/me/route");
+type RegisterRoute = typeof import("../app/api/auth/register/route");
 type CitizenReportsRoute = typeof import("../app/api/citizen-reports/route");
 type CitizenReportIdRoute = typeof import("../app/api/citizen-reports/[id]/route");
 type PredictionsRoute = typeof import("../app/api/predictions/route");
@@ -38,6 +39,7 @@ let attributionRoute: AttributionRoute;
 let loginRoute: LoginRoute;
 let logoutRoute: LogoutRoute;
 let meRoute: MeRoute;
+let registerRoute: RegisterRoute;
 let citizenReportsRoute: CitizenReportsRoute;
 let citizenReportIdRoute: CitizenReportIdRoute;
 let predictionsRoute: PredictionsRoute;
@@ -123,6 +125,7 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
     loginRoute = await import("../app/api/auth/login/route");
     logoutRoute = await import("../app/api/auth/logout/route");
     meRoute = await import("../app/api/auth/me/route");
+    registerRoute = await import("../app/api/auth/register/route");
     citizenReportsRoute = await import("../app/api/citizen-reports/route");
     citizenReportIdRoute = await import("../app/api/citizen-reports/[id]/route");
     predictionsRoute = await import("../app/api/predictions/route");
@@ -1541,5 +1544,188 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
         assert.equal(okRes.headers.get("location"), null);
       }
     }
+  });
+
+  it("13. Enforces public CITIZEN-only registration, CSRF, rate limit, validation, duplicate protection, and privilege escalation denial", async () => {
+    await security.clearAllRateLimitersForTest();
+    const middlewareMod = await import("../middleware");
+
+    // 1. /signup is publicly reachable without session redirect
+    const unauthSignupPage = await middlewareMod.middleware(makeNextRequest("/signup"));
+    assert.equal(unauthSignupPage.status, 200);
+    assert.equal(unauthSignupPage.headers.get("location"), null);
+
+    // 2. Rejects cross-origin CSRF requests
+    const crossSiteRes = await registerRoute.POST(
+      makeNextRequest("/api/auth/register", {
+        method: "POST",
+        headers: { "sec-fetch-site": "cross-site" },
+        body: {
+          name: "Cross Site User",
+          email: "csrf.user@example.com",
+          password: "CitizenPass2026!",
+        },
+      }),
+    );
+    assert.equal(crossSiteRes.status, 403);
+
+    const mismatchOriginRes = await registerRoute.POST(
+      makeNextRequest("/api/auth/register", {
+        method: "POST",
+        headers: { origin: "https://evil.example.net", host: "localhost:3000" },
+        body: {
+          name: "Evil Origin User",
+          email: "origin.user@example.com",
+          password: "CitizenPass2026!",
+        },
+      }),
+    );
+    assert.equal(mismatchOriginRes.status, 403);
+
+    // 3. Rejects role escalation / privileged fields server-side
+    for (const badPayload of [
+      { name: "Esc1", email: "esc1@example.com", password: "CitizenPass2026!", role: "ADMIN" },
+      { name: "Esc2", email: "esc2@example.com", password: "CitizenPass2026!", role: "REGULATOR" },
+      { name: "Esc3", email: "esc3@example.com", password: "CitizenPass2026!", role: "INDUSTRY", industryUnitId: "unit_001" },
+      { name: "Esc4", email: "esc4@example.com", password: "CitizenPass2026!", role: "GROUNDWATER_OFFICER" },
+      { name: "Esc5", email: "esc5@example.com", password: "CitizenPass2026!", industryUnitId: "unit_001" },
+      { name: "Esc6", email: "esc6@example.com", password: "CitizenPass2026!", active: false },
+      { name: "Esc7", email: "esc7@example.com", password: "CitizenPass2026!", tokenVersion: 5 },
+    ]) {
+      const escRes = await registerRoute.POST(
+        makeNextRequest("/api/auth/register", { method: "POST", body: badPayload }),
+      );
+      assert.equal(escRes.status, 400);
+      const created = await db.user.findUnique({ where: { email: badPayload.email } });
+      assert.equal(created, null);
+    }
+
+    // 4. Rejects weak/invalid passwords and mismatched confirmPassword
+    await security.clearAllRateLimitersForTest();
+    for (const invalidPass of ["", "       ", "short7", "x".repeat(129)]) {
+      const weakRes = await registerRoute.POST(
+        makeNextRequest("/api/auth/register", {
+          method: "POST",
+          body: { name: "Weak Pass", email: "weak@example.com", password: invalidPass },
+        }),
+      );
+      assert.equal(weakRes.status, 400);
+    }
+
+    const mismatchPassRes = await registerRoute.POST(
+      makeNextRequest("/api/auth/register", {
+        method: "POST",
+        body: {
+          name: "Mismatch Pass",
+          email: "mismatch@example.com",
+          password: "CitizenPass2026!",
+          confirmPassword: "DifferentPass2026!",
+        },
+      }),
+    );
+    assert.equal(mismatchPassRes.status, 400);
+
+    // 5. Successful citizen registration normalizes email, hashes password, assigns CITIZEN, sets cookie
+    await security.clearAllRateLimitersForTest();
+    const okRes = await registerRoute.POST(
+      makeNextRequest("/api/auth/register", {
+        method: "POST",
+        body: {
+          name: "  Public Citizen User  ",
+          email: "  New.Citizen@Example.COM  ",
+          password: "CitizenPass2026!",
+          confirmPassword: "CitizenPass2026!",
+        },
+      }),
+    );
+    assert.equal(okRes.status, 201);
+    const okJson = (await okRes.json()) as {
+      success: boolean;
+      user: { id: string; name: string; email: string; role: string; industryUnitId: string | null };
+    };
+    assert.equal(okJson.success, true);
+    assert.equal(okJson.user.name, "Public Citizen User");
+    assert.equal(okJson.user.email, "new.citizen@example.com");
+    assert.equal(okJson.user.role, "CITIZEN");
+    assert.equal(okJson.user.industryUnitId, null);
+    assert.equal("passwordHash" in okJson.user, false);
+
+    const persisted = await db.user.findUnique({ where: { email: "new.citizen@example.com" } });
+    assert.ok(persisted);
+    assert.equal(persisted.role, "CITIZEN");
+    assert.equal(persisted.active, true);
+    assert.notEqual(persisted.passwordHash, "CitizenPass2026!");
+    assert.equal(await comparePassword("CitizenPass2026!", persisted.passwordHash), true);
+
+    // Session cookie works on /api/auth/me and grants /citizen while blocking /admin
+    const setCookieHeader = okRes.headers.get("set-cookie") || "";
+    assert.match(setCookieHeader, new RegExp(`${SESSION_COOKIE_NAME}=`));
+    assert.match(setCookieHeader, /HttpOnly/i);
+    assert.match(setCookieHeader, /SameSite=Lax/i);
+    const tokenMatch = setCookieHeader.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`));
+    assert.ok(tokenMatch?.[1]);
+
+    const meRes = await meRoute.GET(makeNextRequest("/api/auth/me", { token: tokenMatch[1] }));
+    assert.equal(meRes.status, 200);
+    const meJson = (await meRes.json()) as { user: { email: string; role: string } };
+    assert.equal(meJson.user.email, "new.citizen@example.com");
+    assert.equal(meJson.user.role, "CITIZEN");
+
+    const citizenDash = await middlewareMod.middleware(
+      makeNextRequest("/citizen", { token: tokenMatch[1] }),
+    );
+    assert.equal(citizenDash.status, 200);
+    const adminDenied = await middlewareMod.middleware(
+      makeNextRequest("/admin", { token: tokenMatch[1] }),
+    );
+    assert.equal(adminDenied.status, 307);
+
+    // 6. Duplicate email rejected uniformly with 409 for both citizen and existing ADMIN email without revealing privilege
+    const dupCitizenRes = await registerRoute.POST(
+      makeNextRequest("/api/auth/register", {
+        method: "POST",
+        body: {
+          name: "Duplicate Citizen",
+          email: "NEW.CITIZEN@EXAMPLE.COM",
+          password: "CitizenPass2026!",
+        },
+      }),
+    );
+    assert.equal(dupCitizenRes.status, 409);
+    const dupCitizenJson = (await dupCitizenRes.json()) as { error: string };
+
+    const dupAdminRes = await registerRoute.POST(
+      makeNextRequest("/api/auth/register", {
+        method: "POST",
+        body: {
+          name: "Duplicate Admin Probe",
+          email: seededUsers.admin.email.toUpperCase(),
+          password: "CitizenPass2026!",
+        },
+      }),
+    );
+    assert.equal(dupAdminRes.status, 409);
+    const dupAdminJson = (await dupAdminRes.json()) as { error: string };
+    assert.equal(dupAdminJson.error, dupCitizenJson.error);
+    assert.doesNotMatch(dupAdminJson.error, /admin|regulator|privileged|role/i);
+
+    // 7. Rate limit enforces 429 on excessive registrations from the same IP
+    await security.clearAllRateLimitersForTest();
+    let hit429 = false;
+    for (let i = 0; i < 12; i++) {
+      const rlRes = await registerRoute.POST(
+        makeNextRequest("/api/auth/register", {
+          method: "POST",
+          headers: { "x-forwarded-for": "198.51.100.77" },
+          body: { name: "RL User", email: `rl${i}@example.com`, password: "short" },
+        }),
+      );
+      if (rlRes.status === 429) {
+        hit429 = true;
+        assert.ok(rlRes.headers.get("retry-after"));
+        break;
+      }
+    }
+    assert.equal(hit429, true);
   });
 });

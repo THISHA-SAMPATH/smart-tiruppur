@@ -32,6 +32,12 @@ export const loginIpLimiter = createSharedRateLimiter({
   maxRequests: 25,
 });
 
+export const registerIpLimiter = createSharedRateLimiter({
+  scope: "register_ip",
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 10,
+});
+
 export const loginAccountFailureLimiter = createSharedRateLimiter({
   scope: "login_acct",
   windowMs: 15 * 60 * 1000,
@@ -77,6 +83,7 @@ export const publicVerifyIpLimiter = createSharedRateLimiter({
 export async function clearAllRateLimitersForTest(): Promise<void> {
   await Promise.all([
     loginIpLimiter.clear(),
+    registerIpLimiter.clear(),
     loginAccountFailureLimiter.clear(),
     loginGlobalEmailFailureLimiter.clear(),
     authMeLimiter.clear(),

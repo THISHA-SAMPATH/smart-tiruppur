@@ -26,6 +26,7 @@ function isPublicPathname(pathname: string | null): boolean {
   return (
     pathname === "/" ||
     pathname === "/login" ||
+    pathname === "/signup" ||
     pathname === "/about" ||
     pathname === "/map" ||
     pathname.startsWith("/verify") ||
