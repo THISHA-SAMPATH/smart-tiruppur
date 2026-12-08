@@ -14,6 +14,7 @@ import {
   type TerrainSourceSummary,
 } from "@/lib/digital-twin/dem-grid";
 import { buildHydrologyLayers, buildSimulatedSourceTransport, parseGeoJSONToHydrologyDataset, resolveHydrologyHitByFaceIndex, SimulatedTransportParticle, TRANSPORT_PARTICLE_SURFACE_OFFSET } from "@/lib/digital-twin/hydrology";
+import { buildFirkaGroundwaterOverlay, buildSteriRiskOverlay, resolveFirkaHitByFaceIndex } from "@/lib/digital-twin/overlays";
 import { buildRoadsLayer, parseGeoJSONToRoadDataset, resolveRoadHitByFaceIndex } from "@/lib/digital-twin/roads";
 import {
   applyBuildingViewModeScale,
@@ -183,14 +184,7 @@ interface Terrain3DViewerProps {
   onExitTrace?: () => void;
 }
 
-const GROUNDWATER_CATEGORY_COLOR: Record<string, number> = {
-  Critical: 0xf59e0b,
-  "Over Exploited": 0xef4444,
-  "Semi Critical": 0xeab308,
-  Safe: 0x10b981,
-};
-
-/* Retired static fixture. Dynamic sectors are created from /api/steri below.
+/* Retired static fixture. Dynamic sectors are created via buildSteriRiskOverlay below.
   {
     id: "angeripalayam",
     name: "Angeripalayam Fabric Processing Sector",
@@ -549,7 +543,7 @@ export default function Terrain3DViewer({
     sourceSensorInfluenceGroupRef.current.visible = Boolean(layers.sourceSensorInfluence);
   }, [layers]);
 
-  // API-fed STERI overlays: soft terrain-draped spatial risk fills with subtle perimeter boundaries.
+  // API-fed STERI overlays: terrain-draped spatial risk fills with terrain-conforming perimeter outlines.
   useEffect(() => {
     const group = steriRiskGroupRef.current;
     interactiveObjectsRef.current = interactiveObjectsRef.current.filter((object) => object.userData.type !== "steri_risk");
@@ -561,115 +555,24 @@ export default function Terrain3DViewer({
       return;
     }
 
-    // Sequential Risk Ramp Tier Colors (LOW -> CRITICAL)
-    const tierColors: Record<string, number> = {
-      LOW: 0x86efac,
-      MODERATE: 0xfde68a,
-      HIGH: 0xfdba74,
-      "VERY HIGH": 0xf87171,
-      CRITICAL: 0xb91c1c,
-    };
+    const activeGrid = gisDatasets?.terrainGrid ?? null;
+    setActiveTerrainGrid(activeGrid);
+    const selectedSectorId = selectedNode?.type === "steri_risk" ? selectedNode.id : null;
+    const steriRes = buildSteriRiskOverlay(
+      { geoTo3D, terrainGrid: activeGrid },
+      { steriOverview, steriBaseline, selectedSectorId },
+    );
 
-    const isAnySectorSelected = selectedNode?.type === "steri_risk";
-    const selectedSectorId = isAnySectorSelected ? selectedNode.id : null;
-    const baselineById = new Map(steriBaseline?.units.map((unit) => [unit.id, unit]) || []);
-
-    steriOverview.units.forEach((sector) => {
-      const baseline = baselineById.get(sector.id);
-      const scenarioDelta = baseline ? Number((sector.steriScore - baseline.steriScore).toFixed(3)) : 0;
-      const position = geoTo3D(sector.lat, sector.lon, 0.12);
-      const radius = Math.sqrt(sector.areaKm2 / Math.PI) * 1000 * WORLD_SCALE;
-      const geometry = new THREE.RingGeometry(0, radius, 64);
-      geometry.rotateX(-Math.PI / 2);
-      const vertices = geometry.attributes.position;
-      for (let index = 0; index < vertices.count; index++) {
-        const { lat, lon } = vector3DToGeo(position.x + vertices.getX(index), position.z + vertices.getZ(index));
-        vertices.setY(index, sampleTiruppurElevation(lat, lon) - position.y + 0.12);
-      }
-      vertices.needsUpdate = true;
-      geometry.computeVertexNormals();
-
-      const color = tierColors[sector.riskCategory] || 0x86efac;
-      const isSelected = selectedSectorId === sector.id;
-
-      // Soft risk intensity scaling (subtle spatial overlay, non-intrusive)
-      let targetOpacity = sector.steriScore * 0.04 + 0.04;
-      if (isAnySectorSelected) {
-        targetOpacity = isSelected ? 0.22 : 0.02;
-      }
-
-      const mesh = new THREE.Mesh(
-        geometry,
-        new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: targetOpacity,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        })
-      );
-      mesh.position.copy(position);
-
-      // Subtle perimeter boundary (hairline outline, no radar spokes)
-      const ringPoints: THREE.Vector3[] = [];
-      const segs = 64;
-      for (let s = 0; s <= segs; s++) {
-        const theta = (s / segs) * Math.PI * 2;
-        ringPoints.push(new THREE.Vector3(radius * Math.cos(theta), 0.02, radius * Math.sin(theta)));
-      }
-      const outlineGeo = new THREE.BufferGeometry().setFromPoints(ringPoints);
-      const hairlineOutline = new THREE.LineLoop(
-        outlineGeo,
-        new THREE.LineBasicMaterial({
-          color: isSelected ? 0x0d9488 : 0x94a3b8,
-          transparent: true,
-          opacity: isSelected ? 0.9 : 0.4,
-        })
-      );
-      mesh.add(hairlineOutline);
-
-      // Compare with baseline subtle indicator outline if enabled
-      if (baseline && scenarioDelta !== 0) {
-        const baselineRadius = Math.sqrt((baseline.areaKm2 || sector.areaKm2) / Math.PI) * 1000 * WORLD_SCALE;
-        const deltaRingPoints: THREE.Vector3[] = [];
-        for (let s = 0; s <= segs; s++) {
-          const theta = (s / segs) * Math.PI * 2;
-          deltaRingPoints.push(new THREE.Vector3((baselineRadius + scenarioDelta * 2) * Math.cos(theta), 0.03, (baselineRadius + scenarioDelta * 2) * Math.sin(theta)));
-        }
-        const deltaOutlineMat = new THREE.LineBasicMaterial({
-          color: scenarioDelta > 0 ? 0xb91c1c : 0x15803d,
-          transparent: true,
-          opacity: 0.5,
-        });
-        const deltaLoop = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(deltaRingPoints), deltaOutlineMat);
-        mesh.add(deltaLoop);
-      }
-
-      mesh.userData = {
-        type: "steri_risk",
-        data: {
-          ...sector,
-          sector_id: sector.id,
-          sector_name: sector.name,
-          risk_tier: sector.riskCategory,
-          scenario: steriOverview.scenario,
-          baselineSteriScore: baseline?.steriScore,
-          scenarioDelta,
-          buildingCount: sector.buildingExposure.buildingCount,
-          industrialUnitCount: sector.metrics.industrialUnits,
-          simulatedSensorAssociations: sector.metrics.activeSensors,
-          isSimulated: true,
-        },
-      };
+    group.add(...steriRes.group.children);
+    for (const mesh of steriRes.interactiveMeshes) {
       interactiveObjectsRef.current.push(mesh);
-      group.add(mesh);
-    });
+    }
     const partitioned = partitionSelectableTargets(interactiveObjectsRef.current, terrainMeshRef.current);
     clickTargetsRef.current = partitioned.clickTargets;
     hoverTargetsRef.current = partitioned.hoverTargets;
   }, [steriOverview, steriBaseline, selectedNode, gisDatasets]);
 
-  // Modelled FIRKA Groundwater Overlays: only rendered when live /api/groundwater/zones data is available.
+  // Modelled FIRKA Groundwater Overlays: terrain-draped conceptual zones only rendered when live /api/groundwater/zones data is available.
   useEffect(() => {
     const group = groundwaterGroupRef.current;
     interactiveObjectsRef.current = interactiveObjectsRef.current.filter(
@@ -685,103 +588,14 @@ export default function Terrain3DViewer({
     }
 
     setActiveTerrainGrid(gisDatasets.terrainGrid);
-    const gwCtx: LayerBuilderContext = {
-      scene: sceneRef.current ?? new THREE.Scene(),
-      interactiveObjects: interactiveObjectsRef.current,
-      geoTo3D,
-      vector3DToGeo,
-      sampleElevation: sampleTiruppurElevation,
-      terrainGrid: gisDatasets.terrainGrid,
-    };
+    const firkaRes = buildFirkaGroundwaterOverlay(
+      { geoTo3D, terrainGrid: gisDatasets.terrainGrid },
+      { groundwaterZones, firkaMetadataList: CGWB_TIRUPPUR_FIRKAS },
+    );
 
-    const firkaMetaById = new Map(CGWB_TIRUPPUR_FIRKAS.map((f) => [f.zone_id, f]));
-    const firkaEntries = groundwaterZones
-      .flatMap((zone) => {
-        const meta = firkaMetaById.get(zone.zone_id);
-        if (!meta) return [];
-        const groundPos = sampleGroundedWorldPosition(meta.cy, meta.cx, gwCtx, 0.03);
-        if (!groundPos.available) return [];
-        return [
-          {
-            record: {
-              id: zone.zone_id,
-              name: `${zone.name} (${meta.taluk})`,
-              lat: meta.cy,
-              lon: meta.cx,
-              category: meta.baseline.category,
-              draftRatio: `${meta.baseline.stage_percent.toFixed(1)}%`,
-              color: GROUNDWATER_CATEGORY_COLOR[meta.baseline.category] ?? 0xf59e0b,
-              zone,
-            },
-            groundPos,
-          },
-        ];
-      });
-
-    if (firkaEntries.length > 0) {
-      const firkaRadius = 5.5;
-      const fillGeo = new THREE.RingGeometry(0, firkaRadius, 64);
-      fillGeo.rotateX(-Math.PI / 2);
-      const fillMat = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.06,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      const firkaRecords = firkaEntries.map((e) => e.record);
-      const firkaBatch = new THREE.InstancedMesh(fillGeo, fillMat, firkaEntries.length);
-      firkaBatch.name = "Groundwater_Firkas_Batch";
-      firkaBatch.frustumCulled = false;
-      firkaBatch.userData = {
-        type: "groundwater",
-        isInstancedGroundwater: true,
-        firkaRecords,
-      };
-
-      const firkaDummy = new THREE.Object3D();
-      const firkaCol = new THREE.Color();
-      const outlinePositions: number[] = [];
-      const numSegs = 64;
-
-      firkaEntries.forEach(({ record, groundPos }, idx) => {
-        firkaDummy.position.copy(groundPos.position);
-        firkaDummy.scale.set(1, 1, 1);
-        firkaDummy.updateMatrix();
-        firkaBatch.setMatrixAt(idx, firkaDummy.matrix);
-        firkaCol.setHex(record.color);
-        firkaBatch.setColorAt(idx, firkaCol);
-
-        for (let s = 0; s < numSegs; s++) {
-          const t0 = (s / numSegs) * Math.PI * 2;
-          const t1 = ((s + 1) / numSegs) * Math.PI * 2;
-          outlinePositions.push(
-            groundPos.position.x + firkaRadius * Math.cos(t0),
-            groundPos.position.y + 0.02,
-            groundPos.position.z + firkaRadius * Math.sin(t0),
-            groundPos.position.x + firkaRadius * Math.cos(t1),
-            groundPos.position.y + 0.02,
-            groundPos.position.z + firkaRadius * Math.sin(t1),
-          );
-        }
-      });
-      firkaBatch.instanceMatrix.needsUpdate = true;
-      if (firkaBatch.instanceColor) firkaBatch.instanceColor.needsUpdate = true;
-      firkaBatch.computeBoundingSphere();
-
-      group.add(firkaBatch);
-      interactiveObjectsRef.current.push(firkaBatch);
-
-      if (outlinePositions.length >= 6) {
-        const outlineGeo = new THREE.BufferGeometry();
-        outlineGeo.setAttribute("position", new THREE.Float32BufferAttribute(outlinePositions, 3));
-        const outlineLines = new THREE.LineSegments(
-          outlineGeo,
-          new THREE.LineBasicMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.85 }),
-        );
-        outlineLines.name = "Groundwater_Firkas_Outlines_Batch";
-        group.add(outlineLines);
-      }
+    group.add(...firkaRes.group.children);
+    for (const mesh of firkaRes.interactiveMeshes) {
+      interactiveObjectsRef.current.push(mesh);
     }
 
     const partitioned = partitionSelectableTargets(interactiveObjectsRef.current, terrainMeshRef.current);
@@ -1385,16 +1199,13 @@ export default function Terrain3DViewer({
             });
           }
         } else if (uData.type === "groundwater") {
-          const firka =
-            Array.isArray(uData.firkaRecords) && typeof hit.instanceId === "number"
-              ? uData.firkaRecords[hit.instanceId]
-              : uData.data;
+          const firka = resolveFirkaHitByFaceIndex(hit.object, hit.faceIndex, hit.instanceId);
           if (firka) {
             selectNode({
               id: firka.id,
               name: firka.name,
               type: "groundwater",
-              designation: `Extraction Ratio: ${firka.draftRatio}`,
+              designation: `Extraction Ratio: ${firka.draftRatio} · Approx. CGWB centroid zone (no official FIRKA boundary)`,
               status: firka.category.toUpperCase(),
               latitude: firka.lat,
               longitude: firka.lon,
@@ -1655,13 +1466,10 @@ export default function Terrain3DViewer({
             value = `STERI Score: ${uData.data.steriScore?.toFixed(3)} (${uData.data.riskCategory})`;
             badgeType = "MODELLED";
           } else if (uData.type === "groundwater") {
-            const firka =
-              Array.isArray(uData.firkaRecords) && typeof hit.instanceId === "number"
-                ? uData.firkaRecords[hit.instanceId]
-                : uData.data;
+            const firka = resolveFirkaHitByFaceIndex(hit.object, hit.faceIndex, hit.instanceId);
             if (firka) {
               name = firka.name;
-              value = `Modelled Stage: ${firka.draftRatio} (${firka.category})`;
+              value = `Modelled Stage: ${firka.draftRatio} (${firka.category}) · Approx. zone`;
               badgeType = "MODELLED";
             }
           } else if (uData.type === "road") {

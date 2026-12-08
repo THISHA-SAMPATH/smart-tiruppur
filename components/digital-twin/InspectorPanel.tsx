@@ -516,7 +516,8 @@ export default function InspectorPanel({
               </div>
             </div>
             <div style={{ padding: "6px 8px", background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: "6px", fontSize: "10px", color: "#334155", lineHeight: 1.4 }}>
-              Modelled FIRKA groundwater assessment zone returned by /api/groundwater/zones (CGWB baseline index; no live piezometer telemetry).
+              {selectedNode.raw?.boundaryProvenanceNote ||
+                "Modelled FIRKA groundwater assessment zone returned by /api/groundwater/zones (CGWB baseline index; authoritative FIRKA boundary polygons and live piezometer telemetry are unavailable)."}
             </div>
           </div>
         )}
