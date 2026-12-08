@@ -1286,4 +1286,99 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       await session.context.close();
     }
   });
+
+  test("11. Verifies Phase 3A.4.4A canvas CSS, drawing-buffer, DPR, camera aspect, raycasting, and orbit sync across 1366x768 -> 390x844 -> 768x1024 -> 1920x1080", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser);
+    try {
+      const { page, consoleErrors, pageErrors, apiErrors } = session;
+      const closeLayerBtn = page.getByRole("button", { name: "Close Layer Panel" });
+      if (await closeLayerBtn.count()) {
+        await closeLayerBtn.click();
+      }
+
+      const viewports = [
+        { label: "1366x768", width: 1366, height: 768 },
+        { label: "390x844", width: 390, height: 844 },
+        { label: "768x1024", width: 768, height: 1024 },
+        { label: "1920x1080", width: 1920, height: 1080 },
+      ];
+
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await page.waitForTimeout(450);
+
+        const snap = await page.evaluate(() => {
+          const canvases = Array.from(document.querySelectorAll("canvas"));
+          const canvas = canvases[0] as HTMLCanvasElement | undefined;
+          const parent = canvas?.parentElement;
+          const cRect = canvas?.getBoundingClientRect();
+          const pRect = parent?.getBoundingClientRect();
+          return {
+            canvasCount: canvases.length,
+            bufferWidth: canvas?.width ?? 0,
+            bufferHeight: canvas?.height ?? 0,
+            cssWidth: cRect ? cRect.width : 0,
+            cssHeight: cRect ? cRect.height : 0,
+            parentWidth: pRect ? pRect.width : 0,
+            parentHeight: pRect ? pRect.height : 0,
+            effectivePixelRatio: Number(canvas?.dataset?.pixelRatio ?? "0"),
+            cameraAspect: Number(canvas?.dataset?.cameraAspect ?? "0"),
+            rawDpr: window.devicePixelRatio || 1,
+          };
+        });
+
+        expect(snap.canvasCount).toBe(1);
+        expect(Math.abs(snap.cssWidth - snap.parentWidth)).toBeLessThanOrEqual(1);
+        expect(Math.abs(snap.cssHeight - snap.parentHeight)).toBeLessThanOrEqual(1);
+        expect(snap.cssWidth).toBeLessThanOrEqual(vp.width + 1);
+        expect(snap.cssHeight).toBeLessThanOrEqual(vp.height + 1);
+
+        const expectedMaxDpr = vp.width < 768 ? 1.5 : 2;
+        expect(snap.effectivePixelRatio).toBeGreaterThan(0);
+        expect(snap.effectivePixelRatio).toBeLessThanOrEqual(expectedMaxDpr);
+        expect(Math.abs(snap.bufferWidth - Math.round(snap.cssWidth * snap.effectivePixelRatio))).toBeLessThanOrEqual(2);
+        expect(Math.abs(snap.bufferHeight - Math.round(snap.cssHeight * snap.effectivePixelRatio))).toBeLessThanOrEqual(2);
+
+        const actualAspect = snap.cssWidth / snap.cssHeight;
+        expect(Math.abs(snap.cameraAspect - actualAspect)).toBeLessThan(0.01);
+
+        // Verify orbit drag & click selection remain functional at each resized viewport
+        const canvas = page.locator("canvas").first();
+        const box = await canvas.boundingBox();
+        expect(box).not.toBeNull();
+        const cx = box!.x + box!.width * 0.5;
+        const cy = box!.y + box!.height * 0.52;
+        await page.mouse.move(cx, cy);
+        await page.mouse.down();
+        await page.mouse.move(cx + 32, cy - 16, { steps: 6 });
+        await page.mouse.up();
+        await page.waitForTimeout(180);
+
+        await page.mouse.click(cx, cy);
+        await page.waitForTimeout(200);
+        const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+        await expect(inspector).toBeVisible();
+        await page.getByRole("button", { name: "Close Inspector" }).click();
+        await expect(inspector).toHaveCount(0);
+
+        await page.screenshot({
+          path: path.join(SCREENSHOT_DIR, `terrain-qa-resize-${vp.label}.png`),
+          fullPage: false,
+        });
+      }
+
+      const telemetry = await readTelemetry(page);
+      expect(telemetry.canvasCount).toBe(1);
+      expect(telemetry.webglContextCreations).toBe(1);
+      expect(telemetry.activeRafCount).toBe(1);
+      expect(telemetry.observerCreated).toBe(1);
+      expect(apiErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
 });

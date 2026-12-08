@@ -784,9 +784,18 @@ export default function Terrain3DViewer({
       }
       cameraRef.current = camera;
 
+      const computeBoundedPixelRatio = (viewportWidth: number) =>
+        Math.min(window.devicePixelRatio || 1, viewportWidth < 768 ? 1.5 : 2);
+
+      const initialPixelRatio = computeBoundedPixelRatio(width);
       const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-      renderer.setSize(width, height);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setPixelRatio(initialPixelRatio);
+      renderer.setSize(width, height, false);
+      renderer.domElement.style.display = "block";
+      renderer.domElement.style.width = "100%";
+      renderer.domElement.style.height = "100%";
+      renderer.domElement.dataset.cameraAspect = camera.aspect.toFixed(6);
+      renderer.domElement.dataset.pixelRatio = String(initialPixelRatio);
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1693,6 +1702,7 @@ export default function Terrain3DViewer({
     const handleContextRestored = () => {
       if (cleanup.isDisposed()) return;
       contextLost = false;
+      syncViewportAndRender();
       animate();
     };
 
@@ -1778,20 +1788,26 @@ export default function Terrain3DViewer({
 
     let lastViewportWidth = width;
     let lastViewportHeight = height;
+    let lastPixelRatio = initialPixelRatio;
 
     const syncViewportAndRender = (forcedWidth?: number, forcedHeight?: number) => {
       if (!threeHostRef.current || !rendererRef.current || !cameraRef.current || !sceneRef.current || contextLost) return;
       const hostEl = threeHostRef.current;
-      const w = forcedWidth ?? hostEl.clientWidth;
-      const h = forcedHeight ?? hostEl.clientHeight;
+      const w = Math.max(1, Math.round(forcedWidth ?? hostEl.clientWidth));
+      const h = Math.max(1, Math.round(forcedHeight ?? hostEl.clientHeight));
       if (w <= 0 || h <= 0) return;
 
-      if (w !== lastViewportWidth || h !== lastViewportHeight) {
+      const nextPixelRatio = computeBoundedPixelRatio(w);
+      if (w !== lastViewportWidth || h !== lastViewportHeight || nextPixelRatio !== lastPixelRatio) {
         lastViewportWidth = w;
         lastViewportHeight = h;
+        lastPixelRatio = nextPixelRatio;
         cameraRef.current.aspect = w / h;
         cameraRef.current.updateProjectionMatrix();
+        rendererRef.current.setPixelRatio(nextPixelRatio);
         rendererRef.current.setSize(w, h, false);
+        rendererRef.current.domElement.dataset.cameraAspect = cameraRef.current.aspect.toFixed(6);
+        rendererRef.current.domElement.dataset.pixelRatio = String(nextPixelRatio);
       }
       if (controlsRef.current) controlsRef.current.update();
       rendererRef.current.render(sceneRef.current, cameraRef.current);
@@ -1804,7 +1820,7 @@ export default function Terrain3DViewer({
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width: w, height: h } = entry.contentRect;
-        syncViewportAndRender(w, h);
+        syncViewportAndRender(w > 0 ? w : undefined, h > 0 ? h : undefined);
       }
     });
     resizeObserver.observe(host);
