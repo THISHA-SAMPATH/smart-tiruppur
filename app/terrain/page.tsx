@@ -38,16 +38,20 @@ import SourceBadge from "@/components/provenance/SourceBadge";
 import { Layers, Beaker, Sliders, FileText, Camera } from "lucide-react";
 import { getGroundwaterZones } from "@/lib/api";
 import {
-  applyAnalysisModeLayers,
   applyGuidedTaskLayers,
-  applyRoleOverlayLayers,
   applyToggleAllSimulationLayers,
   buildSteriScenarioPayload,
   clampScenarioRainfallMm,
+  isTraceableEntityType,
+  resolveEscapePriority,
   resolveTraceTargetSelection,
   SCENARIO_RAINFALL_DEFAULT_MM,
   shouldCommitAsyncResponse,
+  transitionAnalysisModeWithTraceCleanup,
+  transitionRoleWithTraceCleanup,
+  transitionToolbarMode,
   type AnalysisModeKey,
+  type DigitalTwinInteractionState,
   type GroundwaterUiState,
 } from "@/lib/digital-twin/integrity-controls";
 import {
@@ -135,8 +139,9 @@ export default function Terrain3DPage() {
     error: null,
   });
 
-  // Inspector & Data Provenance Modal State (Startup default: NO selection, inspector hidden)
+  // Inspector, Search & Data Provenance Modal State (Startup default: NO selection, inspector hidden)
   const [selectedNode, setSelectedNode] = useState<SelectedNodeInfo | null>(null);
+  const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
   const [isProvenanceOpen, setIsProvenanceOpen] = useState<boolean>(false);
 
   useEffect(() => {
@@ -241,18 +246,47 @@ export default function Terrain3DPage() {
     return () => controller.abort();
   }, []);
 
-  // Esc Keyboard Shortcut Listener to Exit Active Task Focus Mode
+  const handleExitTrace = React.useCallback(() => {
+    setInteractionMode("EXPLORE");
+    setActiveTask((prev) => (prev === "TRACE" ? "EXPLORE" : prev));
+    setSelectedNode((prev) =>
+      prev && isTraceableEntityType(prev.type) ? null : prev,
+    );
+  }, []);
+
+  // Centralized Escape key dispatcher with strict priority:
+  // Modal/dialog -> Search dropdown -> Inspector -> TRACE exit (preserving 3D/TABLE/camera/scenario/layers)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (activeTask !== "EXPLORE" || selectedNode !== null) {
-          handleSelectTask("EXPLORE");
-        }
+      if (e.key !== "Escape") return;
+      const action = resolveEscapePriority({
+        isModalOpen: isProvenanceOpen,
+        isSearchOpen,
+        hasSelectedNode: selectedNode !== null,
+        interactionMode,
+        activeTask,
+      });
+      if (action === "none") return;
+
+      e.preventDefault();
+      switch (action) {
+        case "close-modal":
+          setIsProvenanceOpen(false);
+          break;
+        case "close-search":
+          setIsSearchOpen(false);
+          break;
+        case "close-inspector":
+          setSelectedNode(null);
+          break;
+        case "exit-trace":
+          handleExitTrace();
+          break;
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeTask, selectedNode]);
+  }, [activeTask, handleExitTrace, interactionMode, isProvenanceOpen, isSearchOpen, selectedNode]);
 
 
 
@@ -322,11 +356,19 @@ export default function Terrain3DPage() {
   const toggleLayer = (key: keyof LayerToggles) => {
     if (key === "contours" || key === "floodRisk") return;
     if (key === "groundwater" && !gwAvailable) return;
-    setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
+    const nextLayers: LayerToggles = { ...layers, [key]: !layers[key] };
+    setLayers(nextLayers);
+    if ((interactionMode === "TRACE" || activeTask === "TRACE") && (!nextLayers.units || !nextLayers.river)) {
+      handleExitTrace();
+    }
   };
 
   const handleToggleSimulationLayers = (enabled: boolean) => {
-    setLayers((prev) => applyToggleAllSimulationLayers(prev, enabled, { groundwaterAvailable: gwAvailable }));
+    const nextLayers = applyToggleAllSimulationLayers(layers, enabled, { groundwaterAvailable: gwAvailable });
+    setLayers(nextLayers);
+    if ((interactionMode === "TRACE" || activeTask === "TRACE") && !nextLayers.units) {
+      handleExitTrace();
+    }
   };
 
   const handleSearchResult = (item: { lat: number; lon: number; name: string; type?: string }) => {
@@ -367,24 +409,64 @@ export default function Terrain3DPage() {
     }
   };
 
+  const currentInteractionSnapshot: DigitalTwinInteractionState = {
+    activeTask,
+    interactionMode,
+    mode,
+    compareWithBaseline,
+    selectedNode,
+    layers,
+    activeRailTab,
+    activeAnalysisMode,
+    userRole,
+  };
+
   const handleRoleChange = (role: UserRoleOverlay) => {
-    setUserRole(role);
-    setLayers((prev) => applyRoleOverlayLayers(prev, role, { groundwaterAvailable: gwAvailable }));
+    const next = transitionRoleWithTraceCleanup(currentInteractionSnapshot, role, {
+      groundwaterAvailable: gwAvailable,
+    });
+    setUserRole(next.userRole);
+    setLayers(next.layers);
+    setActiveTask(next.activeTask);
+    setInteractionMode(next.interactionMode);
+    setSelectedNode(next.selectedNode);
   };
 
   const handleAnalysisModeChange = (modeKey: AnalysisModeKey) => {
-    setActiveAnalysisMode(modeKey);
-    setLayers((prev) => applyAnalysisModeLayers(prev, modeKey, { groundwaterAvailable: gwAvailable }));
+    const next = transitionAnalysisModeWithTraceCleanup(currentInteractionSnapshot, modeKey, {
+      groundwaterAvailable: gwAvailable,
+    });
+    setActiveAnalysisMode(next.activeAnalysisMode);
+    setLayers(next.layers);
+    setActiveTask(next.activeTask);
+    setInteractionMode(next.interactionMode);
+    setSelectedNode(next.selectedNode);
+  };
+
+  const handleToolbarModeChange = (targetMode: "BASELINE" | "SCENARIO") => {
+    const next = transitionToolbarMode(currentInteractionSnapshot, targetMode);
+    setMode(next.mode);
+    setCompareWithBaseline(next.compareWithBaseline);
+    setActiveTask(next.activeTask);
+    setInteractionMode(next.interactionMode);
+    setSelectedNode(next.selectedNode);
+    setLayers(next.layers);
+    setActiveRailTab(next.activeRailTab);
   };
 
   const handleRunScenario = () => {
-    setMode("SCENARIO");
+    const next = transitionToolbarMode(currentInteractionSnapshot, "SCENARIO");
+    setMode(next.mode);
+    setCompareWithBaseline(next.compareWithBaseline);
+    setActiveTask(next.activeTask);
+    setInteractionMode(next.interactionMode);
+    setSelectedNode(next.selectedNode);
+    setActiveRailTab(next.activeRailTab);
     setScenarioRunNonce((n) => n + 1);
-    setLayers((prev) => ({
-      ...prev,
-      steriRisk: true,
-      pollution: dischargeLoad > 110 ? true : prev.pollution,
-    }));
+    setLayers({
+      ...next.layers,
+      pollution: dischargeLoad > 110 ? true : next.layers.pollution,
+    });
   };
 
   return (
@@ -443,7 +525,12 @@ export default function Terrain3DPage() {
       <div style={{ minHeight: 0, width: "100%", position: "relative", overflow: "hidden", flex: 1, display: "flex", flexDirection: "column" }}>
         {/* SINGLE COMPACT RESPONSIVE TOOLBAR WITH SEGMENTED PILLS */}
         <div className="dt-toolbar" role="toolbar" aria-label="Digital Twin Controls Toolbar">
-          <DigitalTwinSearch onSelectResult={handleSearchResult} onLocateMe={handleLocateMe} />
+          <DigitalTwinSearch
+            onSelectResult={handleSearchResult}
+            onLocateMe={handleLocateMe}
+            isOpen={isSearchOpen}
+            onOpenChange={setIsSearchOpen}
+          />
 
           {/* Compact Guided Tasks Pills */}
           <div className="dt-toolbar-group" style={{ display: "flex", alignItems: "center", gap: "2px" }}>
@@ -520,14 +607,7 @@ export default function Terrain3DPage() {
               type="button"
               className={`dt-btn ${mode === "BASELINE" ? "active" : ""}`}
               style={{ padding: "3px 8px", fontSize: "11px", borderRadius: "12px" }}
-              onClick={() => {
-                setMode("BASELINE");
-                setCompareWithBaseline(false);
-                if (activeTask === "TRACE" || activeTask === "SCENARIO" || activeTask === "FLOOD") {
-                  setActiveTask("EXPLORE");
-                  setInteractionMode("EXPLORE");
-                }
-              }}
+              onClick={() => handleToolbarModeChange("BASELINE")}
             >
               Baseline
             </button>
@@ -535,10 +615,7 @@ export default function Terrain3DPage() {
               type="button"
               className={`dt-btn ${mode === "SCENARIO" ? "active" : ""}`}
               style={{ padding: "3px 8px", fontSize: "11px", borderRadius: "12px" }}
-              onClick={() => {
-                setMode("SCENARIO");
-                setActiveRailTab("scenario");
-              }}
+              onClick={() => handleToolbarModeChange("SCENARIO")}
             >
               Scenario
             </button>
@@ -618,9 +695,7 @@ export default function Terrain3DPage() {
             onTerrainSourceChange={setTerrainProvenance}
             onStationsCoverageChange={setStationsCoverage}
             onSelectNode={setSelectedNode}
-            onExitTrace={() => {
-              handleSelectTask("EXPLORE");
-            }}
+            onExitTrace={handleExitTrace}
           />
 
           {/* Compact On-Map Legend Card */}
@@ -629,6 +704,7 @@ export default function Terrain3DPage() {
             isRiskActive={layers.steriRisk}
             layers={layers}
             groundwaterAvailable={gwAvailable}
+            selectedNode={selectedNode}
           />
 
           {/* -------------------------------------------------------------------- */}
@@ -757,6 +833,7 @@ export default function Terrain3DPage() {
           <InspectorPanel
             selectedNode={selectedNode}
             viewMode={viewMode}
+            disableEscapeKey={true}
             onClose={() => setSelectedNode(null)}
             onOpenProvenance={() => setIsProvenanceOpen(true)}
             onTraceToRiver={handleTraceFromNode}

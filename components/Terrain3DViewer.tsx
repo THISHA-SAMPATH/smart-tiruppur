@@ -4,7 +4,10 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { GroundwaterZone, LedgerUnit } from "@/lib/types";
 import type { SteriCityOverview } from "@/lib/steri/types";
 import { CGWB_TIRUPPUR_FIRKAS } from "@/lib/groundwater/firka-registry";
-import { buildFigureExportMetadata } from "@/lib/digital-twin/integrity-controls";
+import {
+  buildFigureExportMetadata,
+  isTraceVisualActive,
+} from "@/lib/digital-twin/integrity-controls";
 import type { IndustrialOutfallConnection } from "@/lib/digital-twin/industrial";
 import { BuildingGISDataset, LayerBuilderContext, HydrologyGISDataset, RoadGISDataset, TerrainGrid } from "@/lib/digital-twin/types";
 import { buildTerrainLayer } from "@/lib/digital-twin/terrain";
@@ -594,12 +597,13 @@ export default function Terrain3DViewer({
     hoverTargetsRef.current = partitioned.hoverTargets;
   }, [gisDatasets, groundwaterZones, groundwaterUnavailable]);
 
+  const traceActive = isTraceVisualActive({ interactionMode, selectedNode, layers });
+
   // TRACE Mode Highlight & Visually De-emphasize Unrelated Objects
   useEffect(() => {
     const traceGroup = traceHighlightGroupRef.current;
     disposeObject3DResources(traceGroup, { activeSceneRoot: sceneRef.current, clearChildren: true });
 
-    const isTraceMode = interactionMode === "TRACE";
     const selectedUnitId =
       selectedNode?.type === "unit"
         ? selectedNode.id
@@ -607,7 +611,7 @@ export default function Terrain3DViewer({
         ? selectedNode.raw?.unit?.unit_id
         : null;
 
-    if (isTraceMode && selectedUnitId) {
+    if (traceActive && selectedUnitId) {
       // 1. Visually de-emphasize unrelated objects (deduplicated across shared materials)
       setSubtreeMaterialOpacity(buildingsGroupRef.current, { transparent: true, opacity: 0.12 });
       setSubtreeMaterialOpacity(roadsGroupRef.current, { transparent: true, opacity: 0.14 });
@@ -672,7 +676,7 @@ export default function Terrain3DViewer({
 
       applyIndustrialTraceHighlight(unitsGroupRef.current, null);
     }
-  }, [interactionMode, selectedNode]);
+  }, [traceActive, selectedNode]);
 
   // Selection Ring Overlay for active selected entity
   useEffect(() => {
@@ -2010,7 +2014,7 @@ export default function Terrain3DViewer({
         </div>
       )}
       {/* Active Task Focus Caption Bar */}
-      {interactionMode === "TRACE" && (
+      {traceActive && (
         <div className="dt-trace-caption">
           <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
             <span style={{ fontWeight: 800, color: "#0d9488", letterSpacing: "0.5px" }}>TRACE POLLUTION</span>

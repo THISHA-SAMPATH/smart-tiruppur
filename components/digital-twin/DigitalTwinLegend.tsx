@@ -2,14 +2,18 @@
 
 import React, { useState } from "react";
 import SourceBadge from "@/components/provenance/SourceBadge";
-import type { LayerToggles } from "@/components/Terrain3DViewer";
-import { buildDynamicLegendSummary } from "@/lib/digital-twin/integrity-controls";
+import type { LayerToggles, SelectedNodeInfo } from "@/components/Terrain3DViewer";
+import {
+  buildDynamicLegendSummary,
+  isTraceVisualActive,
+} from "@/lib/digital-twin/integrity-controls";
 
 interface DigitalTwinLegendProps {
   interactionMode?: "EXPLORE" | "TRACE" | "RISK";
   isRiskActive?: boolean;
   layers?: LayerToggles;
   groundwaterAvailable?: boolean;
+  selectedNode?: SelectedNodeInfo | null;
 }
 
 export default function DigitalTwinLegend({
@@ -17,12 +21,20 @@ export default function DigitalTwinLegend({
   isRiskActive = false,
   layers,
   groundwaterAvailable = true,
+  selectedNode,
 }: DigitalTwinLegendProps) {
   const [isOpen, setIsOpen] = useState(true);
 
+  const effectiveInteractionMode =
+    interactionMode === "TRACE" &&
+    selectedNode !== undefined &&
+    !isTraceVisualActive({ interactionMode, selectedNode, layers })
+      ? "EXPLORE"
+      : interactionMode;
+
   const summary = buildDynamicLegendSummary({
     layers,
-    interactionMode,
+    interactionMode: effectiveInteractionMode,
     isRiskActive,
     groundwaterAvailable,
   });
@@ -93,7 +105,7 @@ export default function DigitalTwinLegend({
           )}
 
           {/* Context-Sensitive Legend Items */}
-          {interactionMode === "TRACE" ? (
+          {effectiveInteractionMode === "TRACE" ? (
             <div style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "10.5px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#0d9488", border: "2px solid #fff", boxShadow: "0 0 0 1px #0d9488" }} />

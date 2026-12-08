@@ -11,6 +11,7 @@ import { isTraceableEntityType } from "@/lib/digital-twin/integrity-controls";
 interface InspectorPanelProps {
   selectedNode: SelectedNodeInfo | null;
   viewMode?: "2.5D" | "3D" | "TABLE";
+  disableEscapeKey?: boolean;
   onClose: () => void;
   onOpenProvenance: () => void;
   onTraceToRiver?: (node: SelectedNodeInfo) => void;
@@ -20,6 +21,7 @@ interface InspectorPanelProps {
 export default function InspectorPanel({
   selectedNode,
   viewMode,
+  disableEscapeKey = false,
   onClose,
   onOpenProvenance,
   onTraceToRiver,
@@ -27,43 +29,56 @@ export default function InspectorPanel({
 }: InspectorPanelProps) {
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const lastFocusedElementRef = React.useRef<HTMLElement | null>(null);
+  const prevSelectedNodeRef = React.useRef<SelectedNodeInfo | null>(null);
 
-  useEffect(() => {
-    if (selectedNode) {
-      lastFocusedElementRef.current = document.activeElement as HTMLElement | null;
-      setIsDetailsOpen(false); // Default to compact view on new entity selection
-    }
-  }, [selectedNode]);
-
-  const handleClose = React.useCallback(() => {
-    const closedNodeId = selectedNode?.id;
-    onClose();
-    setTimeout(() => {
-      if (viewMode === "TABLE" && closedNodeId) {
-        const tableRow = document.querySelector(`tr[data-unit-id="${closedNodeId}"]`) as HTMLElement | null;
-        if (tableRow && typeof tableRow.focus === "function") {
-          tableRow.focus();
+  const restoreFocusAfterClose = React.useCallback(
+    (closedNodeId?: string) => {
+      setTimeout(() => {
+        if (viewMode === "TABLE" && closedNodeId) {
+          const tableRow = document.querySelector(`tr[data-unit-id="${closedNodeId}"]`) as HTMLElement | null;
+          if (tableRow && typeof tableRow.focus === "function") {
+            tableRow.focus();
+            return;
+          }
+        }
+        if (
+          lastFocusedElementRef.current &&
+          typeof lastFocusedElementRef.current.focus === "function" &&
+          lastFocusedElementRef.current !== document.body &&
+          lastFocusedElementRef.current.tagName !== "CANVAS"
+        ) {
+          lastFocusedElementRef.current.focus();
           return;
         }
-      }
-      if (
-        lastFocusedElementRef.current &&
-        typeof lastFocusedElementRef.current.focus === "function" &&
-        lastFocusedElementRef.current !== document.body &&
-        lastFocusedElementRef.current.tagName !== "CANVAS"
-      ) {
-        lastFocusedElementRef.current.focus();
-        return;
-      }
-      const visibleButton = document.querySelector('[role="toolbar"] button, .dt-toolbar button, .dt-icon-rail button') as HTMLElement | null;
-      if (visibleButton && typeof visibleButton.focus === "function") {
-        visibleButton.focus();
-      }
-    }, 50);
-  }, [onClose, selectedNode, viewMode]);
+        const visibleButton = document.querySelector('[role="toolbar"] button, .dt-toolbar button, .dt-icon-rail button') as HTMLElement | null;
+        if (visibleButton && typeof visibleButton.focus === "function") {
+          visibleButton.focus();
+        }
+      }, 50);
+    },
+    [viewMode],
+  );
 
   useEffect(() => {
-    if (!selectedNode) return;
+    const prevNode = prevSelectedNodeRef.current;
+    prevSelectedNodeRef.current = selectedNode;
+
+    if (selectedNode) {
+      if (!prevNode) {
+        lastFocusedElementRef.current = document.activeElement as HTMLElement | null;
+      }
+      setIsDetailsOpen(false); // Default to compact view on new entity selection
+    } else if (prevNode) {
+      restoreFocusAfterClose(prevNode.id);
+    }
+  }, [restoreFocusAfterClose, selectedNode]);
+
+  const handleClose = React.useCallback(() => {
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!selectedNode || disableEscapeKey) return;
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         handleClose();
@@ -71,7 +86,7 @@ export default function InspectorPanel({
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleClose, selectedNode]);
+  }, [disableEscapeKey, handleClose, selectedNode]);
 
   if (!selectedNode) return null;
 

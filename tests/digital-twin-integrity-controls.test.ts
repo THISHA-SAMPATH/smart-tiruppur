@@ -26,11 +26,17 @@ import {
   computeActualScenarioComparison,
   interpretGroundwaterZonesResult,
   isTraceableEntityType,
+  isTraceVisualActive,
+  resolveEscapePriority,
   resolveTraceTargetSelection,
   SCENARIO_RAINFALL_MAX_MM,
   SCENARIO_RAINFALL_MIN_MM,
   shouldCommitAsyncResponse,
+  transitionAnalysisModeWithTraceCleanup,
+  transitionRoleWithTraceCleanup,
+  transitionToolbarMode,
   type AnalysisModeKey,
+  type DigitalTwinInteractionState,
 } from "../lib/digital-twin/integrity-controls";
 import type { SteriCityOverview } from "../lib/steri/types";
 import type { LayerToggles, UserRoleOverlay } from "../components/Terrain3DViewer";
@@ -333,4 +339,218 @@ test("Phase 3A.4.2A: Fake contour rings removed and unavailable TNPCB stations d
   const sensorRes = buildSensorLayer(ctx, [], true, { tnpcbStations: stations });
   assert.equal(sensorRes.renderedStations.every((s) => s.measurementsAvailable === false), true);
   assert.equal(sensorRes.pulseRingMesh?.visible, false);
+});
+
+test("Phase 3A.4.5C: Escape key closes only highest-priority active UI and Inspector close preserves 3D/TABLE", () => {
+  // 1. All active -> Modal closes first
+  assert.equal(
+    resolveEscapePriority({
+      isModalOpen: true,
+      isSearchOpen: true,
+      hasSelectedNode: true,
+      interactionMode: "TRACE",
+      activeTask: "TRACE",
+    }),
+    "close-modal",
+  );
+
+  // 2. Modal closed -> Search closes next
+  assert.equal(
+    resolveEscapePriority({
+      isModalOpen: false,
+      isSearchOpen: true,
+      hasSelectedNode: true,
+      interactionMode: "TRACE",
+      activeTask: "TRACE",
+    }),
+    "close-search",
+  );
+
+  // 3. Search closed -> Inspector closes next
+  assert.equal(
+    resolveEscapePriority({
+      isModalOpen: false,
+      isSearchOpen: false,
+      hasSelectedNode: true,
+      interactionMode: "TRACE",
+      activeTask: "TRACE",
+    }),
+    "close-inspector",
+  );
+
+  // 4. Inspector closed -> TRACE exits next
+  assert.equal(
+    resolveEscapePriority({
+      isModalOpen: false,
+      isSearchOpen: false,
+      hasSelectedNode: false,
+      interactionMode: "TRACE",
+      activeTask: "TRACE",
+    }),
+    "exit-trace",
+  );
+
+  // 5. Nothing open in EXPLORE or RISK/SCENARIO -> "none" (never resets camera/viewMode/scenario)
+  assert.equal(
+    resolveEscapePriority({
+      isModalOpen: false,
+      isSearchOpen: false,
+      hasSelectedNode: false,
+      interactionMode: "RISK",
+      activeTask: "SCENARIO",
+    }),
+    "none",
+  );
+
+  // Verify app/terrain/page.tsx Inspector close & Escape handling never call handleSelectTask("EXPLORE")
+  const terrainPageSrc = fs.readFileSync(
+    path.join(process.cwd(), "app", "terrain", "page.tsx"),
+    "utf8",
+  );
+  assert.match(terrainPageSrc, /resolveEscapePriority/);
+  assert.match(terrainPageSrc, /case "close-inspector":\s*setSelectedNode\(null\)/);
+  assert.match(terrainPageSrc, /disableEscapeKey=\{true\}/);
+  assert.match(terrainPageSrc, /onExitTrace=\{handleExitTrace\}/);
+  const escapeEffectMatch = terrainPageSrc.match(
+    /const handleKeyDown = \(e: KeyboardEvent\) => \{[\s\S]*?\}, \[[^\]]*\]\);/,
+  );
+  assert.ok(escapeEffectMatch?.[0]);
+  assert.doesNotMatch(escapeEffectMatch[0], /handleSelectTask\(/);
+  assert.doesNotMatch(escapeEffectMatch[0], /setViewMode\(/);
+  // Closing Inspector via InspectorPanel preserves 3D and TABLE views without overriding viewMode
+  const inspectorSrc = fs.readFileSync(
+    path.join(process.cwd(), "components", "digital-twin", "InspectorPanel.tsx"),
+    "utf8",
+  );
+  assert.match(inspectorSrc, /disableEscapeKey/);
+  assert.match(inspectorSrc, /viewMode === "TABLE"/);
+
+  const modalSrc = fs.readFileSync(
+    path.join(process.cwd(), "components", "digital-twin", "DataProvenanceModal.tsx"),
+    "utf8",
+  );
+  assert.match(modalSrc, /role="dialog"/);
+  assert.match(modalSrc, /aria-modal="true"/);
+});
+
+test("Phase 3A.4.5C: Role changes and analysis-mode changes cleanly deactivate TRACE and stale trace indicators", () => {
+  const traceUnitTarget = resolveTraceTargetSelection(null, "sim_unit_007");
+  assert.ok(traceUnitTarget);
+
+  const activeTraceState: DigitalTwinInteractionState = {
+    activeTask: "TRACE",
+    interactionMode: "TRACE",
+    mode: "BASELINE",
+    compareWithBaseline: false,
+    selectedNode: traceUnitTarget,
+    layers: applyGuidedTaskLayers(BASE_OBSERVED_LAYERS, "TRACE", { groundwaterAvailable: true }),
+    activeRailTab: "analysis",
+    activeAnalysisMode: "water",
+    userRole: "REGULATOR",
+  };
+
+  assert.equal(
+    isTraceVisualActive({
+      interactionMode: activeTraceState.interactionMode,
+      selectedNode: activeTraceState.selectedNode,
+      layers: activeTraceState.layers,
+    }),
+    true,
+  );
+
+  // Stale trace visual is immediately false if target missing or river/units layers disabled
+  assert.equal(
+    isTraceVisualActive({
+      interactionMode: "TRACE",
+      selectedNode: null,
+      layers: activeTraceState.layers,
+    }),
+    false,
+  );
+  assert.equal(
+    isTraceVisualActive({
+      interactionMode: "TRACE",
+      selectedNode: traceUnitTarget,
+      layers: { ...activeTraceState.layers, units: false },
+    }),
+    false,
+  );
+
+  // Switching role must clean up TRACE target, interactionMode, activeTask, and trace visuals
+  for (const role of ["CITIZEN", "GROUNDWATER_OFFICER", "INDUSTRY", "REGULATOR"] as UserRoleOverlay[]) {
+    const afterRole = transitionRoleWithTraceCleanup(activeTraceState, role, {
+      groundwaterAvailable: true,
+    });
+    assert.equal(afterRole.userRole, role);
+    assert.equal(afterRole.interactionMode, "EXPLORE");
+    assert.equal(afterRole.activeTask, "EXPLORE");
+    assert.equal(afterRole.selectedNode, null);
+    assert.equal(
+      isTraceVisualActive({
+        interactionMode: afterRole.interactionMode,
+        selectedNode: afterRole.selectedNode,
+        layers: afterRole.layers,
+      }),
+      false,
+    );
+  }
+
+  // Switching analysis mode must also clean up TRACE target, interactionMode, and activeTask
+  for (const modeKey of ["baseline", "steri", "water", "groundwater", "flood", "compliance"] as AnalysisModeKey[]) {
+    const afterMode = transitionAnalysisModeWithTraceCleanup(activeTraceState, modeKey, {
+      groundwaterAvailable: true,
+    });
+    assert.equal(afterMode.activeAnalysisMode, modeKey);
+    assert.notEqual(afterMode.interactionMode, "TRACE");
+    assert.notEqual(afterMode.activeTask, "TRACE");
+    assert.equal(afterMode.selectedNode, null);
+    assert.equal(
+      isTraceVisualActive({
+        interactionMode: afterMode.interactionMode,
+        selectedNode: afterMode.selectedNode,
+        layers: afterMode.layers,
+      }),
+      false,
+    );
+  }
+});
+
+test("Phase 3A.4.5C: Baseline and Scenario toolbar controls deterministically synchronize task, risk layer, and scenario states", () => {
+  const traceUnitTarget = resolveTraceTargetSelection(null, "sim_unit_007");
+  const initialExplore: DigitalTwinInteractionState = {
+    activeTask: "TRACE",
+    interactionMode: "TRACE",
+    mode: "BASELINE",
+    compareWithBaseline: false,
+    selectedNode: traceUnitTarget,
+    layers: applyGuidedTaskLayers(BASE_OBSERVED_LAYERS, "TRACE", { groundwaterAvailable: true }),
+    activeRailTab: "layers",
+    activeAnalysisMode: "baseline",
+    userRole: "REGULATOR",
+  };
+
+  // Switching to Scenario via toolbar cleans up TRACE, activates SCENARIO task, RISK mode, comparison & steriRisk
+  const scenarioState = transitionToolbarMode(initialExplore, "SCENARIO");
+  assert.equal(scenarioState.mode, "SCENARIO");
+  assert.equal(scenarioState.activeTask, "SCENARIO");
+  assert.equal(scenarioState.interactionMode, "RISK");
+  assert.equal(scenarioState.compareWithBaseline, true);
+  assert.equal(scenarioState.layers.steriRisk, true);
+  assert.equal(scenarioState.selectedNode, null);
+  assert.equal(scenarioState.activeRailTab, "scenario");
+
+  // Switching back to Baseline via toolbar turns off steriRisk, comparison, scenario task & resets to EXPLORE cleanly
+  const backToBaseline = transitionToolbarMode(
+    {
+      ...initialExplore,
+      ...scenarioState,
+    },
+    "BASELINE",
+  );
+  assert.equal(backToBaseline.mode, "BASELINE");
+  assert.equal(backToBaseline.activeTask, "EXPLORE");
+  assert.equal(backToBaseline.interactionMode, "EXPLORE");
+  assert.equal(backToBaseline.compareWithBaseline, false);
+  assert.equal(backToBaseline.layers.steriRisk, false);
+  assert.equal(backToBaseline.activeRailTab, "layers");
 });

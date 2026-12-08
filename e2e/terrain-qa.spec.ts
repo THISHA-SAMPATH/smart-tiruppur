@@ -1978,4 +1978,106 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       await session.context.close();
     }
   });
+
+  test("14. Verifies Phase 3A.4.5B & 4.5C request deduplication, Escape priority, Inspector view preservation, TRACE cleanup, and toolbar sync", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(
+      browser,
+      regulatorUser,
+      { width: 1366, height: 768 },
+    );
+    try {
+      const { page, apiErrors, consoleErrors, pageErrors } = session;
+      let steriRequests = 0;
+      let geoRequestsAfterInitial = 0;
+      let initialPhaseDone = false;
+
+      page.on("request", (req) => {
+        const pathname = new URL(req.url()).pathname;
+        if (pathname === "/api/steri" && req.method() === "POST") {
+          steriRequests += 1;
+        }
+        if (initialPhaseDone && pathname.startsWith("/geo/")) {
+          geoRequestsAfterInitial += 1;
+        }
+      });
+
+      await page.waitForTimeout(400);
+      initialPhaseDone = true;
+
+      // 1. GeoJSON cache avoids refetching across Table -> 3D view switches
+      await page.getByRole("button", { name: "Table", exact: true }).click();
+      await expect(page.locator("canvas")).toHaveCount(0);
+      await page.getByRole("button", { name: "3D", exact: true }).click();
+      await expect(page.locator("canvas")).toHaveCount(1);
+      await page.waitForTimeout(300);
+      expect(geoRequestsAfterInitial).toBe(0);
+
+      // 2. Escape priority: Search -> Inspector -> TRACE exit, preserving 3D and TABLE views
+      await page.getByRole("button", { name: "Trace", exact: true }).click();
+      const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+      await expect(inspector).toBeVisible();
+      await expect(page.getByText("TRACE POLLUTION", { exact: true })).toBeVisible();
+
+      // Open Search dropdown while Inspector & TRACE are active
+      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      await searchBox.fill("Unit 007");
+      await expect(page.getByText("Angeripalayam Processing 007").first()).toBeVisible();
+
+      // 1st Escape: closes ONLY Search dropdown
+      await page.keyboard.press("Escape");
+      await expect(page.getByText("Simulated Demo Facility").first()).toHaveCount(0);
+      await expect(inspector).toBeVisible();
+
+      // 2nd Escape: closes ONLY Inspector while preserving 3D view
+      await page.keyboard.press("Escape");
+      await expect(inspector).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "3D", exact: true })).toHaveClass(/active/);
+      await expect(page.locator("canvas")).toHaveCount(1);
+
+      // 3rd Escape: exits TRACE cleanly while still preserving 3D view
+      await page.keyboard.press("Escape");
+      await expect(page.getByText("TRACE POLLUTION", { exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "3D", exact: true })).toHaveClass(/active/);
+
+      // Preserves TABLE view on Escape even after TRACE was active
+      await page.getByRole("button", { name: "Trace", exact: true }).click();
+      await expect(inspector).toBeVisible();
+      await page.getByRole("button", { name: "Table", exact: true }).click();
+      await expect(page.locator("canvas")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("button", { name: "Table", exact: true })).toHaveClass(/active/);
+      await expect(page.locator("canvas")).toHaveCount(0);
+      await page.getByRole("button", { name: "3D", exact: true }).click();
+      await expect(page.locator("canvas")).toHaveCount(1);
+
+      // 3. Role change & analysis-mode change clean up TRACE completely
+      await page.getByRole("button", { name: "Trace", exact: true }).click();
+      await expect(page.getByText("TRACE POLLUTION", { exact: true })).toBeVisible();
+      await page.getByRole("combobox", { name: "Select User Role View" }).selectOption("CITIZEN");
+      await expect(page.getByText("TRACE POLLUTION", { exact: true })).toHaveCount(0);
+      await expect(inspector).toHaveCount(0);
+
+      await page.getByRole("button", { name: "Trace", exact: true }).click();
+      await expect(page.getByText("TRACE POLLUTION", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: /Groundwater/i }).click();
+      await expect(page.getByText("TRACE POLLUTION", { exact: true })).toHaveCount(0);
+      await expect(inspector).toHaveCount(0);
+
+      // 4. Toolbar Scenario & Baseline synchronization
+      await page.getByRole("button", { name: "Scenario", exact: true }).first().click();
+      await expect(page.getByText("STERI RISK TIERS (MODELLED)")).toBeVisible();
+      await page.getByRole("button", { name: "Baseline", exact: true }).click();
+      await expect(page.getByText("STERI RISK TIERS (MODELLED)")).toHaveCount(0);
+
+      expect(steriRequests).toBeGreaterThanOrEqual(1);
+      expect(apiErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
 });

@@ -587,3 +587,193 @@ export function buildFigureExportMetadata(params: {
       : "● TNPCB Station Metadata (Readings Unavailable)  ── Mapped OSM Centerline",
   };
 }
+
+export type EscapePriorityAction =
+  | "close-modal"
+  | "close-search"
+  | "close-inspector"
+  | "exit-trace"
+  | "none";
+
+export function resolveEscapePriority(params: {
+  isModalOpen: boolean;
+  isSearchOpen: boolean;
+  hasSelectedNode: boolean;
+  interactionMode: "EXPLORE" | "TRACE" | "RISK";
+  activeTask: GuidedTaskKey;
+}): EscapePriorityAction {
+  if (params.isModalOpen) return "close-modal";
+  if (params.isSearchOpen) return "close-search";
+  if (params.hasSelectedNode) return "close-inspector";
+  if (params.interactionMode === "TRACE" || params.activeTask === "TRACE") {
+    return "exit-trace";
+  }
+  return "none";
+}
+
+export function isTraceVisualActive(params: {
+  interactionMode?: "EXPLORE" | "TRACE" | "RISK";
+  selectedNode?: SelectedNodeInfo | null;
+  layers?: LayerToggles;
+}): boolean {
+  if (params.interactionMode !== "TRACE") return false;
+  if (!isTraceableEntityType(params.selectedNode?.type)) return false;
+  if (params.layers && (!params.layers.units || !params.layers.river)) {
+    return false;
+  }
+  return true;
+}
+
+export interface DigitalTwinInteractionState {
+  activeTask: GuidedTaskKey;
+  interactionMode: "EXPLORE" | "TRACE" | "RISK";
+  mode: "BASELINE" | "SCENARIO";
+  compareWithBaseline: boolean;
+  selectedNode: SelectedNodeInfo | null;
+  layers: LayerToggles;
+  activeRailTab: "layers" | "analysis" | "scenario" | "provenance" | null;
+  activeAnalysisMode: AnalysisModeKey;
+  userRole: UserRoleOverlay;
+}
+
+function clearTraceIfInvalidOrRequested(
+  state: Pick<
+    DigitalTwinInteractionState,
+    "activeTask" | "interactionMode" | "selectedNode" | "layers"
+  >,
+  nextLayers: LayerToggles,
+  forceClearTrace: boolean,
+): Pick<DigitalTwinInteractionState, "activeTask" | "interactionMode" | "selectedNode"> {
+  const wasTracing =
+    state.interactionMode === "TRACE" || state.activeTask === "TRACE";
+  const traceSupportedByLayers = Boolean(nextLayers.units && nextLayers.river);
+
+  if (wasTracing && (forceClearTrace || !traceSupportedByLayers)) {
+    const clearNode =
+      state.selectedNode && isTraceableEntityType(state.selectedNode.type)
+        ? null
+        : state.selectedNode;
+    return {
+      activeTask: state.activeTask === "TRACE" ? "EXPLORE" : state.activeTask,
+      interactionMode: "EXPLORE",
+      selectedNode: clearNode,
+    };
+  }
+
+  return {
+    activeTask: state.activeTask,
+    interactionMode: state.interactionMode,
+    selectedNode: state.selectedNode,
+  };
+}
+
+export function transitionRoleWithTraceCleanup(
+  state: DigitalTwinInteractionState,
+  nextRole: UserRoleOverlay,
+  options: { groundwaterAvailable?: boolean } = {},
+): Pick<
+  DigitalTwinInteractionState,
+  "userRole" | "layers" | "activeTask" | "interactionMode" | "selectedNode"
+> {
+  const nextLayers = applyRoleOverlayLayers(state.layers, nextRole, options);
+  const traceCleaned = clearTraceIfInvalidOrRequested(state, nextLayers, true);
+  let nextSelectedNode = traceCleaned.selectedNode;
+  if (nextSelectedNode?.type === "groundwater" && !nextLayers.groundwater) {
+    nextSelectedNode = null;
+  } else if (nextSelectedNode && isTraceableEntityType(nextSelectedNode.type) && !nextLayers.units) {
+    nextSelectedNode = null;
+  }
+
+  return {
+    userRole: nextRole,
+    layers: nextLayers,
+    activeTask: traceCleaned.activeTask,
+    interactionMode:
+      traceCleaned.interactionMode === "RISK" && !nextLayers.steriRisk
+        ? "EXPLORE"
+        : traceCleaned.interactionMode,
+    selectedNode: nextSelectedNode,
+  };
+}
+
+export function transitionAnalysisModeWithTraceCleanup(
+  state: DigitalTwinInteractionState,
+  modeKey: AnalysisModeKey,
+  options: { groundwaterAvailable?: boolean } = {},
+): Pick<
+  DigitalTwinInteractionState,
+  "activeAnalysisMode" | "layers" | "activeTask" | "interactionMode" | "selectedNode"
+> {
+  const nextLayers = applyAnalysisModeLayers(state.layers, modeKey, options);
+  const traceCleaned = clearTraceIfInvalidOrRequested(state, nextLayers, true);
+  let nextSelectedNode = traceCleaned.selectedNode;
+  if (nextSelectedNode?.type === "groundwater" && !nextLayers.groundwater) {
+    nextSelectedNode = null;
+  } else if (nextSelectedNode && isTraceableEntityType(nextSelectedNode.type) && !nextLayers.units) {
+    nextSelectedNode = null;
+  }
+
+  const nextInteractionMode =
+    modeKey === "baseline" && traceCleaned.interactionMode === "RISK" && !nextLayers.steriRisk
+      ? "EXPLORE"
+      : traceCleaned.interactionMode;
+
+  return {
+    activeAnalysisMode: modeKey,
+    layers: nextLayers,
+    activeTask: traceCleaned.activeTask,
+    interactionMode: nextInteractionMode,
+    selectedNode: nextSelectedNode,
+  };
+}
+
+export function transitionToolbarMode(
+  state: DigitalTwinInteractionState,
+  targetMode: "BASELINE" | "SCENARIO",
+): Pick<
+  DigitalTwinInteractionState,
+  | "mode"
+  | "compareWithBaseline"
+  | "activeTask"
+  | "interactionMode"
+  | "selectedNode"
+  | "layers"
+  | "activeRailTab"
+> {
+  if (targetMode === "BASELINE") {
+    const nextLayers = withDisabledScientificPlaceholders({
+      ...state.layers,
+      steriRisk: false,
+    });
+    const traceCleaned = clearTraceIfInvalidOrRequested(state, nextLayers, true);
+    return {
+      mode: "BASELINE",
+      compareWithBaseline: false,
+      activeTask:
+        traceCleaned.activeTask === "SCENARIO" ||
+        traceCleaned.activeTask === "FLOOD" ||
+        traceCleaned.activeTask === "TRACE"
+          ? "EXPLORE"
+          : traceCleaned.activeTask,
+      interactionMode: "EXPLORE",
+      selectedNode: traceCleaned.selectedNode,
+      layers: nextLayers,
+      activeRailTab: state.activeRailTab === "scenario" ? "layers" : state.activeRailTab,
+    };
+  }
+
+  const nextLayers = withDisabledScientificPlaceholders({
+    ...state.layers,
+    steriRisk: true,
+  });
+  const traceCleaned = clearTraceIfInvalidOrRequested(state, nextLayers, true);
+  return {
+    mode: "SCENARIO",
+    compareWithBaseline: true,
+    activeTask: "SCENARIO",
+    interactionMode: "RISK",
+    selectedNode: traceCleaned.selectedNode,
+    layers: nextLayers,
+    activeRailTab: "scenario",
+  };
+}
