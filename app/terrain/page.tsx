@@ -44,13 +44,19 @@ import {
   applyToggleAllSimulationLayers,
   buildSteriScenarioPayload,
   clampScenarioRainfallMm,
-  interpretGroundwaterZonesResult,
   resolveTraceTargetSelection,
   SCENARIO_RAINFALL_DEFAULT_MM,
   shouldCommitAsyncResponse,
   type AnalysisModeKey,
   type GroundwaterUiState,
 } from "@/lib/digital-twin/integrity-controls";
+import {
+  createSteriBaselineState,
+  executeSteriFetch,
+  resolveSteriEffectTiming,
+  runGuardedGroundwaterZonesFetch,
+  type SteriBaselineState,
+} from "@/lib/digital-twin/request-lifecycle";
 import type { SteriCityOverview } from "@/lib/steri/types";
 import "@/app/digital-twin.css";
 
@@ -81,7 +87,9 @@ export default function Terrain3DPage() {
   const [steriLoading, setSteriLoading] = useState<boolean>(false);
   const [steriUnavailable, setSteriUnavailable] = useState(false);
   const steriRequestSeqRef = useRef<number>(0);
-  const steriBaselineRef = useRef<SteriCityOverview | null>(null);
+  const steriBaselineStateRef = useRef<SteriBaselineState>(createSteriBaselineState());
+  const lastManualRunNonceRef = useRef<number>(0);
+  const groundwaterRequestSeqRef = useRef<number>(0);
   const [compareWithBaseline, setCompareWithBaseline] = useState(false);
   const [terrainProvenance, setTerrainProvenance] = useState<TerrainSourceSummary | null>(null);
   const [stationsCoverage, setStationsCoverage] = useState<TNPCBStationsCoverageSummary | null>(null);
@@ -141,18 +149,28 @@ export default function Terrain3DPage() {
       groundwaterDraftPct: groundwaterDraft,
     });
 
-    const postSteri = async (body: object) => {
+    const postSteri = async (
+      body: { scenario: ReturnType<typeof buildSteriScenarioPayload> },
+      signal: AbortSignal,
+    ) => {
       const response = await fetch("/api/steri", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        signal: controller.signal,
+        signal,
       });
       if (!response.ok) throw new Error(`STERI API request failed (${response.status})`);
       return response.json() as Promise<SteriCityOverview>;
     };
 
+    const { delayMs, nextHandledManualRunNonce } = resolveSteriEffectTiming({
+      mode,
+      scenarioRunNonce,
+      lastManualRunNonce: lastManualRunNonceRef.current,
+    });
+
     const runFetch = async () => {
+      lastManualRunNonceRef.current = nextHandledManualRunNonce;
       setSteriLoading(true);
       try {
         const baselinePayload = buildSteriScenarioPayload({
@@ -162,17 +180,18 @@ export default function Terrain3DPage() {
           groundwaterDraftPct: 100,
         });
 
-        const [current, baseline] = await Promise.all([
-          postSteri({ scenario }),
-          steriBaselineRef.current
-            ? Promise.resolve(steriBaselineRef.current)
-            : postSteri({ scenario: baselinePayload }),
-        ]);
+        const { current, baseline } = await executeSteriFetch({
+          mode,
+          scenarioPayload: scenario,
+          baselinePayload,
+          baselineState: steriBaselineStateRef.current,
+          signal: controller.signal,
+          postSteri,
+        });
 
         if (!shouldCommitAsyncResponse(requestSeq, steriRequestSeqRef.current, controller.signal.aborted)) {
           return;
         }
-        steriBaselineRef.current = baseline;
         setSteriOverview(current);
         setSteriBaseline(baseline);
         setSteriUnavailable(false);
@@ -190,8 +209,7 @@ export default function Terrain3DPage() {
       }
     };
 
-    // Debounce interactive SCENARIO slider adjustments cleanly; load baseline immediately.
-    const delayMs = mode === "SCENARIO" && scenarioRunNonce === 0 ? 250 : 0;
+    // Debounce interactive SCENARIO slider adjustments (250ms); run baseline & manual clicks immediately.
     const timer = setTimeout(() => {
       void runFetch();
     }, delayMs);
@@ -202,20 +220,24 @@ export default function Terrain3DPage() {
     };
   }, [mode, rainfall, dischargeLoad, groundwaterDraft, scenarioRunNonce]);
 
-  // Fetch Groundwater Zone Data with explicit unavailable handling on 503/stale failure
+  // Fetch Groundwater Zone Data with AbortSignal propagation and stale-response protection
   useEffect(() => {
     const controller = new AbortController();
+    const requestSeq = ++groundwaterRequestSeqRef.current;
     setUnitCount(12);
     setActiveAlerts(0);
-    void (async () => {
-      const zonesRes = await getGroundwaterZones();
-      if (controller.signal.aborted) return;
-      const nextState = interpretGroundwaterZonesResult(zonesRes);
-      setGroundwaterState(nextState);
-      if (nextState.status !== "live") {
-        setLayers((prev) => ({ ...prev, groundwater: false }));
-      }
-    })();
+    void runGuardedGroundwaterZonesFetch({
+      requestSeq,
+      getLatestSeq: () => groundwaterRequestSeqRef.current,
+      signal: controller.signal,
+      fetchZones: getGroundwaterZones,
+      onCommit: (nextState) => {
+        setGroundwaterState(nextState);
+        if (nextState.status !== "live") {
+          setLayers((prev) => ({ ...prev, groundwater: false }));
+        }
+      },
+    });
     return () => controller.abort();
   }, []);
 
