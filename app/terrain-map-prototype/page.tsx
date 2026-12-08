@@ -3581,16 +3581,16 @@ export default function TerrainMapPrototypePage() {
                       {/* Topographic parameters */}
                       <div style={{ marginTop: "8px", fontSize: "11.5px", lineHeight: "1.5", color: "#334155" }}>
                         <div style={{ display: "flex", justifyContent: "space-between" }}>
-                          <span>Nominal Elevation:</span>
-                          <strong>{currentZone.elevationMetersASL} m ASL (nominal profile)</strong>
+                          <span>Est. Elevation (Static):</span>
+                          <strong>{currentZone.elevationMetersASL} m ASL (estimated parameter)</strong>
                         </div>
                         <div style={{ display: "flex", justifyContent: "space-between" }}>
-                          <span>Terrain Slope:</span>
-                          <strong>{currentZone.slopeDegrees}° (profile constant)</strong>
+                          <span>Est. Slope (Static):</span>
+                          <strong>{currentZone.slopeDegrees}° (estimated parameter)</strong>
                         </div>
                         <div style={{ display: "flex", justifyContent: "space-between" }}>
-                          <span>Distance to River:</span>
-                          <strong>{currentZone.riverProximityMeters} m</strong>
+                          <span>Est. River Distance (Static):</span>
+                          <strong>{currentZone.riverProximityMeters} m (estimated parameter)</strong>
                         </div>
                         <div style={{ display: "flex", justifyContent: "space-between", marginTop: "3px", paddingTop: "3px", borderTop: "1px dashed #e2e8f0" }}>
                           <span>Modelled Accumulation Index:</span>
@@ -3645,12 +3645,12 @@ export default function TerrainMapPrototypePage() {
 
                         {/* Inspection segments & citizen complaints */}
                         <div style={{ marginTop: "6px", display: "flex", justifyContent: "space-between", fontSize: "10.5px", color: "#475569" }}>
-                          <span>Municipal Inspections:</span>
+                          <span>Placeholder Segment Labels (Static):</span>
                           <strong>{currentZone.inspectionSegmentsRequired.join(", ")}</strong>
                         </div>
                         <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10.5px", color: "#475569" }}>
-                          <span>Citizen Drainage Complaints:</span>
-                          <strong>{currentZone.nearbyCitizenComplaintsCount} registered</strong>
+                          <span>Static Sector Baseline Count:</span>
+                          <strong>{currentZone.nearbyCitizenComplaintsCount} static ref.</strong>
                         </div>
                       </div>
                     </div>
@@ -3673,9 +3673,9 @@ export default function TerrainMapPrototypePage() {
                   <strong style={{ display: "block", marginBottom: "3px" }}>
                     ⚠️ Scientific Integrity & Provenance Notice:
                   </strong>
-                  This overlay displays <strong>sector-level modelled risk indicators</strong> at discrete assessment points. It is <strong>NOT an inundation map or validated flood forecast</strong>.
-                  Elevations and slopes are nominal sector profile estimates from baseline parameters, not real-time or measured 30 m DEM raster grids.
-                  The calculation applies steady-state multi-criteria weighting (rainfall, slope, proximity to Noyyal channel). It does not compute hydrodynamic 2D shallow water equations, flood boundaries, inundation depths, or structural damage estimates.
+                  This overlay displays <strong>MODELLED sector-level risk indicators</strong> at 6 discrete assessment points. It is <strong>NOT an inundation map, physical flood boundary, or validated hydraulic forecast</strong>.
+                  Elevation, slope, and river-distance inputs are <strong>ESTIMATED static sector profile constants</strong>; raster DEM sampling is <strong>UNAVAILABLE</strong> in this flood screening pipeline, and no municipal stormwater drainage GIS or live hydrometric observations are consumed.
+                  The calculation applies steady-state multi-criteria weighting to rainfall scenarios and does not solve 2D shallow-water equations or structural damage estimates.
                 </div>
 
                 {/* Action button */}
@@ -4599,7 +4599,7 @@ export default function TerrainMapPrototypePage() {
 
                       {/* Provenance & Limitations */}
                       <div style={{ fontSize: "9px", color: "#64748b", marginTop: "8px", fontStyle: "italic", lineHeight: "1.35" }}>
-                        Provenance: Modelled multi-criteria terrain accumulation based on 30m DEM slope/elevation profiles at 6 discrete sector coordinates. Not a 2D hydrodynamic hydraulic boundary or building-specific inundation forecast.
+                        Provenance: MODELLED multi-criteria screening score derived from ESTIMATED static sector elevation, slope, and river-distance parameters across 6 discrete sector points (raster DEM input: UNAVAILABLE; drainage GIS: UNAVAILABLE). Not a 2D hydrodynamic hydraulic boundary or building-specific inundation forecast.
                       </div>
                     </div>
                   )}

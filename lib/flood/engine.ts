@@ -37,15 +37,15 @@ export const FLOOD_SCENARIOS: Record<FloodScenarioPreset, FloodScenarioConfig> =
 };
 
 /**
- * Runs the Terrain-based flood risk estimation pipeline:
- * DEM elevation/slope -> drainage geometry -> rainfall scenario -> river conditions -> low-elevation accumulation -> flood-risk score.
+ * Runs the sector-level multi-criteria flood-risk screening calculation:
+ * static estimated sector parameters (elevation, slope, river distance) + rainfall preset -> relative accumulation & risk score.
  */
 export function runFloodAnalysisPipeline(
   preset: FloodScenarioPreset = "HEAVY_RAIN"
 ): FloodAnalysisResult {
   const scenario = FLOOD_SCENARIOS[preset];
 
-  // Base spatial sectors in Tiruppur with topography profiles
+  // Static estimated sector parameters (hardcoded profile assumptions, not sampled from raster DEM or GIS layers)
   const baseSectors = [
     {
       id: "kasipalayam",
@@ -150,15 +150,25 @@ export function runFloodAnalysisPipeline(
   return {
     scenario,
     modelType: "Terrain-based flood risk estimation",
-    modelDescription: "Simplified spatial multi-criteria terrain accumulation estimation based on DEM topography, slope, and Noyyal river channel proximity.",
+    modelDescription:
+      "Modelled multi-criteria sector flood-risk screening derived from static estimated sector elevation, slope, and river-distance parameters under rainfall scenarios (no raster DEM grid is sampled).",
     citywideMaxAccumulationMeters: maxDepth,
     highRiskZonesCount: highRiskCount,
     affectedZones,
     methodologyProvenance: {
-      demResolutionMeters: 30,
-      riverGeometrySource: "OpenStreetMap Noyyal GeoJSON Channel",
-      drainageNetworkSource: "Municipal Stormwater Drainage Lines Registry",
-      disclaimer: "This model provides simplified spatial terrain risk estimation. It is not a physically accurate 2D hydrodynamic hydraulic simulation.",
+      outputProvenance: "MODELLED",
+      parameterProvenance: "ESTIMATED",
+      rasterDemProvenance: "UNAVAILABLE",
+      elevationInputSource: "STATIC_SECTOR_PARAMETERS",
+      demResolutionMeters: null,
+      demDatasetStatus:
+        "Unavailable in flood engine — no raster DEM grid is loaded or sampled; predefined estimated sector elevation constants are used instead.",
+      riverGeometrySource:
+        "Estimated static sector-to-river distance constants (OpenStreetMap Noyyal GIS geometry is not parsed by this calculation)",
+      drainageNetworkSource:
+        "Static placeholder segment labels only (no municipal stormwater drainage GIS registry is loaded or evaluated)",
+      disclaimer:
+        "Modelled screening output calculated from predefined estimated sector parameters (elevation, slope, and river-distance constants) and scenario rainfall assumptions. Raster DEM sampling, hydrometric flow measurements, and verified municipal drainage GIS are unavailable to this calculation; it is not a physically validated 2D hydrodynamic simulation.",
     },
     timestamp: new Date().toISOString(),
   };

@@ -14,9 +14,9 @@ export default function FloodAnalysisPage() {
       <header className="workspace-header">
         <div>
           <p className="eyebrow">ENVIRONMENTAL INTELLIGENCE · RESEARCH MODULE</p>
-          <h1>Terrain-Aware Flood-Risk Analysis & Scenario Mode</h1>
+          <h1>Flood-Risk Screening &amp; Scenario Mode</h1>
           <p>
-            Spatial multi-criteria terrain risk estimation combining DEM elevation topography, surface slope, Noyyal River channel proximity, and stormwater drainage lines under varying monsoon rainfall scenarios.
+            Modelled multi-criteria sector risk screening calculated from predefined estimated sector parameters (elevation, slope, and river-distance assumptions) under hypothetical monsoon rainfall scenarios. Does not sample a raster DEM or run a physically validated hydraulic simulation.
           </p>
         </div>
 
@@ -52,9 +52,15 @@ export default function FloodAnalysisPage() {
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "12px" }}>
           <div>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px" }}>
-              <span className="badge badge-normal" style={{ fontSize: "10px", background: "rgba(14, 165, 233, 0.1)", color: "#0284c7" }}>
-                ⚡ {analysis.modelType}
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}>
+              <span className="badge badge-normal" style={{ fontSize: "10px", background: "rgba(99, 102, 241, 0.12)", color: "#4338ca" }}>
+                {analysis.methodologyProvenance.outputProvenance} · {analysis.modelType}
+              </span>
+              <span className="badge badge-normal" style={{ fontSize: "10px", background: "rgba(217, 119, 6, 0.12)", color: "#b45309" }}>
+                {analysis.methodologyProvenance.parameterProvenance} Sector Parameters
+              </span>
+              <span className="badge badge-normal" style={{ fontSize: "10px", background: "rgba(100, 116, 139, 0.12)", color: "#475569" }}>
+                Raster DEM: {analysis.methodologyProvenance.rasterDemProvenance}
               </span>
               <span className="small muted mono" style={{ fontSize: "10px" }}>
                 Scenario: {analysis.scenario.preset}
@@ -93,7 +99,7 @@ export default function FloodAnalysisPage() {
       {/* Affected Spatial Zones Grid */}
       <div style={{ marginTop: "16px" }}>
         <h3 style={{ fontSize: "16px", fontWeight: 700, margin: "0 0 12px 0" }}>
-          Terrain Elevation & Accumulation Analysis ({analysis.affectedZones.length} Spatial Sectors)
+          Modelled Sector Accumulation Screening ({analysis.affectedZones.length} Spatial Sectors)
         </h3>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "16px" }}>
@@ -116,7 +122,8 @@ export default function FloodAnalysisPage() {
                   <div>
                     <h4 style={{ margin: 0, fontSize: "15px", fontWeight: 700 }}>{zone.zoneName}</h4>
                     <span className="small muted" style={{ fontSize: "11px" }}>
-                      Elevation: <strong className="mono">{zone.elevationMetersASL}m ASL</strong> · Slope: {zone.slopeDegrees}° · River Dist: {zone.riverProximityMeters}m
+                      Est. Sector Params ({analysis.methodologyProvenance.parameterProvenance}):{" "}
+                      <strong className="mono">{zone.elevationMetersASL}m ASL</strong> · Slope: {zone.slopeDegrees}° · River Dist: {zone.riverProximityMeters}m
                     </span>
                   </div>
 
@@ -137,14 +144,14 @@ export default function FloodAnalysisPage() {
 
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", margin: "12px 0" }}>
                   <div>
-                    <span className="small muted">Est. Accumulation</span>
+                    <span className="small muted">Modelled Accumulation Index</span>
                     <div className="mono" style={{ fontSize: "20px", fontWeight: 800, color: "#0284c7" }}>
                       {zone.accumulationDepthMeters} m
                     </div>
                   </div>
 
                   <div style={{ textAlign: "right" }}>
-                    <span className="small muted">Drainage Choke Risk</span>
+                    <span className="small muted">Modelled Flood Risk Score</span>
                     <div className="mono" style={{ fontSize: "20px", fontWeight: 800, color: scoreColor }}>
                       {(zone.floodRiskScore * 100).toFixed(0)}%
                     </div>
@@ -152,13 +159,13 @@ export default function FloodAnalysisPage() {
                 </div>
 
                 <div style={{ fontSize: "11px", marginBottom: "8px" }}>
-                  <strong style={{ color: "var(--color-indigo)", display: "block" }}>Required Inspection Segments:</strong>
+                  <strong style={{ color: "var(--color-indigo)", display: "block" }}>Placeholder Segment Labels (Static):</strong>
                   <span className="muted">{zone.inspectionSegmentsRequired.join(", ")}</span>
                 </div>
 
                 <div style={{ fontSize: "11px", paddingTop: "8px", borderTop: "1px solid var(--hairline)", display: "flex", justifyContent: "space-between" }} className="muted">
-                  <span>Affected Infra: {zone.estimatedAffectedInfrastructure.length} Items</span>
-                  <span>Citizen Complaints: {zone.nearbyCitizenComplaintsCount} Reports</span>
+                  <span>Static Reference Labels: {zone.estimatedAffectedInfrastructure.length} Items</span>
+                  <span>Static Baseline Count: {zone.nearbyCitizenComplaintsCount} Reports</span>
                 </div>
               </div>
             );
@@ -169,15 +176,34 @@ export default function FloodAnalysisPage() {
       {/* Methodology & Provenance Section */}
       <div className="card" style={{ marginTop: "24px", padding: "20px", background: "var(--paper-raised)" }}>
         <h3 style={{ margin: "0 0 10px 0", fontSize: "16px", fontWeight: 700 }}>
-          📐 Methodology & Model Provenance Disclaimer
+          📐 Methodology &amp; Model Provenance Disclaimer
         </h3>
-        <p className="small muted" style={{ lineHeight: 1.6, margin: "0 0 10px 0" }}>
+        <p className="small muted" style={{ lineHeight: 1.6, margin: "0 0 12px 0" }}>
           {analysis.methodologyProvenance.disclaimer}
         </p>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px", fontSize: "11px" }}>
-          <div><strong>DEM Resolution:</strong> {analysis.methodologyProvenance.demResolutionMeters}m SRTM Surface Elevation</div>
-          <div><strong>River Channel:</strong> {analysis.methodologyProvenance.riverGeometrySource}</div>
-          <div><strong>Drainage Lines:</strong> {analysis.methodologyProvenance.drainageNetworkSource}</div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px", fontSize: "11px" }}>
+          <div>
+            <strong>Flood Risk Output ({analysis.methodologyProvenance.outputProvenance}):</strong>{" "}
+            {analysis.modelDescription}
+          </div>
+          <div>
+            <strong>Elevation Inputs ({analysis.methodologyProvenance.parameterProvenance}):</strong>{" "}
+            Predefined sector profile constants ({analysis.methodologyProvenance.elevationInputSource})
+          </div>
+          <div>
+            <strong>Raster DEM Input ({analysis.methodologyProvenance.rasterDemProvenance}):</strong>{" "}
+            {analysis.methodologyProvenance.demResolutionMeters === null
+              ? `Not sampled (resolution: null) — ${analysis.methodologyProvenance.demDatasetStatus}`
+              : `${analysis.methodologyProvenance.demResolutionMeters} m`}
+          </div>
+          <div>
+            <strong>River Distance ({analysis.methodologyProvenance.parameterProvenance}):</strong>{" "}
+            {analysis.methodologyProvenance.riverGeometrySource}
+          </div>
+          <div>
+            <strong>Drainage Reference ({analysis.methodologyProvenance.parameterProvenance}):</strong>{" "}
+            {analysis.methodologyProvenance.drainageNetworkSource}
+          </div>
         </div>
       </div>
     </div>
