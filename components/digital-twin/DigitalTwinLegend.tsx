@@ -36,25 +36,9 @@ export default function DigitalTwinLegend({
 
   return (
     <div
+      className="dt-legend"
       role="region"
       aria-label="Map Legend"
-      style={{
-        position: "absolute",
-        bottom: "68px",
-        left: "68px",
-        zIndex: 20,
-        width: "242px",
-        background: "rgba(255, 255, 255, 0.95)",
-        border: "1px solid var(--hairline)",
-        borderRadius: "var(--radius-md)",
-        boxShadow: "var(--shadow-md)",
-        backdropFilter: "blur(12px)",
-        WebkitBackdropFilter: "blur(12px)",
-        padding: "10px 12px",
-        fontSize: "11px",
-        color: "var(--ink)",
-        transition: "all 0.2s ease",
-      }}
     >
       {/* Header with Collapsible Toggle */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>

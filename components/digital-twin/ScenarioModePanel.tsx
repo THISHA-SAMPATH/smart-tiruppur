@@ -60,7 +60,7 @@ export default function ScenarioModePanel({
   };
 
   return (
-    <div className="dt-card-surface" style={{ marginTop: "10px", border: "1px solid var(--hairline)" }}>
+    <div className="dt-card-surface" style={{ marginTop: 0, border: "1px solid var(--hairline)" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
         <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--ink)" }}>
           Scenario Simulator

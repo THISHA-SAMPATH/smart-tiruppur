@@ -1082,20 +1082,21 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
       await searchBox.fill("Unit 007");
       await page.getByText("Angeripalayam Processing 007").first().click();
-      await page.waitForTimeout(1150);
+      await page.waitForTimeout(1500);
 
       const canvas = page.locator("canvas").first();
       const box = await canvas.boundingBox();
       expect(box).not.toBeNull();
 
       let inspectedSimUnit = false;
-      for (let dx = -45; dx <= 45 && !inspectedSimUnit; dx += 15) {
-        for (let dy = -45; dy <= 45 && !inspectedSimUnit; dy += 15) {
+      const simHoverTooltip = page.getByTestId("dt-hover-tooltip").filter({ hasText: /Simulated Demo/i });
+      for (let dy = -75; dy <= 45 && !inspectedSimUnit; dy += 12) {
+        for (let dx = -50; dx <= 50 && !inspectedSimUnit; dx += 12) {
           const px = box!.x + box!.width * 0.5 + dx;
           const py = box!.y + box!.height * 0.5 + dy;
           await page.mouse.move(px, py);
           await page.waitForTimeout(30);
-          if ((await page.getByText(/Simulated Demo/i).count()) > 0) {
+          if ((await simHoverTooltip.count()) > 0) {
             await page.mouse.click(px, py);
             await page.waitForTimeout(200);
             const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
@@ -1122,16 +1123,17 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       // 4. Inspect batched TNPCB station (tnpcb_noyyal_002) -> verify unavailable readings preserved
       await searchBox.fill("Kasipalayam Bridge");
       await page.getByText("Noyyal River at Kasipalayam Bridge").first().click();
-      await page.waitForTimeout(1150);
+      await page.waitForTimeout(1500);
 
       let inspectedStation = false;
-      for (let dx = -45; dx <= 45 && !inspectedStation; dx += 15) {
-        for (let dy = -45; dy <= 45 && !inspectedStation; dy += 15) {
+      const stationHoverTooltip = page.getByTestId("dt-hover-tooltip").filter({ hasText: /TNPCB Station Metadata/i });
+      for (let dy = -75; dy <= 45 && !inspectedStation; dy += 12) {
+        for (let dx = -50; dx <= 50 && !inspectedStation; dx += 12) {
           const px = box!.x + box!.width * 0.5 + dx;
           const py = box!.y + box!.height * 0.5 + dy;
           await page.mouse.move(px, py);
           await page.waitForTimeout(30);
-          if ((await page.getByText(/TNPCB Station Metadata/i).count()) > 0) {
+          if ((await stationHoverTooltip.count()) > 0) {
             await page.mouse.click(px, py);
             await page.waitForTimeout(180);
             const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
@@ -1374,6 +1376,182 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       expect(telemetry.webglContextCreations).toBe(1);
       expect(telemetry.activeRafCount).toBe(1);
       expect(telemetry.observerCreated).toBe(1);
+      expect(apiErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
+
+  test("12. Verifies Phase 3A.4.4B responsive layout across 390x844, 768x1024, 1366x768, and 1920x1080 without overlaps, offscreen panels, or horizontal overflow", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser);
+    try {
+      const { page, consoleErrors, pageErrors, apiErrors } = session;
+
+      const viewports = [
+        { label: "390x844", width: 390, height: 844 },
+        { label: "768x1024", width: 768, height: 1024 },
+        { label: "1366x768", width: 1366, height: 768 },
+        { label: "1920x1080", width: 1920, height: 1080 },
+      ];
+
+      const assertInsideViewport = (
+        rect: { left: number; top: number; right: number; bottom: number; width: number; height: number } | null,
+        vpW: number,
+        vpH: number,
+        name: string,
+      ) => {
+        expect(rect, `${name} should be visible`).not.toBeNull();
+        expect(rect!.left, `${name} left clipped`).toBeGreaterThanOrEqual(-1);
+        expect(rect!.top, `${name} top clipped`).toBeGreaterThanOrEqual(-1);
+        expect(rect!.right, `${name} right off-screen`).toBeLessThanOrEqual(vpW + 2);
+        expect(rect!.bottom, `${name} bottom off-screen`).toBeLessThanOrEqual(vpH + 2);
+      };
+
+      const overlaps = (
+        a: { left: number; top: number; right: number; bottom: number } | null,
+        b: { left: number; top: number; right: number; bottom: number } | null,
+      ) => {
+        if (!a || !b) return false;
+        return !(a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1);
+      };
+
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await page.waitForTimeout(350);
+
+        // Close Layer Panel so base map overlays (legend, minimap, scale bar, camera presets) can be verified cleanly
+        const closeLayerBtn = page.getByRole("button", { name: "Close Layer Panel" });
+        if (await closeLayerBtn.count()) {
+          await closeLayerBtn.click();
+          await page.waitForTimeout(150);
+        }
+
+        const baseMetrics = await page.evaluate(() => {
+          const rectOf = (el: Element | null) => {
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) return null;
+            return {
+              left: r.left,
+              top: r.top,
+              right: r.right,
+              bottom: r.bottom,
+              width: r.width,
+              height: r.height,
+            };
+          };
+          const canvas = document.querySelector("canvas");
+          const cParent = canvas?.parentElement ?? null;
+          return {
+            docOverflowX: document.documentElement.scrollWidth - window.innerWidth,
+            header: rectOf(document.querySelector(".dt-header")),
+            toolbar: rectOf(document.querySelector('[role="toolbar"]')),
+            legend: rectOf(document.querySelector(".dt-legend")),
+            minimap: rectOf(document.querySelector(".dt-minimap")),
+            scaleBox: rectOf(document.querySelector(".dt-scale-box")),
+            canvasRect: rectOf(canvas),
+            canvasParentRect: rectOf(cParent),
+            toolbarButtonsOut: Array.from(document.querySelectorAll('[role="toolbar"] button, [role="toolbar"] a, [role="toolbar"] select'))
+              .filter((el) => {
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && (r.right > window.innerWidth + 2 || r.left < -2);
+              })
+              .map((el) => (el as HTMLElement).innerText.trim()),
+          };
+        });
+
+        expect(baseMetrics.docOverflowX, `Unexpected horizontal scroll at ${vp.label}`).toBeLessThanOrEqual(1);
+        expect(baseMetrics.toolbarButtonsOut, `Toolbar controls clipped at ${vp.label}`).toEqual([]);
+        assertInsideViewport(baseMetrics.header, vp.width, vp.height, `header@${vp.label}`);
+        assertInsideViewport(baseMetrics.toolbar, vp.width, vp.height, `toolbar@${vp.label}`);
+        assertInsideViewport(baseMetrics.legend, vp.width, vp.height, `legend@${vp.label}`);
+        assertInsideViewport(baseMetrics.minimap, vp.width, vp.height, `minimap@${vp.label}`);
+        assertInsideViewport(baseMetrics.scaleBox, vp.width, vp.height, `scaleBox@${vp.label}`);
+        expect(overlaps(baseMetrics.header, baseMetrics.toolbar), `header overlaps toolbar@${vp.label}`).toBe(false);
+        expect(overlaps(baseMetrics.legend, baseMetrics.scaleBox), `legend overlaps scaleBox@${vp.label}`).toBe(false);
+        expect(overlaps(baseMetrics.legend, baseMetrics.minimap), `legend overlaps minimap@${vp.label}`).toBe(false);
+        expect(overlaps(baseMetrics.minimap, baseMetrics.scaleBox), `minimap overlaps scaleBox@${vp.label}`).toBe(false);
+        expect(Math.abs((baseMetrics.canvasRect?.width ?? 0) - (baseMetrics.canvasParentRect?.width ?? 0))).toBeLessThanOrEqual(1);
+        expect(Math.abs((baseMetrics.canvasRect?.height ?? 0) - (baseMetrics.canvasParentRect?.height ?? 0))).toBeLessThanOrEqual(1);
+
+        // Open Scenario Panel & inspect geometry
+        await page.getByRole("button", { name: "Scenario", exact: true }).first().click();
+        await page.waitForTimeout(200);
+        const subpanelScenario = await page.evaluate(() => {
+          const el = document.querySelector(".dt-subpanel-scroll");
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+        });
+        assertInsideViewport(subpanelScenario, vp.width, vp.height, `scenarioPanel@${vp.label}`);
+
+        // Switch to Data Provenance Panel & check bounds
+        await page.getByRole("button", { name: "Data Provenance" }).click();
+        await page.waitForTimeout(150);
+        const subpanelProv = await page.evaluate(() => {
+          const el = document.querySelector(".dt-subpanel-scroll");
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+        });
+        assertInsideViewport(subpanelProv, vp.width, vp.height, `provenancePanel@${vp.label}`);
+
+        if (vp.label === "390x844") {
+          await page.getByRole("button", { name: "Scenario Simulator" }).click();
+          await page.waitForTimeout(150);
+          await page.screenshot({ path: path.join(SCREENSHOT_DIR, "terrain-qa-layout-390x844-scenario.png") });
+        }
+
+        // Open Inspector via Trace & verify fit
+        if (vp.label === "390x844") {
+          await page.getByRole("button", { name: "Close Subpanel" }).click();
+        } else {
+          await page.getByRole("button", { name: "Close Layer Panel" }).click();
+        }
+        await page.getByRole("button", { name: "Trace", exact: true }).click();
+        await page.waitForTimeout(250);
+        const inspectorRect = await page.evaluate(() => {
+          const el = document.querySelector('[aria-label="Entity Inspector Panel"]');
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+        });
+        assertInsideViewport(inspectorRect, vp.width, vp.height, `inspector@${vp.label}`);
+
+        if (vp.label === "768x1024" || vp.label === "1366x768" || vp.label === "1920x1080") {
+          await page.screenshot({ path: path.join(SCREENSHOT_DIR, `terrain-qa-layout-${vp.label}-panels.png`) });
+        }
+
+        await page.getByRole("button", { name: "Close Inspector" }).click();
+        await page.getByRole("button", { name: "Exit Task Focus Mode (Esc)" }).click();
+        await page.waitForTimeout(150);
+      }
+
+      // Check Table View at narrow 390x844: contained horizontal scroll without body horizontal overflow
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole("button", { name: "Table", exact: true }).click();
+      await page.waitForTimeout(250);
+      const tableMetrics = await page.evaluate(() => {
+        const scroller = document.querySelector('[data-testid="accessible-table-scroll"]') as HTMLElement | null;
+        return {
+          docOverflowX: document.documentElement.scrollWidth - window.innerWidth,
+          scrollerClientW: scroller?.clientWidth ?? 0,
+          scrollerScrollW: scroller?.scrollWidth ?? 0,
+        };
+      });
+      expect(tableMetrics.docOverflowX).toBeLessThanOrEqual(1);
+      expect(tableMetrics.scrollerScrollW).toBeGreaterThan(tableMetrics.scrollerClientW);
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, "terrain-qa-layout-390x844-table.png") });
+
+      // Return to desktop 3D cleanly
+      await page.setViewportSize({ width: 1366, height: 768 });
+      await page.getByRole("button", { name: "3D", exact: true }).click();
+      await page.waitForTimeout(400);
+
       expect(apiErrors).toEqual([]);
       expect(pageErrors).toEqual([]);
       expect(consoleErrors).toEqual([]);

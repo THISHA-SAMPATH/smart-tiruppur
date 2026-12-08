@@ -32,8 +32,8 @@ export default function AccessibleTableViewer() {
   const filtered = filter === "ALL" ? TABLE_UNITS : TABLE_UNITS.filter((u) => u.status === filter);
 
   return (
-    <div style={{ width: "100%", height: "100%", background: "var(--paper)", color: "var(--ink)", padding: "24px", overflowY: "auto" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+    <div style={{ width: "100%", height: "100%", minHeight: 0, flex: 1, background: "var(--paper)", color: "var(--ink)", padding: "16px", overflowY: "auto" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px", marginBottom: "16px" }}>
         <div>
           <h2 style={{ fontSize: "18px", fontWeight: 700, color: "var(--ink)", margin: 0 }}>
             ACCESSIBLE DATA TABLE VIEW
@@ -43,7 +43,7 @@ export default function AccessibleTableViewer() {
           </p>
         </div>
 
-        <div style={{ display: "flex", gap: "6px" }}>
+        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
           {["ALL", "COMPLIANT", "WARNING", "INVESTIGATE"].map((status) => (
             <button
               key={status}
@@ -58,8 +58,11 @@ export default function AccessibleTableViewer() {
         </div>
       </div>
 
-      <div style={{ background: "var(--paper-raised)", border: "1px solid var(--hairline)", borderRadius: "var(--radius-md)", overflow: "hidden", boxShadow: "var(--shadow-sm)" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+      <div
+        data-testid="accessible-table-scroll"
+        style={{ background: "var(--paper-raised)", border: "1px solid var(--hairline)", borderRadius: "var(--radius-md)", overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch", boxShadow: "var(--shadow-sm)" }}
+      >
+        <table style={{ width: "100%", minWidth: "680px", borderCollapse: "collapse", fontSize: "13px" }}>
           <thead>
             <tr style={{ background: "var(--paper)", borderBottom: "1px solid var(--hairline)" }}>
               <th style={{ padding: "12px 16px", textTransform: "uppercase", fontSize: "11px", color: "var(--ink-soft)" }}>Facility ID & Name</th>
