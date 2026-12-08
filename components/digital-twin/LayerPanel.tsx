@@ -34,7 +34,7 @@ const OBSERVED_AND_MAPPED_ITEMS: Array<{ key: keyof LayerToggles; label: string;
   { key: "drainage", label: "Drainage Channels (GIS Network)" },
   { key: "roads", label: "Regional Highways (TNGIS)" },
   { key: "urbanRoads", label: "Urban Street Network (OSM)" },
-  { key: "buildings", label: "Urban Fabric (OSM Buildings)" },
+  { key: "buildings", label: "Urban Fabric (OSM Open-Data Buildings)" },
   { key: "sensors", label: "TNPCB Stations (Metadata Only)" },
   {
     key: "contours",

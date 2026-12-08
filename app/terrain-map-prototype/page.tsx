@@ -32,6 +32,10 @@ import {
   type SteriSectorDefinition,
 } from "@/lib/steri/dynamic";
 import {
+  summarizeBuildingGeoJsonPipeline,
+  type BuildingDatasetCountSummary,
+} from "@/lib/digital-twin/urban";
+import {
   getGroundwaterAssessment,
   getGroundwaterZones,
 } from "@/lib/api";
@@ -473,18 +477,6 @@ function updateMapPathwaySource(
 // ---------------------------------------------------------------------------
 // TERRAIN FLOOD EXPOSURE OVERLAY HELPERS
 // ---------------------------------------------------------------------------
-
-// Contextual OpenStreetMap building footprint counts within sector reference footprint
-// Derived from public/geo/tiruppur-buildings.geojson as documented in lib/steri/dynamic.ts.
-// NOTE: Footprint centroid counts provide spatial context only; not building damage, population, or flood exposure.
-const OSM_BUILDING_COUNTS: Record<string, number> = {
-  angeripalayam: 7,
-  kasipalayam: 6,
-  firka_south: 160,
-  firka_north: 42,
-  arulpuram: 3,
-  mangalam: 0,
-};
 
 function getFloodRiskColor(riskCategory: string): string {
   switch (riskCategory) {
@@ -1321,6 +1313,40 @@ export default function TerrainMapPrototypePage() {
 
   // Domain 3: STERI Sensitivity Comparison state
   const [compSteriPreset, setCompSteriPreset] = useState<"MONSOON_HIGH_LOAD" | "DROUGHT_OVER_EXTRACTION" | "INDUSTRIAL_SURGE" | "DEFAULT">("MONSOON_HIGH_LOAD");
+  const [buildingPipelineSummary, setBuildingPipelineSummary] = useState<BuildingDatasetCountSummary | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const buildingPaths = [
+      "/geo/tiruppur-buildings.geojson",
+      "/geo/tiruppur-urban-buildings.geojson",
+      "/geo/tiruppur-buildings-expanded-urban-extent.geojson",
+      "/geo/tiruppur-building-points-urban-extent.geojson",
+    ];
+    Promise.all(
+      buildingPaths.map((p) =>
+        fetch(p)
+          .then((res) => (res.ok ? res.json() : null))
+          .catch(() => null),
+      ),
+    ).then((extracts) => {
+      if (!active) return;
+      const validExtracts = extracts.filter(Boolean);
+      if (validExtracts.length === 0) {
+        setBuildingPipelineSummary(null);
+        return;
+      }
+      setBuildingPipelineSummary(
+        summarizeBuildingGeoJsonPipeline({
+          rawGeoJsons: validExtracts,
+          sectors: STERI_SECTORS,
+        }),
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     isScenarioComparisonActiveRef.current = isScenarioComparisonActive;
@@ -3547,7 +3573,8 @@ export default function TerrainMapPrototypePage() {
                     floodAnalysis.affectedZones[0];
                   if (!currentZone) return null;
                   const riskColor = getFloodRiskColor(currentZone.riskCategory);
-                  const osmCount = OSM_BUILDING_COUNTS[currentZone.zoneId] ?? 0;
+                  const osmCount =
+                    buildingPipelineSummary?.sectorAnalysisFootprintCounts?.[currentZone.zoneId] ?? null;
 
                   return (
                     <div
@@ -3608,12 +3635,14 @@ export default function TerrainMapPrototypePage() {
 
                         {/* OSM Building count */}
                         <div style={{ marginTop: "4px", fontSize: "11px", color: "#1e293b" }}>
-                          <strong>OSM Building Reference Count:</strong>{" "}
+                          <strong>OSM Building Sector Count (Mapped Open Data):</strong>{" "}
                           <span style={{ color: "#0369a1", fontWeight: 700 }}>
-                            {osmCount} buildings mapped
+                            {osmCount !== null && buildingPipelineSummary
+                              ? `${osmCount} deduplicated footprints in sector radius (of ${buildingPipelineSummary.deduplicatedFootprintCount} deduplicated / ${buildingPipelineSummary.rawSourceFeatureCount} raw extract features)`
+                              : "Unavailable (building GeoJSON pipeline not loaded)"}
                           </span>
                           <div style={{ fontSize: "9.5px", color: "#64748b", marginTop: "1px" }}>
-                            Vector building centroid count within sector reference radius for spatial context. This is NOT a flood boundary, structural damage estimate, or population exposure calculation.
+                            Deduplicated OpenStreetMap polygon centroids within the equivalent-area sector circle (partial Tiruppur extract — NOT a complete city inventory, surveyed municipal record, flood boundary, structural damage estimate, or population exposure calculation).
                           </div>
                         </div>
 

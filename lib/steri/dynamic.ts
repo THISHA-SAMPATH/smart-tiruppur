@@ -2,6 +2,7 @@ import { FLOOD_SCENARIOS, runFloodAnalysisPipeline } from "@/lib/flood/engine";
 import { detectComplaintHotspots, calculateDistanceMeters } from "@/lib/citizen/engine";
 import { ENVIRONMENTAL_SENSOR_REGISTRY } from "@/lib/digital-twin/sensors";
 import { INDUSTRIAL_OUTFALLS, INDUSTRIAL_UNITS_GEO } from "@/lib/digital-twin/industrial";
+import type { BuildingDatasetCountSummary } from "@/lib/digital-twin/urban";
 import {
   BuildingExposureIndicator,
   ComplaintInputSource,
@@ -117,19 +118,28 @@ function categoryFromStage(stage: number) {
 
 const groundwaterCategoryScore: Record<string, number> = { Safe: 0.2, "Semi Critical": 0.45, Critical: 0.7, "Over Exploited": 0.9 };
 
-// Derived from the 451 existing public/geo/tiruppur-buildings.geojson features.
-// Each footprint centroid is counted within the documented equivalent-area sector circle.
-// This compact artifact avoids bundling a public GeoJSON file into the client calculator.
-const OSM_BUILDING_COUNTS: Record<string, number> = { angeripalayam: 7, kasipalayam: 6, firka_south: 160, firka_north: 42, arulpuram: 3, mangalam: 0 };
-
-function buildingExposure(sector: SteriSectorDefinition): BuildingExposureIndicator {
-  const buildingCount = OSM_BUILDING_COUNTS[sector.id] || 0;
+function buildingExposure(
+  sector: SteriSectorDefinition,
+  buildingSummary?: BuildingDatasetCountSummary | null,
+): BuildingExposureIndicator {
+  const sectorCount = buildingSummary?.sectorAnalysisFootprintCounts?.[sector.id];
+  const hasCount = typeof sectorCount === "number" && Number.isFinite(sectorCount);
   return {
     label: "OSM building exposure indicator",
-    buildingCount,
-    methodology: "Counts centroids from the existing OSM building footprints within a circular analysis footprint derived from the existing sector area.",
-    sourceType: "OPEN_DATA",
-    limitation: "The sectors have no authoritative boundary polygons; this is a building-count indicator, not occupancy, population, damage, or flood exposure.",
+    buildingCount: hasCount ? sectorCount : null,
+    methodology: buildingSummary
+      ? `Counts centroids from the deduplicated mapped OSM polygon dataset (${buildingSummary.deduplicatedFootprintCount} footprints from ${buildingSummary.rawSourceFeatureCount} raw source features across local extracts) inside the equivalent-area circular analysis footprint for this sector.`
+      : "Building GeoJSON pipeline summary not supplied to calculator; sector-level mapped footprint count is unavailable (fail-closed, no static count substituted).",
+    sourceType: hasCount ? "DERIVED" : "UNAVAILABLE",
+    countStageLabel: hasCount
+      ? "Deduplicated OSM footprints in circular sector analysis radius (partial Tiruppur coverage)"
+      : "Unavailable (building GeoJSON pipeline summary not supplied)",
+    rawSourceFeatureCount: buildingSummary?.rawSourceFeatureCount ?? null,
+    validPolygonFeatureCount: buildingSummary?.validPolygonFeatureCount ?? null,
+    deduplicatedDatasetCount: buildingSummary?.deduplicatedFootprintCount ?? null,
+    inCanvasFootprintCount: buildingSummary?.inCanvasFootprintCount ?? null,
+    limitation:
+      "OSM community mapped open-data geometry with incomplete Tiruppur city coverage — not municipal engineering survey records, occupancy, population, structural damage, or flood exposure.",
   };
 }
 
@@ -317,7 +327,7 @@ export function calculateDynamicSectorInputs(
     componentScores,
     componentProvenance,
     metrics,
-    buildingExposure: buildingExposure(sector),
+    buildingExposure: buildingExposure(sector, options.buildingSummary),
     confidence: observedConfidence,
     hasSyntheticInputs: allowSynthetic || complaintInputSource === "DEMO_HOTSPOTS",
     hasMeasuredSensorInputs: hasObservedSensors,

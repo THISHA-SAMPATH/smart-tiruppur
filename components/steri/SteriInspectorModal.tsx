@@ -238,9 +238,22 @@ export default function SteriInspectorModal({ unit, onClose }: SteriInspectorMod
         </div>
 
         <div style={{ marginTop: "16px", padding: "12px", border: "1px solid var(--hairline)", borderRadius: "var(--radius-sm)" }}>
-          <strong style={{ fontSize: "13px" }}>Building Exposure</strong>
+          <strong style={{ fontSize: "13px" }}>
+            Building Exposure ({unit.buildingExposure.sourceType})
+          </strong>
           <p className="small muted" style={{ margin: "4px 0 0" }}>
-            {unit.buildingExposure.buildingCount} buildings · {unit.buildingExposure.label}. {unit.buildingExposure.limitation}
+            {unit.buildingExposure.buildingCount !== null
+              ? `${unit.buildingExposure.buildingCount} deduplicated OSM footprints in sector radius`
+              : "Unavailable (building GeoJSON pipeline not supplied)"}
+            {typeof unit.buildingExposure.deduplicatedDatasetCount === "number" &&
+            typeof unit.buildingExposure.rawSourceFeatureCount === "number"
+              ? ` · Dataset pipeline: ${unit.buildingExposure.rawSourceFeatureCount} raw extract features → ${unit.buildingExposure.deduplicatedDatasetCount} deduplicated footprints`
+              : ""}
+            {typeof unit.buildingExposure.inCanvasFootprintCount === "number"
+              ? ` (${unit.buildingExposure.inCanvasFootprintCount} in 3D canvas)`
+              : ""}
+            . {unit.buildingExposure.countStageLabel || unit.buildingExposure.label}.{" "}
+            {unit.buildingExposure.limitation}
           </p>
         </div>
 

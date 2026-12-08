@@ -12,6 +12,7 @@ import type {
 } from "@/components/Terrain3DViewer";
 import { geoTo3D } from "@/lib/geo/projection";
 import type { TerrainSourceSummary } from "@/lib/digital-twin/dem-grid";
+import type { BuildingDatasetCountSummary } from "@/lib/digital-twin/urban";
 
 const Terrain3DViewer = dynamic(
   () => import("@/components/Terrain3DViewer"),
@@ -98,6 +99,7 @@ export default function Terrain3DPage() {
   const [compareWithBaseline, setCompareWithBaseline] = useState(false);
   const [terrainProvenance, setTerrainProvenance] = useState<TerrainSourceSummary | null>(null);
   const [stationsCoverage, setStationsCoverage] = useState<TNPCBStationsCoverageSummary | null>(null);
+  const [buildingProvenance, setBuildingProvenance] = useState<BuildingDatasetCountSummary | null>(null);
 
   // Focus Position for Camera Lerp
   const [focusPosition, setFocusPosition] = useState<{ x: number; y: number; z: number } | null>(null);
@@ -708,6 +710,7 @@ export default function Terrain3DPage() {
             groundwaterUnavailable={!gwAvailable}
             onTerrainSourceChange={setTerrainProvenance}
             onStationsCoverageChange={setStationsCoverage}
+            onBuildingSummaryChange={setBuildingProvenance}
             onSelectNode={setSelectedNode}
             onExitTrace={handleExitTrace}
           />
@@ -832,6 +835,7 @@ export default function Terrain3DPage() {
                       <DataModelProvenancePanel
                         steriOverview={steriOverview}
                         terrainProvenance={terrainProvenance}
+                        buildingSummary={buildingProvenance}
                         groundwaterUnavailable={!gwAvailable}
                       />
                     )}

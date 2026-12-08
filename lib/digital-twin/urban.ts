@@ -120,6 +120,29 @@ export interface UrbanBuilderStats {
   totalTriangles: number;
 }
 
+export interface BuildingDatasetCountSummary {
+  /** Total raw GeoJSON features across all supplied extracts before geometry filtering or deduplication. */
+  rawSourceFeatureCount: number;
+  /** Raw Polygon/MultiPolygon features across supplied extracts before deduplication. */
+  validPolygonFeatureCount: number;
+  /** Unique OSM polygon footprints after normalized ID deduplication. */
+  deduplicatedFootprintCount: number;
+  /** Deduplicated footprints intersecting the 3D terrain canvas bounds. */
+  inCanvasFootprintCount: number;
+  /** Deduplicated footprints discarded because they lie completely outside canvas bounds. */
+  clippedOutFootprintCount: number;
+  /** Buildings actually extruded and added to the 3D scene; null when no 3D render pass ran. */
+  rendered3dBuildingCount: number | null;
+  /** Building footprint counts falling inside conceptual STERI circular analysis sectors. */
+  sectorAnalysisFootprintCounts: Record<string, number>;
+  /** Total sector-circle footprint count across defined sectors (non-overlapping sector sum). */
+  sectorAnalysisTotalCount: number;
+  /** Breakdown of height estimation provenance across the deduplicated footprint dataset. */
+  heightProvenanceCounts: Record<BuildingHeightProvenance, number>;
+  /** Explicit provenance limitation emphasizing incomplete OSM open-data coverage. */
+  coverageProvenanceNote: string;
+}
+
 export interface UrbanBuilderResult {
   buildingsGroup: THREE.Group;
   featureCount: number;
@@ -153,6 +176,150 @@ function getNormalizedOsmId(feature: any): string | null {
   }
 
   return null;
+}
+
+/**
+ * Counts deduplicated OSM building polygon centroids within each circular STERI/prototype sector.
+ */
+export function countDeduplicatedBuildingsInSectors(
+  dataset: BuildingGISDataset | null | undefined,
+  sectors: ReadonlyArray<{ id: string; lat: number; lon: number; areaKm2: number }>,
+): Record<string, number> {
+  const counts: Record<string, number> = Object.fromEntries(sectors.map((s) => [s.id, 0]));
+  if (!dataset || !Array.isArray(dataset.features)) return counts;
+
+  const haversineKm = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
+    const rKm = 6371;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLon = ((lon2 - lon1) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos((lat1 * Math.PI) / 180) *
+        Math.cos((lat2 * Math.PI) / 180) *
+        Math.sin(dLon / 2) *
+        Math.sin(dLon / 2);
+    return 2 * rKm * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  };
+
+  for (const feature of dataset.features) {
+    if (
+      !feature?.geometry ||
+      (feature.geometry.type !== "Polygon" && feature.geometry.type !== "MultiPolygon")
+    ) {
+      continue;
+    }
+    const ring: unknown =
+      feature.geometry.type === "Polygon"
+        ? feature.geometry.coordinates?.[0]
+        : feature.geometry.coordinates?.[0]?.[0];
+    if (!Array.isArray(ring) || ring.length === 0) continue;
+
+    let sumLon = 0;
+    let sumLat = 0;
+    let validPts = 0;
+    for (const pt of ring) {
+      if (Array.isArray(pt) && typeof pt[0] === "number" && typeof pt[1] === "number") {
+        sumLon += pt[0];
+        sumLat += pt[1];
+        validPts++;
+      }
+    }
+    if (validPts === 0) continue;
+
+    const cLat = sumLat / validPts;
+    const cLon = sumLon / validPts;
+    for (const sector of sectors) {
+      const radiusKm = Math.sqrt(sector.areaKm2 / Math.PI);
+      if (haversineKm(cLat, cLon, sector.lat, sector.lon) <= radiusKm) {
+        counts[sector.id] = (counts[sector.id] ?? 0) + 1;
+      }
+    }
+  }
+
+  return counts;
+}
+
+/**
+ * Computes canonical, non-interchangeable building counts across every processing stage:
+ * raw features -> valid polygons -> deduplicated footprints -> in-canvas footprints ->
+ * rendered 3D buildings (null if unrendered) -> sector-analysis footprints.
+ */
+export function summarizeBuildingGeoJsonPipeline(params: {
+  rawGeoJsons: any[];
+  bounds?: GeographicBounds;
+  urbanStats?: UrbanBuilderStats | null;
+  sectors?: ReadonlyArray<{ id: string; lat: number; lon: number; areaKm2: number }>;
+}): BuildingDatasetCountSummary {
+  const { rawGeoJsons, bounds = getTerrainCanvasBounds(), urbanStats = null, sectors = [] } = params;
+
+  let rawSourceFeatureCount = 0;
+  let validPolygonFeatureCount = 0;
+
+  for (const gj of rawGeoJsons) {
+    if (!gj || gj.type !== "FeatureCollection" || !Array.isArray(gj.features)) continue;
+    rawSourceFeatureCount += gj.features.length;
+    for (const feat of gj.features) {
+      if (feat?.geometry?.type === "Polygon" || feat?.geometry?.type === "MultiPolygon") {
+        validPolygonFeatureCount++;
+      }
+    }
+  }
+
+  const dataset = parseGeoJSONToBuildingDataset(...rawGeoJsons);
+  const deduplicatedFootprintCount = dataset?.features.length ?? 0;
+
+  let inCanvasFootprintCount = 0;
+  let clippedOutFootprintCount = 0;
+  const heightProvenanceCounts: Record<BuildingHeightProvenance, number> = {
+    osm_height: 0,
+    osm_levels_estimate: 0,
+    typology_estimate: 0,
+    generic_fallback: 0,
+  };
+
+  if (dataset) {
+    for (const feature of dataset.features) {
+      const resolved = resolveBuildingHeight(feature.properties);
+      heightProvenanceCounts[resolved.provenance]++;
+
+      const polygons =
+        feature.geometry.type === "Polygon"
+          ? [feature.geometry.coordinates]
+          : feature.geometry.coordinates;
+
+      let anyInBounds = false;
+      for (const rawRings of polygons) {
+        const clipped = clipPolygonToBounds(rawRings, bounds);
+        if (clipped.status === "inside" || clipped.status === "clipped") {
+          anyInBounds = true;
+          break;
+        }
+      }
+      if (anyInBounds) inCanvasFootprintCount++;
+      else clippedOutFootprintCount++;
+    }
+  }
+
+  const sectorAnalysisFootprintCounts =
+    sectors.length > 0 ? countDeduplicatedBuildingsInSectors(dataset, sectors) : {};
+  const sectorAnalysisTotalCount = Object.values(sectorAnalysisFootprintCounts).reduce(
+    (sum, n) => sum + n,
+    0,
+  );
+
+  return {
+    rawSourceFeatureCount,
+    validPolygonFeatureCount,
+    deduplicatedFootprintCount,
+    inCanvasFootprintCount,
+    clippedOutFootprintCount,
+    rendered3dBuildingCount: urbanStats ? urbanStats.renderedPolygons : null,
+    sectorAnalysisFootprintCounts,
+    sectorAnalysisTotalCount,
+    heightProvenanceCounts,
+    coverageProvenanceNote:
+      "Mapped OpenStreetMap open-data footprint extracts (partial urban coverage of Tiruppur, not a complete citywide survey or municipal building registry).",
+  };
 }
 
 /**
@@ -417,8 +584,8 @@ export function resolveBuildingHeight(
     return {
       heightMeters: explicitHeightMeters,
       provenance: "osm_height",
-      provenanceLabel: "OSM Height Tag (Community Open Data)",
-      assumptionNote: `Derived from community-contributed OSM height tag (${explicitHeightMeters.toFixed(1)} m); not independently surveyed.`,
+      provenanceLabel: "OSM-Supplied Height (Open Data Tag, Unsurveyed)",
+      assumptionNote: `OSM-supplied height tag (${explicitHeightMeters.toFixed(1)} m community open data); mapped geometry only, not a municipal building survey.`,
       isEstimated: false,
     };
   }
@@ -433,8 +600,8 @@ export function resolveBuildingHeight(
     return {
       heightMeters: estimatedMeters,
       provenance: "osm_levels_estimate",
-      provenanceLabel: "Estimated from OSM building:levels",
-      assumptionNote: `Visualization estimate from OSM building:levels (${levels} × ${floorHeightMeters.toFixed(1)} m/level = ${estimatedMeters.toFixed(1)} m); not surveyed.`,
+      provenanceLabel: "OSM-Supplied Levels (Estimated Height)",
+      assumptionNote: `Estimated height from OSM-supplied building:levels (${levels} × ${floorHeightMeters.toFixed(1)} m/level = ${estimatedMeters.toFixed(1)} m); not measured or municipal survey data.`,
       isEstimated: true,
       parsedLevels: levels,
     };
@@ -448,8 +615,8 @@ export function resolveBuildingHeight(
     return {
       heightMeters: TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.APARTMENTS,
       provenance: "typology_estimate",
-      provenanceLabel: "Estimated from OSM Typology (Apartments)",
-      assumptionNote: `Visualization assumption (${TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.APARTMENTS.toFixed(1)} m for OSM building=apartments without levels); not surveyed.`,
+      provenanceLabel: "Typology-Derived Estimated Height (Apartments)",
+      assumptionNote: `Typology-derived estimated height (${TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.APARTMENTS.toFixed(1)} m for OSM building=apartments); not measured or surveyed.`,
       isEstimated: true,
     };
   }
@@ -458,8 +625,8 @@ export function resolveBuildingHeight(
     return {
       heightMeters: TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.RELIGIOUS,
       provenance: "typology_estimate",
-      provenanceLabel: "Estimated from OSM Typology (Religious)",
-      assumptionNote: `Visualization assumption (${TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.RELIGIOUS.toFixed(1)} m for OSM religious structure); not surveyed.`,
+      provenanceLabel: "Typology-Derived Estimated Height (Religious)",
+      assumptionNote: `Typology-derived estimated height (${TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.RELIGIOUS.toFixed(1)} m for OSM religious structure); not measured or surveyed.`,
       isEstimated: true,
     };
   }
@@ -468,8 +635,8 @@ export function resolveBuildingHeight(
     return {
       heightMeters: TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.INSTITUTIONAL,
       provenance: "typology_estimate",
-      provenanceLabel: "Estimated from OSM Typology (Institutional)",
-      assumptionNote: `Visualization assumption (${TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.INSTITUTIONAL.toFixed(1)} m for OSM institutional facility); not surveyed.`,
+      provenanceLabel: "Typology-Derived Estimated Height (Institutional)",
+      assumptionNote: `Typology-derived estimated height (${TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.INSTITUTIONAL.toFixed(1)} m for OSM institutional facility); not measured or surveyed.`,
       isEstimated: true,
     };
   }
@@ -478,8 +645,8 @@ export function resolveBuildingHeight(
     return {
       heightMeters: TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.INDUSTRIAL,
       provenance: "typology_estimate",
-      provenanceLabel: "Estimated from OSM Typology (Industrial)",
-      assumptionNote: `Visualization assumption (${TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.INDUSTRIAL.toFixed(1)} m for OSM industrial structure); not surveyed.`,
+      provenanceLabel: "Typology-Derived Estimated Height (Industrial)",
+      assumptionNote: `Typology-derived estimated height (${TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.INDUSTRIAL.toFixed(1)} m for OSM industrial structure); not measured or surveyed.`,
       isEstimated: true,
     };
   }
@@ -488,8 +655,8 @@ export function resolveBuildingHeight(
     return {
       heightMeters: TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.COMMERCIAL,
       provenance: "typology_estimate",
-      provenanceLabel: "Estimated from OSM Typology (Commercial)",
-      assumptionNote: `Visualization assumption (${TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.COMMERCIAL.toFixed(1)} m for OSM commercial building); not surveyed.`,
+      provenanceLabel: "Typology-Derived Estimated Height (Commercial)",
+      assumptionNote: `Typology-derived estimated height (${TYPOLOGY_HEIGHT_ASSUMPTIONS_METERS.COMMERCIAL.toFixed(1)} m for OSM commercial building); not measured or surveyed.`,
       isEstimated: true,
     };
   }
@@ -512,8 +679,8 @@ export function resolveBuildingHeight(
     return {
       heightMeters: meters,
       provenance: "typology_estimate",
-      provenanceLabel: `Estimated from OSM Typology (${bTag || "residential"})`,
-      assumptionNote: `Visualization assumption (${meters.toFixed(1)} m for OSM building=${bTag || "residential"}); not surveyed.`,
+      provenanceLabel: `Typology-Derived Estimated Height (${bTag || "residential"})`,
+      assumptionNote: `Typology-derived estimated height (${meters.toFixed(1)} m for OSM building=${bTag || "residential"}); not measured or surveyed.`,
       isEstimated: true,
     };
   }
@@ -522,8 +689,8 @@ export function resolveBuildingHeight(
   return {
     heightMeters: GENERIC_LOW_RISE_FALLBACK_METERS,
     provenance: "generic_fallback",
-    provenanceLabel: "Generic Low-Rise Fallback (Assumed)",
-    assumptionNote: `Generic low-rise visualization fallback (${GENERIC_LOW_RISE_FALLBACK_METERS.toFixed(1)} m assumed; no OSM height, levels, or typology tag).`,
+    provenanceLabel: "Generic Assumed Height (Low-Rise Default)",
+    assumptionNote: `Generic assumed height (${GENERIC_LOW_RISE_FALLBACK_METERS.toFixed(1)} m default; no OSM height, levels, or typology tag — not measured or surveyed).`,
     isEstimated: true,
   };
 }
