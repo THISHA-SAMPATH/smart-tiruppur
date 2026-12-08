@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import type {
@@ -37,58 +37,22 @@ import DigitalTwinLegend from "@/components/digital-twin/DigitalTwinLegend";
 import SourceBadge from "@/components/provenance/SourceBadge";
 import { Layers, Beaker, Sliders, FileText, Camera } from "lucide-react";
 import { getGroundwaterZones } from "@/lib/api";
-import { INDUSTRIAL_UNITS_GEO } from "@/lib/digital-twin/industrial";
-import { CGWB_TIRUPPUR_FIRKAS } from "@/lib/groundwater/firka-registry";
-import type { SteriCityOverview, SteriScenarioInput } from "@/lib/steri/types";
+import {
+  applyAnalysisModeLayers,
+  applyGuidedTaskLayers,
+  applyRoleOverlayLayers,
+  applyToggleAllSimulationLayers,
+  buildSteriScenarioPayload,
+  clampScenarioRainfallMm,
+  interpretGroundwaterZonesResult,
+  resolveTraceTargetSelection,
+  SCENARIO_RAINFALL_DEFAULT_MM,
+  shouldCommitAsyncResponse,
+  type AnalysisModeKey,
+  type GroundwaterUiState,
+} from "@/lib/digital-twin/integrity-controls";
+import type { SteriCityOverview } from "@/lib/steri/types";
 import "@/app/digital-twin.css";
-
-// Interactive Live Event Timeline Items
-const SCENARIO_TIMELINE_EVENTS = [
-  {
-    id: "evt_001",
-    time: "19:20",
-    status: "INVESTIGATE",
-    symbol: "!",
-    title: "Unit 007 Scenario Anomaly",
-    location: "Angeripalayam Processing 007",
-    lat: 11.1420,
-    lon: 77.3310,
-    confidence: "Synthetic scenario event",
-  },
-  {
-    id: "evt_002",
-    time: "19:15",
-    status: "NORMAL",
-    symbol: "●",
-    title: "Kasipalayam Model Input",
-    location: "Kasipalayam Bridge Station",
-    lat: 11.11975,
-    lon: 77.39716,
-    confidence: "pH 6.8 · EC 2850 µS/cm",
-  },
-  {
-    id: "evt_003",
-    time: "19:10",
-    status: "WARNING",
-    symbol: "▲",
-    title: "Groundwater Stress Scenario",
-    location: "Tiruppur South FIRKA",
-    lat: 11.0820,
-    lon: 77.3550,
-    confidence: "112% Extraction Index",
-  },
-  {
-    id: "evt_004",
-    time: "19:02",
-    status: "COMPLIANT",
-    symbol: "●",
-    title: "Reuse Scenario Indicator",
-    location: "Kasipalayam Unit 004",
-    lat: 11.1190,
-    lon: 77.3950,
-    confidence: "Synthetic demonstration event",
-  },
-];
 
 export default function Terrain3DPage() {
   const [lighting, setLighting] = useState<LightingPreset>("day");
@@ -107,15 +71,17 @@ export default function Terrain3DPage() {
   // Left Rail & Panel State
   const [activeRailTab, setActiveRailTab] = useState<"layers" | "analysis" | "scenario" | "provenance" | null>("layers");
 
-  // Scenario Mode Parameters
-  const [rainfall, setRainfall] = useState<number>(120);
+  // Scenario Mode Parameters (rainfall clamped strictly to [50, 150] mm -> [0%, +200%] API bounds)
+  const [rainfall, setRainfall] = useState<number>(SCENARIO_RAINFALL_DEFAULT_MM);
   const [dischargeLoad, setDischargeLoad] = useState<number>(100);
-  const [riverFlow, setRiverFlow] = useState<number>(110);
   const [groundwaterDraft, setGroundwaterDraft] = useState<number>(110);
-  const [floodIntensity, setFloodIntensity] = useState<number>(0.35);
+  const [scenarioRunNonce, setScenarioRunNonce] = useState<number>(0);
   const [steriOverview, setSteriOverview] = useState<SteriCityOverview | null>(null);
   const [steriBaseline, setSteriBaseline] = useState<SteriCityOverview | null>(null);
+  const [steriLoading, setSteriLoading] = useState<boolean>(false);
   const [steriUnavailable, setSteriUnavailable] = useState(false);
+  const steriRequestSeqRef = useRef<number>(0);
+  const steriBaselineRef = useRef<SteriCityOverview | null>(null);
   const [compareWithBaseline, setCompareWithBaseline] = useState(false);
   const [terrainProvenance, setTerrainProvenance] = useState<TerrainSourceSummary | null>(null);
   const [stationsCoverage, setStationsCoverage] = useState<TNPCBStationsCoverageSummary | null>(null);
@@ -124,15 +90,15 @@ export default function Terrain3DPage() {
   const [focusPosition, setFocusPosition] = useState<{ x: number; y: number; z: number } | null>(null);
 
   // Analysis Modes State
-  const [activeAnalysisMode, setActiveAnalysisMode] = useState<string>("baseline");
+  const [activeAnalysisMode, setActiveAnalysisMode] = useState<AnalysisModeKey>("baseline");
 
   // Interaction Analysis Mode: EXPLORE | TRACE | RISK
   const [interactionMode, setInteractionMode] = useState<"EXPLORE" | "TRACE" | "RISK">("EXPLORE");
 
-  // Layer Toggles State (Observed & mapped GIS layers ON by default; simulated/procedural demo layers OFF)
+  // Layer Toggles State (Observed & mapped GIS layers ON by default; fake contours, flat flood plane, & demo layers OFF)
   const [layers, setLayers] = useState<LayerToggles>({
     terrain: true,
-    contours: true,
+    contours: false,
     river: true,
     drainage: true,
     roads: true,
@@ -150,11 +116,16 @@ export default function Terrain3DPage() {
     steriRisk: false,
   });
 
-  // Dynamic KPI Data
+  // Dynamic KPI & Groundwater Availability State
   const [unitCount, setUnitCount] = useState<number>(12);
   const [activeAlerts, setActiveAlerts] = useState<number>(0);
   const [avgReuse, setAvgReuse] = useState<number>(91);
-  const [criticalZones, setCriticalZones] = useState<number>(3);
+  const [groundwaterState, setGroundwaterState] = useState<GroundwaterUiState>({
+    status: "loading",
+    zones: [],
+    criticalZoneCount: null,
+    error: null,
+  });
 
   // Inspector & Data Provenance Modal State (Startup default: NO selection, inspector hidden)
   const [selectedNode, setSelectedNode] = useState<SelectedNodeInfo | null>(null);
@@ -162,49 +133,90 @@ export default function Terrain3DPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const scenario: SteriScenarioInput = mode === "SCENARIO" ? {
-      floodPreset: rainfall >= 200 ? "EXTREME_RAIN" : rainfall >= 125 ? "HEAVY_RAIN" : rainfall >= 50 ? "MODERATE_RAIN" : "BASELINE",
-      rainfallPctChange: Math.round(((rainfall - 50) / 50) * 100),
-      industrialLoadPctChange: dischargeLoad - 100,
-      pollutionLoadPctChange: dischargeLoad - 100,
-      groundwaterExtractionPctChange: groundwaterDraft - 100,
-    } : { floodPreset: "BASELINE", rainfallPctChange: 0, industrialLoadPctChange: 0, pollutionLoadPctChange: 0, groundwaterExtractionPctChange: 0 };
+    const requestSeq = ++steriRequestSeqRef.current;
+    const scenario = buildSteriScenarioPayload({
+      mode,
+      rainfallMm: rainfall,
+      dischargeLoadPct: dischargeLoad,
+      groundwaterDraftPct: groundwaterDraft,
+    });
+
     const postSteri = async (body: object) => {
-      const response = await fetch("/api/steri", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
-      if (!response.ok) throw new Error("STERI API request failed");
+      const response = await fetch("/api/steri", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`STERI API request failed (${response.status})`);
       return response.json() as Promise<SteriCityOverview>;
     };
-    void Promise.all([postSteri({ scenario }), postSteri({ scenario: { floodPreset: "BASELINE", rainfallPctChange: 0, industrialLoadPctChange: 0, pollutionLoadPctChange: 0, groundwaterExtractionPctChange: 0 } })])
-      .then(([current, baseline]) => {
-        if (!controller.signal.aborted) {
-          setSteriOverview(current);
-          setSteriBaseline(baseline);
-          setSteriUnavailable(false);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setSteriOverview(null);
-          setSteriBaseline(null);
-          setSteriUnavailable(true);
-        }
-      });
-    return () => controller.abort();
-  }, [mode, rainfall, dischargeLoad, groundwaterDraft]);
 
-  // Fetch Groundwater KPI Data (no unrestricted global Ledger calls on /terrain)
+    const runFetch = async () => {
+      setSteriLoading(true);
+      try {
+        const baselinePayload = buildSteriScenarioPayload({
+          mode: "BASELINE",
+          rainfallMm: SCENARIO_RAINFALL_DEFAULT_MM,
+          dischargeLoadPct: 100,
+          groundwaterDraftPct: 100,
+        });
+
+        const [current, baseline] = await Promise.all([
+          postSteri({ scenario }),
+          steriBaselineRef.current
+            ? Promise.resolve(steriBaselineRef.current)
+            : postSteri({ scenario: baselinePayload }),
+        ]);
+
+        if (!shouldCommitAsyncResponse(requestSeq, steriRequestSeqRef.current, controller.signal.aborted)) {
+          return;
+        }
+        steriBaselineRef.current = baseline;
+        setSteriOverview(current);
+        setSteriBaseline(baseline);
+        setSteriUnavailable(false);
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        if (!shouldCommitAsyncResponse(requestSeq, steriRequestSeqRef.current, controller.signal.aborted)) {
+          return;
+        }
+        setSteriOverview(null);
+        setSteriUnavailable(true);
+      } finally {
+        if (shouldCommitAsyncResponse(requestSeq, steriRequestSeqRef.current, controller.signal.aborted)) {
+          setSteriLoading(false);
+        }
+      }
+    };
+
+    // Debounce interactive SCENARIO slider adjustments cleanly; load baseline immediately.
+    const delayMs = mode === "SCENARIO" && scenarioRunNonce === 0 ? 250 : 0;
+    const timer = setTimeout(() => {
+      void runFetch();
+    }, delayMs);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [mode, rainfall, dischargeLoad, groundwaterDraft, scenarioRunNonce]);
+
+  // Fetch Groundwater Zone Data with explicit unavailable handling on 503/stale failure
   useEffect(() => {
-    setUnitCount(INDUSTRIAL_UNITS_GEO.length);
+    const controller = new AbortController();
+    setUnitCount(12);
     setActiveAlerts(0);
     void (async () => {
       const zonesRes = await getGroundwaterZones();
-      if (zonesRes.data) {
-        const crit = CGWB_TIRUPPUR_FIRKAS.filter(
-          (f) => f.baseline.category === "Critical" || f.baseline.category === "Over Exploited",
-        );
-        setCriticalZones(crit.length);
+      if (controller.signal.aborted) return;
+      const nextState = interpretGroundwaterZonesResult(zonesRes);
+      setGroundwaterState(nextState);
+      if (nextState.status !== "live") {
+        setLayers((prev) => ({ ...prev, groundwater: false }));
       }
     })();
+    return () => controller.abort();
   }, []);
 
   // Esc Keyboard Shortcut Listener to Exit Active Task Focus Mode
@@ -222,74 +234,47 @@ export default function Terrain3DPage() {
 
 
 
+  const gwAvailable = groundwaterState.status === "live";
+
   const handleSelectTask = (task: "EXPLORE" | "TRACE" | "FLOOD" | "SCENARIO") => {
     setActiveTask(task);
-    setSelectedNode(null);
 
     switch (task) {
       case "EXPLORE":
+        setSelectedNode(null);
         setInteractionMode("EXPLORE");
         setViewMode("2.5D");
         setMode("BASELINE");
         setCompareWithBaseline(false);
-        setLayers({
-          terrain: true,
-          contours: true,
-          river: true,
-          drainage: true,
-          roads: true,
-          urbanRoads: true,
-          buildings: true,
-          units: false,
-          dischargePaths: false,
-          infrastructure: false,
-          vegetation: false,
-          sensors: true,
-          groundwater: false,
-          floodRisk: false,
-          pollution: false,
-          sourceSensorInfluence: false,
-          steriRisk: false,
-        });
+        setLayers((prev) => applyGuidedTaskLayers(prev, "EXPLORE", { groundwaterAvailable: gwAvailable }));
         {
           const centerPos = geoTo3D(11.1085, 77.3411, 0);
           setFocusPosition({ x: centerPos.x, y: centerPos.y, z: centerPos.z });
         }
         break;
 
-      case "TRACE":
+      case "TRACE": {
+        const traceTarget = resolveTraceTargetSelection(selectedNode);
+        setSelectedNode(traceTarget);
         setInteractionMode("TRACE");
         setViewMode("3D");
         setMode("BASELINE");
         setActiveRailTab("analysis");
-        setLayers((prev) => ({
-          ...prev,
-          units: true,
-          dischargePaths: true,
-          pollution: true,
-          sensors: true,
-          sourceSensorInfluence: true,
-        }));
-        // Fly camera to Angeripalayam Processing Unit 007 for simulated trace
-        {
-          const sourcePos = geoTo3D(11.1420, 77.3310, 0);
+        setLayers((prev) => applyGuidedTaskLayers(prev, "TRACE", { groundwaterAvailable: gwAvailable }));
+        if (traceTarget?.latitude !== undefined && traceTarget?.longitude !== undefined) {
+          const sourcePos = geoTo3D(traceTarget.latitude, traceTarget.longitude, 0);
           setFocusPosition({ x: sourcePos.x, y: sourcePos.y, z: sourcePos.z });
         }
         break;
+      }
 
       case "FLOOD":
+        setSelectedNode(null);
         setInteractionMode("EXPLORE");
         setViewMode("3D");
         setMode("SCENARIO");
         setActiveRailTab("scenario");
-        setFloodIntensity(0.45);
-        setLayers((prev) => ({
-          ...prev,
-          floodRisk: true,
-          contours: true,
-          buildings: true,
-          river: true,
-        }));
+        setLayers((prev) => applyGuidedTaskLayers(prev, "FLOOD", { groundwaterAvailable: gwAvailable }));
         {
           const floodPos = geoTo3D(11.11975, 77.39716, 0);
           setFocusPosition({ x: floodPos.x, y: floodPos.y, z: floodPos.z });
@@ -297,18 +282,13 @@ export default function Terrain3DPage() {
         break;
 
       case "SCENARIO":
+        setSelectedNode(null);
         setInteractionMode("RISK");
         setViewMode("3D");
         setMode("SCENARIO");
         setCompareWithBaseline(true);
         setActiveRailTab("scenario");
-        setLayers((prev) => ({
-          ...prev,
-          steriRisk: true,
-          groundwater: true,
-          buildings: true,
-          river: true,
-        }));
+        setLayers((prev) => applyGuidedTaskLayers(prev, "SCENARIO", { groundwaterAvailable: gwAvailable }));
         {
           const scenarioPos = geoTo3D(11.1085, 77.3411, 0);
           setFocusPosition({ x: scenarioPos.x, y: scenarioPos.y, z: scenarioPos.z });
@@ -317,40 +297,20 @@ export default function Terrain3DPage() {
     }
   };
 
-  const handleInteractionModeChange = (newMode: "EXPLORE" | "TRACE" | "RISK") => {
-    setInteractionMode(newMode);
-    if (newMode === "RISK") {
-      setLayers((prev) => ({ ...prev, steriRisk: true, groundwater: true }));
-    } else if (newMode === "TRACE") {
-      setLayers((prev) => ({ ...prev, dischargePaths: true, pollution: true }));
-    } else if (newMode === "EXPLORE") {
-      setLayers((prev) => ({ ...prev, steriRisk: false, groundwater: false }));
-    }
-  };
-
   const toggleLayer = (key: keyof LayerToggles) => {
+    if (key === "contours" || key === "floodRisk") return;
+    if (key === "groundwater" && !gwAvailable) return;
     setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const handleToggleSimulationLayers = (enabled: boolean) => {
-    setLayers((prev) => ({
-      ...prev,
-      units: enabled,
-      dischargePaths: enabled,
-      pollution: enabled,
-      sourceSensorInfluence: enabled,
-      infrastructure: enabled,
-      vegetation: enabled,
-      groundwater: enabled,
-      steriRisk: enabled,
-      floodRisk: enabled,
-    }));
+    setLayers((prev) => applyToggleAllSimulationLayers(prev, enabled, { groundwaterAvailable: gwAvailable }));
   };
 
   const handleSearchResult = (item: { lat: number; lon: number; name: string; type?: string }) => {
     if (item.type === "unit" || item.type === "incident") {
       setLayers((prev) => ({ ...prev, units: true }));
-    } else if (item.type === "groundwater") {
+    } else if (item.type === "groundwater" && gwAvailable) {
       setLayers((prev) => ({ ...prev, groundwater: true }));
     }
     const pos = geoTo3D(item.lat, item.lon, 0);
@@ -363,64 +323,46 @@ export default function Terrain3DPage() {
     setFocusPosition({ x: pos.x, y: pos.y, z: pos.z });
   };
 
-  const handleResetView = () => {
-    handleSelectTask("EXPLORE");
+  const handleFocusSelectedIn3D = (node: SelectedNodeInfo) => {
+    setViewMode("3D");
+    if (node.latitude !== undefined && node.longitude !== undefined) {
+      const pos = geoTo3D(node.latitude, node.longitude, 0);
+      setFocusPosition({ x: pos.x, y: pos.y, z: pos.z });
+    }
   };
 
-  const handleOpen3DArea = () => {
+  const handleTraceFromNode = (node: SelectedNodeInfo) => {
+    const target = resolveTraceTargetSelection(node);
+    setActiveTask("TRACE");
+    setSelectedNode(target);
+    setInteractionMode("TRACE");
     setViewMode("3D");
-    if (selectedNode && selectedNode.latitude && selectedNode.longitude) {
-      const pos = geoTo3D(selectedNode.latitude, selectedNode.longitude, 0);
-      setFocusPosition({ x: pos.x, y: pos.y, z: pos.z });
+    setActiveRailTab("analysis");
+    setLayers((prev) => applyGuidedTaskLayers(prev, "TRACE", { groundwaterAvailable: gwAvailable }));
+    if (target?.latitude !== undefined && target?.longitude !== undefined) {
+      const sourcePos = geoTo3D(target.latitude, target.longitude, 0);
+      setFocusPosition({ x: sourcePos.x, y: sourcePos.y, z: sourcePos.z });
     }
   };
 
   const handleRoleChange = (role: UserRoleOverlay) => {
     setUserRole(role);
-    switch (role) {
-      case "REGULATOR":
-        setLayers({ terrain: true, contours: true, river: true, units: false, sensors: true, groundwater: false, floodRisk: false, pollution: false });
-        break;
-      case "GROUNDWATER_OFFICER":
-        setLayers({ terrain: true, contours: true, river: true, units: false, sensors: true, groundwater: true, floodRisk: false, pollution: false });
-        break;
-      case "INDUSTRY":
-        setLayers({ terrain: true, contours: false, river: true, units: false, sensors: true, groundwater: false, floodRisk: false, pollution: false });
-        break;
-      case "CITIZEN":
-        setLayers({ terrain: true, contours: false, river: true, units: false, sensors: true, groundwater: false, floodRisk: false, pollution: false });
-        break;
-    }
+    setLayers((prev) => applyRoleOverlayLayers(prev, role, { groundwaterAvailable: gwAvailable }));
   };
 
-  const handleAnalysisModeChange = (modeKey: "baseline" | "steri" | "water" | "groundwater" | "flood" | "compliance") => {
+  const handleAnalysisModeChange = (modeKey: AnalysisModeKey) => {
     setActiveAnalysisMode(modeKey);
-    switch (modeKey) {
-      case "baseline":
-        setLayers({ terrain: true, contours: true, river: true, drainage: true, roads: true, urbanRoads: true, buildings: true, units: false, dischargePaths: false, infrastructure: false, vegetation: false, sensors: true, groundwater: false, floodRisk: false, pollution: false, sourceSensorInfluence: false, steriRisk: false });
-        break;
-      case "steri":
-        setLayers({ terrain: true, contours: true, river: true, units: false, sensors: true, groundwater: true, floodRisk: true, pollution: true, steriRisk: true });
-        break;
-      case "water":
-        setLayers({ terrain: true, contours: true, river: true, units: true, dischargePaths: true, sensors: true, groundwater: false, floodRisk: false, pollution: true });
-        break;
-      case "groundwater":
-        setLayers({ terrain: true, contours: true, river: true, units: false, sensors: true, groundwater: true, floodRisk: false, pollution: false });
-        break;
-      case "flood":
-        setLayers({ terrain: true, contours: true, river: true, units: false, sensors: true, groundwater: false, floodRisk: true, pollution: false });
-        break;
-      case "compliance":
-        setLayers({ terrain: true, contours: true, river: true, units: true, dischargePaths: true, sensors: true, groundwater: true, floodRisk: false, pollution: true });
-        break;
-    }
+    setLayers((prev) => applyAnalysisModeLayers(prev, modeKey, { groundwaterAvailable: gwAvailable }));
   };
 
   const handleRunScenario = () => {
-    const calculatedFlood = (rainfall - 50) / 250;
-    setFloodIntensity(Math.min(1, Math.max(0, calculatedFlood)));
-    setLayers((prev) => ({ ...prev, floodRisk: true, pollution: dischargeLoad > 110 }));
+    setMode("SCENARIO");
+    setScenarioRunNonce((n) => n + 1);
+    setLayers((prev) => ({
+      ...prev,
+      steriRisk: true,
+      pollution: dischargeLoad > 110 ? true : prev.pollution,
+    }));
   };
 
   return (
@@ -571,7 +513,14 @@ export default function Terrain3DPage() {
               type="button"
               className={`dt-btn ${mode === "BASELINE" ? "active" : ""}`}
               style={{ padding: "3px 8px", fontSize: "11px", borderRadius: "12px" }}
-              onClick={() => setMode("BASELINE")}
+              onClick={() => {
+                setMode("BASELINE");
+                setCompareWithBaseline(false);
+                if (activeTask === "TRACE" || activeTask === "SCENARIO" || activeTask === "FLOOD") {
+                  setActiveTask("EXPLORE");
+                  setInteractionMode("EXPLORE");
+                }
+              }}
             >
               Baseline
             </button>
@@ -649,7 +598,6 @@ export default function Terrain3DPage() {
           <Terrain3DViewer
             lighting={lighting}
             autoRotate={autoRotate}
-            floodIntensity={floodIntensity}
             role={userRole}
             layers={layers}
             interactionMode={interactionMode}
@@ -658,6 +606,8 @@ export default function Terrain3DPage() {
             focusPosition={focusPosition}
             steriOverview={steriOverview}
             steriBaseline={compareWithBaseline ? steriBaseline : null}
+            groundwaterZones={groundwaterState.zones}
+            groundwaterUnavailable={!gwAvailable}
             onTerrainSourceChange={setTerrainProvenance}
             onStationsCoverageChange={setStationsCoverage}
             onSelectNode={setSelectedNode}
@@ -667,7 +617,12 @@ export default function Terrain3DPage() {
           />
 
           {/* Compact On-Map Legend Card */}
-          <DigitalTwinLegend interactionMode={interactionMode} isRiskActive={layers.steriRisk} />
+          <DigitalTwinLegend
+            interactionMode={interactionMode}
+            isRiskActive={layers.steriRisk}
+            layers={layers}
+            groundwaterAvailable={gwAvailable}
+          />
 
           {/* -------------------------------------------------------------------- */}
           {/* LEFT 48PX ICON RAIL                                                  */}
@@ -731,24 +686,27 @@ export default function Terrain3DPage() {
                 compareWithBaseline={compareWithBaseline}
                 onChangeCompareWithBaseline={setCompareWithBaseline}
                 steriDataUnavailable={steriUnavailable}
+                groundwaterUnavailable={!gwAvailable}
                 terrainProvenance={terrainProvenance}
                 stationsCoverage={stationsCoverage}
                 onClose={() => setActiveRailTab(null)}
               />
 
-              {/* FLOATING SUB-PANELS ACCORDING TO ACTIVE RAIL TAB */}
+              {/* FLOATING SUB-PANELS ACCORDING TO ACTIVE RAIL TAB (positioned beside dt-panel-left so Close Layer Panel is never occluded) */}
               {((mode === "SCENARIO" && activeRailTab === "scenario") || activeRailTab === "provenance") && (
-                <div style={{ position: "absolute", top: "68px", left: "68px", zIndex: 26, width: "320px", maxHeight: "calc(100vh - 240px)", display: "flex", flexDirection: "column", gap: "10px", pointerEvents: "none" }}>
+                <div style={{ position: "absolute", top: "68px", left: "398px", zIndex: 26, width: "320px", maxHeight: "calc(100vh - 240px)", display: "flex", flexDirection: "column", gap: "10px", pointerEvents: "none" }}>
                   <div style={{ pointerEvents: "auto", maxHeight: "100%", overflowY: "auto" }}>
                     {mode === "SCENARIO" && activeRailTab === "scenario" && (
                       <ScenarioModePanel
                         rainfall={rainfall}
                         dischargeLoad={dischargeLoad}
-                        riverFlow={riverFlow}
                         groundwaterDraft={groundwaterDraft}
-                        onChangeRainfall={setRainfall}
+                        steriOverview={steriOverview}
+                        steriBaseline={steriBaseline}
+                        steriLoading={steriLoading}
+                        steriUnavailable={steriUnavailable}
+                        onChangeRainfall={(val) => setRainfall(clampScenarioRainfallMm(val))}
                         onChangeDischargeLoad={setDischargeLoad}
-                        onChangeRiverFlow={setRiverFlow}
                         onChangeGroundwaterDraft={setGroundwaterDraft}
                         onRunScenario={handleRunScenario}
                       />
@@ -758,6 +716,7 @@ export default function Terrain3DPage() {
                       <DataModelProvenancePanel
                         steriOverview={steriOverview}
                         terrainProvenance={terrainProvenance}
+                        groundwaterUnavailable={!gwAvailable}
                       />
                     )}
                   </div>
@@ -774,13 +733,8 @@ export default function Terrain3DPage() {
             viewMode={viewMode}
             onClose={() => setSelectedNode(null)}
             onOpenProvenance={() => setIsProvenanceOpen(true)}
-            onTraceToRiver={() => {
-              handleSelectTask("TRACE");
-            }}
-            onShowDownstreamSensors={() => {
-              handleSelectTask("TRACE");
-              setLayers((prev) => ({ ...prev, sensors: true, sourceSensorInfluence: true }));
-            }}
+            onTraceToRiver={handleTraceFromNode}
+            onFocusIn3D={handleFocusSelectedIn3D}
           />
         </div>
       )}
@@ -792,7 +746,8 @@ export default function Terrain3DPage() {
       <TelemetryBar
         unitCount={unitCount}
         avgReuse={avgReuse}
-        criticalZones={criticalZones}
+        criticalZones={groundwaterState.criticalZoneCount}
+        groundwaterUnavailable={!gwAvailable}
         activeAlerts={activeAlerts}
         isScenarioMode={mode === "SCENARIO"}
       />

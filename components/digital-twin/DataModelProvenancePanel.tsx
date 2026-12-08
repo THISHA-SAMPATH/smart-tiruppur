@@ -17,9 +17,14 @@ interface ProvenanceRow {
 interface DataModelProvenancePanelProps {
   steriOverview: SteriCityOverview | null;
   terrainProvenance?: TerrainSourceSummary | null;
+  groundwaterUnavailable?: boolean;
 }
 
-export default function DataModelProvenancePanel({ steriOverview, terrainProvenance }: DataModelProvenancePanelProps) {
+export default function DataModelProvenancePanel({
+  steriOverview,
+  terrainProvenance,
+  groundwaterUnavailable = false,
+}: DataModelProvenancePanelProps) {
   const complaintProvenance = steriOverview?.units[0]?.componentProvenance.complaintIntensity;
   const isRealDem = terrainProvenance?.sourceType === "REAL";
   const rows: ProvenanceRow[] = [
@@ -33,18 +38,82 @@ export default function DataModelProvenancePanel({ steriOverview, terrainProvena
         ? terrainProvenance.limitation
         : "Procedural fallback is synthetic modelled elevation, not real DEM data.",
     },
-    { component: "Noyyal River", type: "HISTORICAL", source: "Existing OpenStreetMap Noyyal River GeoJSON (clipped to canvas).", limitation: "Centerline geometry only; channel depth, flow rate, and water quality unavailable." },
-    { component: "Roads", type: "HISTORICAL", source: "Existing TNGIS regional & OSM urban road GeoJSONs.", limitation: "GIS geometry only; display widths are visual estimates." },
-    { component: "Buildings", type: "HISTORICAL", source: "Existing OpenStreetMap building footprints (629 deduplicated, 560 in-canvas).", limitation: "Heights use 4-tier OSM/typology estimates; not surveyed elevations." },
-    { component: "TNPCB Stations", type: "HISTORICAL", source: "TNPCB / DEE Tiruppur North NWMP station metadata JSON (2 in-canvas, Orathapalayam outside canvas).", limitation: "Metadata locations only; all physical readings (pH/EC/TDS/DO/BOD/TSS) are null/unavailable." },
-    { component: "Industrial Demo Units", type: "SIMULATED", source: "12 synthetic demonstration placeholders (sim_unit_001..012; disabled in baseline view).", limitation: "Not a facility registry, cadastral boundary, or ledger-linked unit." },
-    { component: "Simulated Outfalls", type: "SIMULATED", source: "Synthetic outfall offsets & Euclidean river snaps.", limitation: "Not mapped discharge pipes or measured effluent flow." },
-    { component: "Industrial Area Polygons", type: "SIMULATED", source: "tiruppur-industrial-areas.geojson (7 synthetic bounding boxes).", limitation: "Not surveyed zones or authentic OSM industrial landuse polygons; unrendered." },
-    { component: "Pollution Transport", type: "MODELLED", source: "Existing simulated source-to-river transport visualization.", limitation: "Not calibrated dispersion or measured concentration." },
-    { component: "STERI", type: "MODELLED", source: "Dynamic /api/steri calculation using existing component engines and scenario inputs.", limitation: "Decision support only; not a validated forecast." },
-    { component: "Flood Model", type: "MODELLED", source: "Existing terrain-based flood engine.", limitation: "Simplified terrain estimate, not a 2D hydraulic model." },
-    { component: "Groundwater", type: "HISTORICAL", source: "Existing groundwater category mapping used by STERI.", limitation: "No new groundwater observations are fetched." },
-    { component: "Citizen Reports", type: complaintProvenance?.sourceType === "DERIVED" ? "HISTORICAL" : "SIMULATED", source: complaintProvenance?.sourceDescription || "Existing seeded geocoded complaint hotspot fallback.", limitation: complaintProvenance?.fallback || "Seeded/demo reports are not public complaints." },
+    {
+      component: "Contours",
+      type: "HISTORICAL",
+      source: "Currently disabled (no genuine DEM-extracted isolines generated).",
+      limitation: "Synthetic circular target rings were removed; genuine terrain contour extraction pending.",
+    },
+    {
+      component: "Noyyal River",
+      type: "HISTORICAL",
+      source: "OpenStreetMap Noyyal River GeoJSON (clipped to 140×140 canvas).",
+      limitation: "Centerline geometry only; channel depth, flow rate, and water quality are unavailable.",
+    },
+    {
+      component: "Roads",
+      type: "HISTORICAL",
+      source: "TNGIS regional highway & OSM urban road GeoJSONs.",
+      limitation: "GIS geometry only; carriageway display widths are visual estimates.",
+    },
+    {
+      component: "Buildings",
+      type: "HISTORICAL",
+      source: "OpenStreetMap building footprint polygons.",
+      limitation: "Heights use 4-tier OSM/typology estimates (~99% estimated); not surveyed building elevations.",
+    },
+    {
+      component: "TNPCB Stations",
+      type: "HISTORICAL",
+      source: "TNPCB / DEE Tiruppur North NWMP station metadata JSON (2 in-canvas, Orathapalayam outside canvas).",
+      limitation: "Metadata locations only; all observed readings (pH/EC/TDS/DO/BOD/TSS) are unavailable (null).",
+    },
+    {
+      component: "Industrial Demo Units",
+      type: "SIMULATED",
+      source: "12 synthetic demonstration placeholders (sim_unit_001..012; hidden in baseline view).",
+      limitation: "Not a facility registry, cadastral boundary, or ledger-linked unit.",
+    },
+    {
+      component: "Simulated Outfalls",
+      type: "SIMULATED",
+      source: "Synthetic outfall offsets & nearest-river connections.",
+      limitation: "Not mapped discharge pipes or measured effluent flow.",
+    },
+    {
+      component: "Pollution Transport",
+      type: "SIMULATED",
+      source: "Synthetic particle drift visualization along mapped OSM river centerline.",
+      limitation: "Animation only — not calibrated hydrodynamic dispersion or concentration.",
+    },
+    {
+      component: "STERI",
+      type: "MODELLED",
+      source: "Dynamic /api/steri multi-criteria calculation and scenario deltas.",
+      limitation: "Modelled decision-support index only; not a validated environmental forecast.",
+    },
+    {
+      component: "Flood Extent Surface",
+      type: "MODELLED",
+      source: "3D flat flood plane disabled; /api/steri retains sector flood component score only.",
+      limitation: "Unavailable in 3D until a scientifically calibrated terrain-relative depth model exists.",
+    },
+    {
+      component: "Groundwater",
+      type: "MODELLED",
+      source: groundwaterUnavailable
+        ? "Upstream /api/groundwater/zones service currently unavailable (HTTP 503)."
+        : "Authenticated /api/groundwater/zones CGWB FIRKA baseline & modelled stress index.",
+      limitation: groundwaterUnavailable
+        ? "No live or fallback 3D FIRKA zone circles are rendered while service is offline."
+        : "Zone-level CGWB assessment model without live piezometer telemetry.",
+    },
+    {
+      component: "Citizen Reports",
+      type: complaintProvenance?.sourceType === "DERIVED" ? "HISTORICAL" : "SIMULATED",
+      source: complaintProvenance?.sourceDescription || "Seeded geocoded complaint hotspot fallback.",
+      limitation: complaintProvenance?.fallback || "Seeded/demo reports are not verified public complaints.",
+    },
   ];
 
   return (
@@ -53,7 +122,7 @@ export default function DataModelProvenancePanel({ steriOverview, terrainProvena
         DATA & MODEL PROVENANCE
       </summary>
       <p style={{ margin: "8px 0", fontSize: "10px", color: "var(--ink-soft)", lineHeight: 1.45 }}>
-        Status applies to the current Digital Twin implementation; it does not imply real-time measurement or validated prediction.
+        Status distinguishes measured, mapped, modelled, simulated, and unavailable inputs.
       </p>
       <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
         {rows.map((row) => (

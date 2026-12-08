@@ -6,13 +6,15 @@ import DataProvenanceCard from "@/components/provenance/DataProvenanceCard";
 import SourceBadge, { SourceType } from "@/components/provenance/SourceBadge";
 import AttributionList from "./AttributionList";
 
+import { isTraceableEntityType } from "@/lib/digital-twin/integrity-controls";
+
 interface InspectorPanelProps {
   selectedNode: SelectedNodeInfo | null;
   viewMode?: "2.5D" | "3D" | "TABLE";
   onClose: () => void;
   onOpenProvenance: () => void;
-  onTraceToRiver?: (unitId: string) => void;
-  onShowDownstreamSensors?: (unitId: string) => void;
+  onTraceToRiver?: (node: SelectedNodeInfo) => void;
+  onFocusIn3D?: (node: SelectedNodeInfo) => void;
 }
 
 export default function InspectorPanel({
@@ -21,7 +23,7 @@ export default function InspectorPanel({
   onClose,
   onOpenProvenance,
   onTraceToRiver,
-  onShowDownstreamSensors,
+  onFocusIn3D,
 }: InspectorPanelProps) {
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const lastFocusedElementRef = React.useRef<HTMLElement | null>(null);
@@ -61,6 +63,7 @@ export default function InspectorPanel({
   }, [onClose, selectedNode, viewMode]);
 
   useEffect(() => {
+    if (!selectedNode) return;
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         handleClose();
@@ -68,7 +71,7 @@ export default function InspectorPanel({
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleClose]);
+  }, [handleClose, selectedNode]);
 
   if (!selectedNode) return null;
 
@@ -89,7 +92,7 @@ export default function InspectorPanel({
       ? selectedNode.status === "REAL_DSM"
         ? "MEASURED"
         : "MODELLED"
-      : selectedNode.type === "steri_risk"
+      : selectedNode.type === "steri_risk" || selectedNode.type === "groundwater"
       ? "MODELLED"
       : selectedNode.type === "road" || selectedNode.type === "building" || selectedNode.type === "hydrology" || selectedNode.type === "sensor"
       ? "HISTORICAL"
@@ -498,31 +501,59 @@ export default function InspectorPanel({
         )}
 
         {/* ------------------------------------------------------------------ */}
+        {/* MODELLED FIRKA GROUNDWATER INSPECTOR                               */}
+        {/* ------------------------------------------------------------------ */}
+        {selectedNode.type === "groundwater" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", fontSize: "11px", fontFamily: "JetBrains Mono, monospace" }}>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>STAGE / DRAFT</span>
+                <strong style={{ color: "#0f172a" }}>{selectedNode.raw?.draftRatio ?? "Unavailable"}</strong>
+              </div>
+              <div style={{ padding: "6px 8px", background: "#f8fafc", borderRadius: "6px" }}>
+                <span style={{ color: "#64748b", fontSize: "9.5px", display: "block", fontFamily: "sans-serif" }}>ASSESSMENT TIER</span>
+                <strong style={{ color: "#0f172a" }}>{selectedNode.status || "MODELLED"}</strong>
+              </div>
+            </div>
+            <div style={{ padding: "6px 8px", background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: "6px", fontSize: "10px", color: "#334155", lineHeight: 1.4 }}>
+              Modelled FIRKA groundwater assessment zone returned by /api/groundwater/zones (CGWB baseline index; no live piezometer telemetry).
+            </div>
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------------ */}
         {/* GOVERNANCE ACTION BUTTONS (Item #14)                              */}
         {/* ------------------------------------------------------------------ */}
-        <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginTop: "6px" }}>
-          <div style={{ fontSize: "10px", fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.5px" }}>
-            DECISION ACTIONS
+        {(isTraceableEntityType(selectedNode.type) ||
+          (selectedNode.latitude !== undefined && selectedNode.longitude !== undefined)) && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginTop: "6px" }}>
+            <div style={{ fontSize: "10px", fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+              DECISION ACTIONS
+            </div>
+            <div style={{ display: "flex", gap: "6px" }}>
+              {isTraceableEntityType(selectedNode.type) && (
+                <button
+                  type="button"
+                  className="dt-btn active"
+                  style={{ flex: 1, padding: "6px 10px", fontSize: "10.5px", fontWeight: 700, background: "#0d9488", color: "#ffffff", borderColor: "#0d9488", textAlign: "center", borderRadius: "6px" }}
+                  onClick={() => onTraceToRiver?.(selectedNode)}
+                >
+                  🌊 Trace Pollution
+                </button>
+              )}
+              {selectedNode.latitude !== undefined && selectedNode.longitude !== undefined && (
+                <button
+                  type="button"
+                  className="dt-btn"
+                  style={{ flex: 1, padding: "6px 10px", fontSize: "10.5px", fontWeight: 700, textAlign: "center", borderRadius: "6px" }}
+                  onClick={() => onFocusIn3D?.(selectedNode)}
+                >
+                  📍 Focus in 3D
+                </button>
+              )}
+            </div>
           </div>
-          <div style={{ display: "flex", gap: "6px" }}>
-            <button
-              type="button"
-              className="dt-btn active"
-              style={{ flex: 1, padding: "6px 10px", fontSize: "10.5px", fontWeight: 700, background: "#0d9488", color: "#ffffff", borderColor: "#0d9488", textAlign: "center", borderRadius: "6px" }}
-              onClick={() => onTraceToRiver?.(unit?.unit_id || selectedNode.id)}
-            >
-              🌊 Trace Pollution
-            </button>
-            <button
-              type="button"
-              className="dt-btn"
-              style={{ flex: 1, padding: "6px 10px", fontSize: "10.5px", fontWeight: 700, textAlign: "center", borderRadius: "6px" }}
-              onClick={() => onShowDownstreamSensors?.(unit?.unit_id || selectedNode.id)}
-            >
-              🏢 Open 3D Area
-            </button>
-          </div>
-        </div>
+        )}
 
         <div style={{ borderBottom: "1px solid #f1f5f9", marginTop: "4px" }} />
 

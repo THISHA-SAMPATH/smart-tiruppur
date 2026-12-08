@@ -556,6 +556,7 @@ export function buildSensorLayer(
 
     for (let i = 0; i < count; i++) {
       const gPos = inCanvasWithCurve[i].grounded.position;
+      const stationData = renderedStations[i];
 
       dummy.position.set(gPos.x, gPos.y + 0.03, gPos.z);
       dummy.scale.set(1, 1, 1);
@@ -563,15 +564,23 @@ export function buildSensorLayer(
       baseBatch.setMatrixAt(i, dummy.matrix);
 
       dummy.position.set(gPos.x, gPos.y + 0.255, gPos.z);
+      dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       beaconBatch.setMatrixAt(i, dummy.matrix);
 
       const pulseAnchor = new THREE.Vector3(gPos.x, gPos.y + 0.02, gPos.z);
       pulseRingPositions.push(pulseAnchor);
+      // Only populate visible pulse rings for stations that actually have live measurements.
       dummy.position.copy(pulseAnchor);
+      dummy.scale.set(
+        stationData.measurementsAvailable ? 1 : 0,
+        1,
+        stationData.measurementsAvailable ? 1 : 0,
+      );
       dummy.updateMatrix();
       pulseRingMesh.setMatrixAt(i, dummy.matrix);
     }
+    pulseRingMesh.visible = renderedStations.some((s) => s.measurementsAvailable);
 
     baseBatch.instanceMatrix.needsUpdate = true;
     beaconBatch.instanceMatrix.needsUpdate = true;
