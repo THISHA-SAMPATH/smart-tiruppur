@@ -38,6 +38,7 @@ const OFFLINE_SUITES = [
   "tests/canonical-provenance-core.test.ts",
   "tests/digital-twin-ui-provenance.test.ts",
   "tests/domain-api-canonical-provenance.test.ts",
+  "tests/predictions-evidence-provenance.test.ts",
 ];
 
 const POSTGRES_SUITES = ["tests/postgres-integration.test.ts"];

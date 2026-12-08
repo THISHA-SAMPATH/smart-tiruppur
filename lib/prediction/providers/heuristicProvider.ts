@@ -3,119 +3,293 @@ import {
   TimeSeriesPrediction,
   PredictionInputs,
   PredictionHorizon,
+  PredictionOptions,
   TargetMetricType,
   TimeSeriesPoint,
   PredictionRiskCategory,
 } from "../types";
+import { buildCanonicalProvenance } from "../../provenance/adapters";
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function getTargetMetadata(targetType: TargetMetricType): {
+  parameterName: string;
+  unitOfMeasure: string;
+  requiredInputKey: keyof PredictionInputs;
+  trendFactor: number;
+} {
+  switch (targetType) {
+    case "pollution":
+      return {
+        parameterName: "Chemical Effluent Anomaly Index",
+        unitOfMeasure: "Index (0-100)",
+        requiredInputKey: "industrialActivityLoadPct",
+        trendFactor: 0.12,
+      };
+    case "flood":
+      return {
+        parameterName: "Monsoon River Stage & Inundation",
+        unitOfMeasure: "m ASL (modelled stage index)",
+        requiredInputKey: "rainfallMmDay",
+        trendFactor: 0.05,
+      };
+    case "groundwater":
+      return {
+        parameterName: "CGWB Aquifer Draft Ratio",
+        unitOfMeasure: "% Draft",
+        requiredInputKey: "groundwaterStagePct",
+        trendFactor: 0.03,
+      };
+    case "water_quality":
+    default:
+      return {
+        parameterName: "Electrical Conductivity (EC)",
+        unitOfMeasure: "µS/cm",
+        requiredInputKey: "ec",
+        trendFactor: 0.08,
+      };
+  }
+}
+
+function classifyPredictionRisk(
+  targetType: TargetMetricType,
+  currentValue: number,
+  predictedValue: number,
+): PredictionRiskCategory {
+  if (targetType === "water_quality") {
+    if (predictedValue > 3500) return "CRITICAL";
+    if (predictedValue > 2500) return "HIGH";
+    if (predictedValue > 1500) return "MODERATE";
+    return "LOW";
+  }
+  const ratio = currentValue > 0 ? predictedValue / currentValue : 1;
+  if (ratio > 1.25 || (targetType === "groundwater" && predictedValue >= 110)) return "CRITICAL";
+  if (ratio > 1.15 || (targetType === "groundwater" && predictedValue >= 95)) return "VERY HIGH";
+  if (ratio > 1.05) return "HIGH";
+  if (ratio < 0.95) return "LOW";
+  return "MODERATE";
+}
+
+function formatOffsetLabel(observedAtIso: string | null, offsetHours: number, isSimulation: boolean): string {
+  if (isSimulation && !observedAtIso) {
+    return offsetHours === 0 ? "Sim T+0h" : offsetHours > 0 ? `Sim +${offsetHours}h` : `Sim ${offsetHours}h`;
+  }
+  if (observedAtIso) {
+    const ms = Date.parse(observedAtIso);
+    if (Number.isFinite(ms)) {
+      return new Date(ms + offsetHours * 3600_000).toISOString();
+    }
+  }
+  return offsetHours === 0 ? "Input anchor" : `+${offsetHours}h forecast`;
+}
 
 export class HeuristicTimePointProvider implements IPredictionModelProvider {
-  name = "Statistical Trend & Auto-Regressive Forecasting Provider";
-  version = "v1.4-Research";
+  name = "Statistical Trend & Heuristic Forecasting Provider";
+  version = "v1.5-Provenance-Aware";
 
   async predict(
     targetId: string,
     targetType: TargetMetricType,
     inputs: PredictionInputs,
-    horizon: PredictionHorizon
+    horizon: PredictionHorizon,
+    options: PredictionOptions = {},
   ): Promise<TimeSeriesPrediction> {
     const hoursAhead = parseInt(horizon.replace("+", "").replace("h", ""), 10) || 1;
+    const isSimulation = options.allowSimulation === true;
+    const observedAt =
+      typeof options.observedAt === "string" && Number.isFinite(Date.parse(options.observedAt))
+        ? new Date(Date.parse(options.observedAt)).toISOString()
+        : null;
 
-    let paramName = "Electrical Conductivity (EC)";
-    let unitStr = "µS/cm";
-    let baseVal = inputs.ec || 2850;
-    let trendFactor = 0.08;
+    const meta = getTargetMetadata(targetType);
+    const rawDriver = inputs[meta.requiredInputKey];
+    const targetName =
+      inputs.spatialContextName?.trim() || `${targetId} (${meta.parameterName})`;
 
-    if (targetType === "pollution") {
-      paramName = "Chemical Effluent Anomaly Index";
-      unitStr = "Index (0-100)";
-      baseVal = inputs.industrialActivityLoadPct || 74;
-      trendFactor = 0.12;
-    } else if (targetType === "flood") {
-      paramName = "Monsoon River Stage & Inundation";
-      unitStr = "Meters ASL";
-      baseVal = 290.4 + (inputs.rainfallMmDay || 45) * 0.02;
-      trendFactor = 0.05;
-    } else if (targetType === "groundwater") {
-      paramName = "CGWB Aquifer Draft Ratio";
-      unitStr = "% Draft";
-      baseVal = inputs.groundwaterStagePct || 112;
-      trendFactor = 0.03;
+    // Fail closed if required driver metric is missing/null/non-finite
+    if (!isFiniteNumber(rawDriver)) {
+      const reason = `Required input '${String(meta.requiredInputKey)}' is unavailable. Enable explicit simulation mode or provide finite observed measurements.`;
+      return {
+        id: `pred_${targetId}_${targetType}_${horizon}`,
+        targetId,
+        targetName,
+        targetType,
+        status: "UNAVAILABLE",
+        parameterName: meta.parameterName,
+        unitOfMeasure: meta.unitOfMeasure,
+        currentValue: null,
+        predictionHorizon: horizon,
+        predictedValue: null,
+        confidenceLower95: null,
+        confidenceUpper95: null,
+        confidence: null,
+        riskCategory: "UNAVAILABLE",
+        mode: "UNAVAILABLE (INSUFFICIENT INPUTS)",
+        unavailableReason: reason,
+        modelProviderName: this.name,
+        modelVersion: this.version,
+        series: [],
+        inputs,
+        timestamp: observedAt,
+        canonicalProvenance: buildCanonicalProvenance({
+          outputProvenance: "UNAVAILABLE",
+          inputProvenance: "UNAVAILABLE",
+          measurementAvailability: "UNAVAILABLE",
+          sources: [],
+          methodology: {
+            name: this.name,
+            version: this.version,
+            isValidatedAgainstObservations: false,
+            limitations: [reason],
+          },
+          uncertainty: {
+            supported: false,
+            basis: "UNAVAILABLE",
+            note: "Prediction withheld due to missing required inputs.",
+          },
+          timestamp: observedAt,
+        }),
+      };
     }
 
-    // Generate historical time series (past 6 hours)
+    const baseVal =
+      targetType === "flood"
+        ? Number((290.4 + rawDriver * 0.02).toFixed(2))
+        : Number(rawDriver.toFixed(1));
+    const currentValue = Number(baseVal.toFixed(1));
+
     const series: TimeSeriesPoint[] = [];
-    const now = new Date();
 
-    for (let i = 6; i >= 1; i--) {
-      const pastTime = new Date(now.getTime() - i * 60 * 60 * 1000);
-      const histVal = Number(
-        (baseVal * (1 - (i * 0.015) + (Math.sin(i * 0.5) * 0.02))).toFixed(1)
-      );
-      series.push({
-        timestamp: pastTime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        observedValue: histVal,
-        isForecast: false,
-      });
+    // Grounded historical series if genuinely provided; synthetic lookback ONLY under explicit simulation opt-in
+    if (Array.isArray(inputs.historicalSeries) && inputs.historicalSeries.length > 0) {
+      const histProv =
+        options.inputProvenance === "VERIFIED_OBSERVATIONS" ? "MEASURED" : "ESTIMATED";
+      for (const pt of inputs.historicalSeries) {
+        if (typeof pt?.timestamp === "string" && isFiniteNumber(pt?.value)) {
+          series.push({
+            timestamp: pt.timestamp,
+            observedValue: Number(pt.value.toFixed(1)),
+            isForecast: false,
+            pointProvenance: isSimulation ? "SIMULATED" : histProv,
+            isSynthetic: isSimulation,
+          });
+        }
+      }
+    } else if (isSimulation) {
+      for (let i = 6; i >= 1; i--) {
+        const simHistVal = Number(
+          (baseVal * (1 - i * 0.015 + Math.sin(i * 0.5) * 0.02)).toFixed(1),
+        );
+        series.push({
+          timestamp: formatOffsetLabel(observedAt, -i, true),
+          observedValue: simHistVal,
+          isForecast: false,
+          pointProvenance: "SIMULATED",
+          isSynthetic: true,
+        });
+      }
     }
 
-    // Add current observation
+    // Current anchor point (supplied measurement/parameter or simulation start)
     series.push({
-      timestamp: now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      observedValue: Number(baseVal.toFixed(1)),
+      timestamp: formatOffsetLabel(observedAt, 0, isSimulation),
+      observedValue: currentValue,
       isForecast: false,
+      pointProvenance: isSimulation
+        ? "SIMULATED"
+        : options.inputProvenance === "VERIFIED_OBSERVATIONS"
+          ? "MEASURED"
+          : "ESTIMATED",
+      isSynthetic: isSimulation,
     });
 
-    // Generate forecast time series (future hours)
-    const predictedVal = Number((baseVal * (1 + trendFactor * (hoursAhead / 3))).toFixed(1));
-    const uncertaintyBand = predictedVal * (0.04 + hoursAhead * 0.015);
-
-    const confLower = Number((predictedVal - uncertaintyBand).toFixed(1));
-    const confUpper = Number((predictedVal + uncertaintyBand).toFixed(1));
+    const predictedVal = Number((baseVal * (1 + meta.trendFactor * (hoursAhead / 3))).toFixed(1));
 
     for (let f = 1; f <= hoursAhead; f++) {
-      const futTime = new Date(now.getTime() + f * 60 * 60 * 1000);
-      const stepPred = Number((baseVal * (1 + trendFactor * (f / 3))).toFixed(1));
-      const stepBand = stepPred * (0.04 + f * 0.015);
-
+      const stepPred = Number((baseVal * (1 + meta.trendFactor * (f / 3))).toFixed(1));
       series.push({
-        timestamp: futTime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        timestamp: formatOffsetLabel(observedAt, f, isSimulation),
         predictedValue: stepPred,
-        confidenceLower95: Number((stepPred - stepBand).toFixed(1)),
-        confidenceUpper95: Number((stepPred + stepBand).toFixed(1)),
+        confidenceLower95: null,
+        confidenceUpper95: null,
         isForecast: true,
+        pointProvenance: isSimulation ? "SIMULATED" : "MODELLED",
+        isSynthetic: isSimulation,
       });
     }
 
-    // Classify risk category
-    let riskCategory: PredictionRiskCategory = "MODERATE";
-    const ratio = predictedVal / (baseVal || 1);
-    if (ratio > 1.25 || baseVal > 3000) riskCategory = "CRITICAL";
-    else if (ratio > 1.15) riskCategory = "VERY HIGH";
-    else if (ratio > 1.05) riskCategory = "HIGH";
-    else if (ratio < 0.95) riskCategory = "LOW";
+    const inputProvenance = isSimulation
+      ? "SYNTHETIC_DEMO"
+      : options.inputProvenance ?? "STATIC_ESTIMATED_PARAMS";
+    const outputProvenance = isSimulation ? "SIMULATED" : "MODELLED";
+    const measurementAvailability =
+      !isSimulation && inputProvenance === "VERIFIED_OBSERVATIONS" ? "AVAILABLE" : "UNAVAILABLE";
 
-    const confidence = Number((Math.max(0.70, 0.94 - hoursAhead * 0.04)).toFixed(2));
+    const sourceLabel =
+      options.sourceName?.trim() ||
+      (isSimulation
+        ? "Synthetic demonstration scenario inputs (allowSimulation=true)"
+        : "Caller-supplied model parameters");
 
     return {
-      id: `pred_${targetId}_${horizon}`,
+      id: `pred_${targetId}_${targetType}_${horizon}`,
       targetId,
-      targetName: inputs.spatialContextName || "Kasipalayam Telemetry Station",
+      targetName,
       targetType,
-      parameterName: paramName,
-      unitOfMeasure: unitStr,
-      currentValue: Number(baseVal.toFixed(1)),
+      status: isSimulation ? "SIMULATED" : "AVAILABLE",
+      parameterName: meta.parameterName,
+      unitOfMeasure: meta.unitOfMeasure,
+      currentValue,
       predictionHorizon: horizon,
       predictedValue: predictedVal,
-      confidenceLower95: confLower,
-      confidenceUpper95: confUpper,
-      confidence,
-      riskCategory,
-      mode: "RESEARCH / SIMULATION MODE",
+      // No calibrated error distribution exists for heuristic extrapolation -> remain null
+      confidenceLower95: null,
+      confidenceUpper95: null,
+      confidence: null,
+      riskCategory: classifyPredictionRisk(targetType, currentValue, predictedVal),
+      mode: isSimulation ? "SIMULATION MODE" : "MODELLED FORECAST MODE",
+      unavailableReason: null,
       modelProviderName: this.name,
       modelVersion: this.version,
       series,
       inputs,
-      timestamp: new Date().toISOString(),
+      timestamp: observedAt,
+      canonicalProvenance: buildCanonicalProvenance({
+        outputProvenance,
+        inputProvenance,
+        measurementAvailability,
+        sources: [
+          {
+            name: sourceLabel,
+            authority: options.sourceAuthority ?? null,
+            datasetStage: isSimulation ? "explicit_simulation_preset" : "supplied_model_inputs",
+            observedAt,
+            hasTelemetryReadings: !isSimulation && inputProvenance === "VERIFIED_OBSERVATIONS",
+            caveats: isSimulation
+              ? ["Synthetic demonstration baseline and curve; not measured station observations."]
+              : ["Deterministic linear trend heuristic; confidence intervals unavailable without empirical residual calibration."],
+          },
+        ],
+        methodology: {
+          name: this.name,
+          version: this.version,
+          isValidatedAgainstObservations: false,
+          assumptions: [
+            `Deterministic trend factor ${(meta.trendFactor * 100).toFixed(0)}% per 3h step over ${horizon}.`,
+          ],
+          limitations: [
+            "Uncalibrated heuristic trajectory projection; numerical confidence and 95% confidence bounds are unavailable (null).",
+          ],
+        },
+        uncertainty: {
+          supported: false,
+          basis: isSimulation ? "UNVALIDATED_SYNTHETIC" : "UNAVAILABLE",
+          note: "Heuristic forecasting provider has no calibrated statistical error variance.",
+        },
+        timestamp: observedAt,
+      }),
     };
   }
 }
