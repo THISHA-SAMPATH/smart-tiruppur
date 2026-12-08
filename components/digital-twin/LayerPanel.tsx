@@ -20,12 +20,15 @@ interface LayerPanelProps {
   compareWithBaseline: boolean;
   onChangeCompareWithBaseline: (enabled: boolean) => void;
   steriDataUnavailable: boolean;
+  groundwaterUnavailable?: boolean;
   terrainProvenance?: TerrainSourceSummary | null;
   stationsCoverage?: TNPCBStationsCoverageSummary | null;
   onClose?: () => void;
 }
 
-const OBSERVED_AND_MAPPED_ITEMS: Array<{ key: keyof LayerToggles; label: string }> = [
+const DISABLED_PLACEHOLDER_KEYS = new Set<keyof LayerToggles>(["contours", "floodRisk"]);
+
+const OBSERVED_AND_MAPPED_ITEMS: Array<{ key: keyof LayerToggles; label: string; unavailableNote?: string }> = [
   { key: "terrain", label: "3D DEM Topography" },
   { key: "river", label: "Noyyal River Flow" },
   { key: "drainage", label: "Drainage Channels (GIS Network)" },
@@ -33,10 +36,14 @@ const OBSERVED_AND_MAPPED_ITEMS: Array<{ key: keyof LayerToggles; label: string 
   { key: "urbanRoads", label: "Urban Street Network (OSM)" },
   { key: "buildings", label: "Urban Fabric (OSM Buildings)" },
   { key: "sensors", label: "TNPCB Stations (Metadata Only)" },
-  { key: "contours", label: "GIS Contour Lines" },
+  {
+    key: "contours",
+    label: "GIS Contour Lines (Unavailable)",
+    unavailableNote: "DEM isolines not yet extracted; synthetic rings removed.",
+  },
 ];
 
-const SIMULATED_AND_MODELLED_ITEMS: Array<{ key: keyof LayerToggles; label: string }> = [
+const SIMULATED_AND_MODELLED_ITEMS: Array<{ key: keyof LayerToggles; label: string; unavailableNote?: string }> = [
   { key: "units", label: "Industrial Facilities (12 Demo Units)" },
   { key: "dischargePaths", label: "Discharge Paths (Simulated)" },
   { key: "pollution", label: "Pollution Transport (Simulated)" },
@@ -45,7 +52,11 @@ const SIMULATED_AND_MODELLED_ITEMS: Array<{ key: keyof LayerToggles; label: stri
   { key: "vegetation", label: "Vegetation & Canopy (Procedural)" },
   { key: "groundwater", label: "FIRKA Groundwater (Modelled)" },
   { key: "steriRisk", label: "Environmental Risk (STERI 3D)" },
-  { key: "floodRisk", label: "Monsoon Flood Risk (Modelled)" },
+  {
+    key: "floodRisk",
+    label: "Flood Extent Surface (Unavailable)",
+    unavailableNote: "Flat proxy plane disabled pending terrain-relative depth model.",
+  },
   { key: "citizenIssues", label: "Citizen Issues & Hotspots" },
 ];
 
@@ -60,6 +71,7 @@ export default function LayerPanel({
   compareWithBaseline,
   onChangeCompareWithBaseline,
   steriDataUnavailable,
+  groundwaterUnavailable = false,
   terrainProvenance,
   stationsCoverage,
   onClose,
@@ -160,17 +172,32 @@ export default function LayerPanel({
       <div>
         <div className="dt-section-title">Observed & Mapped GIS Layers</div>
         <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "12px", marginTop: "6px" }}>
-          {OBSERVED_AND_MAPPED_ITEMS.map((item) => (
-            <label key={item.key} style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", color: "var(--ink)" }}>
-              <input
-                type="checkbox"
-                checked={Boolean(layers[item.key])}
-                onChange={() => onToggleLayer(item.key)}
-                style={{ accentColor: "var(--teal)", cursor: "pointer" }}
-              />
-              {item.label}
-            </label>
-          ))}
+          {OBSERVED_AND_MAPPED_ITEMS.map((item) => {
+            const isDisabled = DISABLED_PLACEHOLDER_KEYS.has(item.key);
+            return (
+              <label
+                key={item.key}
+                title={item.unavailableNote}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  cursor: isDisabled ? "not-allowed" : "pointer",
+                  color: isDisabled ? "var(--ink-soft)" : "var(--ink)",
+                  opacity: isDisabled ? 0.72 : 1,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={!isDisabled && Boolean(layers[item.key])}
+                  disabled={isDisabled}
+                  onChange={() => !isDisabled && onToggleLayer(item.key)}
+                  style={{ accentColor: "var(--teal)", cursor: isDisabled ? "not-allowed" : "pointer" }}
+                />
+                {item.label}
+              </label>
+            );
+          })}
         </div>
       </div>
 
@@ -194,17 +221,34 @@ export default function LayerPanel({
           </label>
         )}
         <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "12px", marginTop: "6px" }}>
-          {SIMULATED_AND_MODELLED_ITEMS.map((item) => (
-            <label key={item.key} style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", color: "var(--ink)" }}>
-              <input
-                type="checkbox"
-                checked={Boolean(layers[item.key])}
-                onChange={() => onToggleLayer(item.key)}
-                style={{ accentColor: "#d97706", cursor: "pointer" }}
-              />
-              {item.label}
-            </label>
-          ))}
+          {SIMULATED_AND_MODELLED_ITEMS.map((item) => {
+            const isGwBlocked = item.key === "groundwater" && groundwaterUnavailable;
+            const isDisabled = DISABLED_PLACEHOLDER_KEYS.has(item.key) || isGwBlocked;
+            const label = isGwBlocked ? "FIRKA Groundwater (Unavailable)" : item.label;
+            return (
+              <label
+                key={item.key}
+                title={isGwBlocked ? "Groundwater API returned HTTP 503 / unavailable." : item.unavailableNote}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  cursor: isDisabled ? "not-allowed" : "pointer",
+                  color: isDisabled ? "var(--ink-soft)" : "var(--ink)",
+                  opacity: isDisabled ? 0.72 : 1,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={!isDisabled && Boolean(layers[item.key])}
+                  disabled={isDisabled}
+                  onChange={() => !isDisabled && onToggleLayer(item.key)}
+                  style={{ accentColor: "#d97706", cursor: isDisabled ? "not-allowed" : "pointer" }}
+                />
+                {label}
+              </label>
+            );
+          })}
           <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", color: "var(--ink)", paddingTop: "6px", borderTop: "1px solid var(--hairline)" }}>
             <input
               type="checkbox"
@@ -214,36 +258,28 @@ export default function LayerPanel({
             />
             Compare STERI with Baseline
           </label>
-          <div style={{ marginTop: "8px", padding: "8px", background: "var(--paper)", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
-            <div style={{ fontSize: "10px", fontWeight: 700, color: "var(--ink-soft)", marginBottom: "4px", display: "flex", justifyContent: "space-between" }}>
-              <span>NOYYAL RIVER RISK RAMP</span>
-              <span>Modelled Overlay</span>
+          {Boolean(layers.steriRisk) && (
+            <div style={{ marginTop: "8px", padding: "8px", background: "var(--paper)", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
+              <div style={{ fontSize: "10px", fontWeight: 700, color: "var(--ink-soft)", marginBottom: "4px", display: "flex", justifyContent: "space-between" }}>
+                <span>STERI RISK SCALE</span>
+                <span>Modelled Overlay</span>
+              </div>
+              <div
+                style={{
+                  height: "8px",
+                  borderRadius: "4px",
+                  background: "linear-gradient(to right, var(--risk-1), var(--risk-2), var(--risk-3), var(--risk-4), var(--risk-5))",
+                  marginBottom: "4px",
+                }}
+              />
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "9.5px", color: "var(--ink-soft)", fontWeight: 600 }}>
+                <span>Low (0.0)</span>
+                <span>Mod</span>
+                <span>High</span>
+                <span>Critical (1.0)</span>
+              </div>
             </div>
-            <div
-              style={{
-                height: "8px",
-                borderRadius: "4px",
-                background: "linear-gradient(to right, var(--risk-1), var(--risk-2), var(--risk-3), var(--risk-4), var(--risk-5))",
-                marginBottom: "4px",
-              }}
-            />
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "9.5px", color: "var(--ink-soft)", fontWeight: 600 }}>
-              <span>Low (0.0)</span>
-              <span>Mod</span>
-              <span>High</span>
-              <span>Critical (1.0)</span>
-            </div>
-            <div style={{ marginTop: "6px", paddingTop: "6px", borderTop: "1px dashed var(--hairline)", fontSize: "9.5px", color: "var(--ink-soft)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                <span style={{ display: "inline-block", width: "6px", height: "6px", borderRadius: "50%", background: "var(--teal)", border: "1.5px solid #ffffff", boxShadow: "0 0 0 1px var(--teal)" }} />
-                <span>TNPCB Locations</span>
-              </span>
-              <span style={{ fontWeight: 600, display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                <span>Readings: Unavailable</span>
-                <SourceBadge type="HISTORICAL" />
-              </span>
-            </div>
-          </div>
+          )}
 
           <p style={{ margin: "4px 0 0", fontSize: "10.5px", color: steriDataUnavailable ? "var(--risk-5)" : "var(--ink-soft)" }}>
             {steriDataUnavailable ? "Risk data unavailable — other Digital Twin layers remain available." : "Modelled scenario change; not a validated real-world forecast."}

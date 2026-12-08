@@ -454,8 +454,9 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       // Toggle layers, lighting presets, and guided tasks -> ZERO new WebGL contexts or observers
       await page.getByLabel("Urban Fabric (OSM Buildings)").click();
       await page.getByLabel("Urban Fabric (OSM Buildings)").click();
-      await page.getByLabel("GIS Contour Lines").click();
-      await page.getByLabel("GIS Contour Lines").click();
+      await expect(page.getByLabel("GIS Contour Lines (Unavailable)")).toBeDisabled();
+      await page.getByLabel("TNPCB Stations (Metadata Only)").click();
+      await page.getByLabel("TNPCB Stations (Metadata Only)").click();
       const layerPanelBox = await page.getByRole("region", { name: "Layers and Analysis Panel" }).boundingBox();
       const footerBox = await page.getByRole("region", { name: "Telemetry and Controls Strip" }).boundingBox();
       expect(layerPanelBox).not.toBeNull();
@@ -987,13 +988,13 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
 
       // 5. Zoom out from City Overview to high altitude (camera.position.y > 32) and verify low-zoom cluster selection
       await page.getByRole("button", { name: "City Overview" }).click();
-      await page.waitForTimeout(900);
+      await page.waitForTimeout(1300);
       await page.mouse.move(box!.x + box!.width * 0.5, box!.y + box!.height * 0.5);
-      for (let s = 0; s < 18; s++) {
+      for (let s = 0; s < 24; s++) {
         await page.mouse.wheel(0, 900);
         await page.waitForTimeout(45);
       }
-      await page.waitForTimeout(350);
+      await page.waitForTimeout(400);
       let inspectedCluster = false;
       for (let dx = -60; dx <= 60 && !inspectedCluster; dx += 15) {
         for (let dy = -60; dy <= 60 && !inspectedCluster; dy += 15) {
@@ -1041,7 +1042,7 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       const unitsToggle = page.getByLabel("Industrial Facilities (12 Demo Units)");
       const stationsToggle = page.getByLabel("TNPCB Stations (Metadata Only)");
       const vegetationToggle = page.getByLabel("Vegetation & Canopy (Procedural)");
-      const groundwaterToggle = page.getByLabel("FIRKA Groundwater (Modelled)");
+      const groundwaterToggle = page.getByLabel(/FIRKA Groundwater \((Modelled|Unavailable)\)/i);
 
       await expect(demoMasterToggle).not.toBeChecked();
       await expect(unitsToggle).not.toBeChecked();
@@ -1064,7 +1065,11 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       await expect(page.getByLabel("Source → Sensor Influence (Sim.)")).toBeChecked();
       await expect(page.getByLabel("Utility Infrastructure (Procedural)")).toBeChecked();
       await expect(vegetationToggle).toBeChecked();
-      await expect(groundwaterToggle).toBeChecked();
+      if (!(await groundwaterToggle.isDisabled())) {
+        await expect(groundwaterToggle).toBeChecked();
+      } else {
+        await expect(groundwaterToggle).not.toBeChecked();
+      }
 
       await page.getByRole("button", { name: "Close Layer Panel" }).click();
       await page.waitForTimeout(450);
@@ -1152,6 +1157,129 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       const telemetry = await readTelemetry(page);
       expect(telemetry.webglContextCreations).toBe(1);
       expect(telemetry.activeRafCount).toBe(1);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await session.context.close();
+    }
+  });
+
+  test("10. Verifies Phase 3A.4.2A analysis/role layer preservation, scenario bounds/deltas, TRACE selection, real entity actions, dynamic legend, and unavailable groundwater/contours/flood state", async ({
+    browser,
+  }) => {
+    const session = await openAuthenticatedTerrainPage(browser, regulatorUser);
+    try {
+      const { page, consoleErrors, pageErrors, apiErrors } = session;
+
+      // 1. Fake contours & flat flood plane disabled; groundwater service 503 shows explicit unavailable state
+      const contourToggle = page.getByLabel("GIS Contour Lines (Unavailable)");
+      const floodToggle = page.getByLabel("Flood Extent Surface (Unavailable)");
+      const gwToggle = page.getByLabel("FIRKA Groundwater (Unavailable)");
+      await expect(contourToggle).toBeDisabled();
+      await expect(contourToggle).not.toBeChecked();
+      await expect(floodToggle).toBeDisabled();
+      await expect(floodToggle).not.toBeChecked();
+      await expect(gwToggle).toBeDisabled();
+      await expect(gwToggle).not.toBeChecked();
+      await expect(page.getByText(/Unavailable \(service offline\)/i)).toBeVisible();
+
+      // Dynamic legend in baseline observed view reflects observed-only layers
+      const legend = page.getByRole("region", { name: "Map Legend" });
+      await expect(legend).toContainText(/Observed & mapped GIS only · Demo & modelled layers off/i);
+
+      // 2. Analysis modes and User Role switches preserve roads, urbanRoads, buildings, and drainage
+      const highwaysToggle = page.getByLabel("Regional Highways (TNGIS)");
+      const urbanStreetsToggle = page.getByLabel("Urban Street Network (OSM)");
+      const buildingsToggle = page.getByLabel("Urban Fabric (OSM Buildings)");
+      const drainageToggle = page.getByLabel("Drainage Channels (GIS Network)");
+
+      for (const modeLabel of [
+        /STERI Spatial Risk \(Modelled\)/i,
+        /Simulated Plume Scenario/i,
+        /Monsoon Flood Estimate \(Modelled\)/i,
+        /Observed & Mapped GIS Baseline/i,
+      ]) {
+        await page.getByRole("button", { name: modeLabel }).click();
+        await expect(highwaysToggle).toBeChecked();
+        await expect(urbanStreetsToggle).toBeChecked();
+        await expect(buildingsToggle).toBeChecked();
+        await expect(drainageToggle).toBeChecked();
+        await expect(contourToggle).not.toBeChecked();
+        await expect(floodToggle).not.toBeChecked();
+      }
+
+      const roleSelect = page.getByLabel("Select User Role View");
+      for (const role of ["GROUNDWATER_OFFICER", "INDUSTRY", "CITIZEN", "REGULATOR"]) {
+        await roleSelect.selectOption(role);
+        await expect(highwaysToggle).toBeChecked();
+        await expect(urbanStreetsToggle).toBeChecked();
+        await expect(buildingsToggle).toBeChecked();
+        await expect(drainageToggle).toBeChecked();
+      }
+
+      // Dynamic legend updates immediately when simulated units are enabled
+      await page.getByLabel("Industrial Facilities (12 Demo Units)").click();
+      await expect(legend).toContainText(/Simulated demo overlays active/i);
+      await page.getByLabel("Industrial Facilities (12 Demo Units)").click();
+
+      // 3. Scenario slider bounds (50..150 mm) & live /api/steri deltas without 400 errors
+      await page.getByRole("button", { name: "Scenario", exact: true }).first().click();
+      const rainfallSlider = page.getByLabel("Monsoon Rainfall Scenario Input");
+      await expect(rainfallSlider).toHaveAttribute("min", "50");
+      await expect(rainfallSlider).toHaveAttribute("max", "150");
+      await expect(page.getByText(/Control disabled: OSM river dataset/i)).toBeVisible();
+
+      const steriMaxPromise = page.waitForResponse(
+        (res) => res.url().includes("/api/steri") && res.request().method() === "POST",
+      );
+      await rainfallSlider.fill("150");
+      const steriMaxRes = await steriMaxPromise;
+      expect(steriMaxRes.status()).toBe(200);
+      await page.getByRole("button", { name: /Run Scenario Simulation/i }).click();
+      await expect(page.getByText(/MODELLED STERI DELTA vs BASELINE/i)).toBeVisible();
+      await expect(page.getByText(/Citywide STERI Δ/i)).toBeVisible();
+
+      // 4. Guided TRACE auto-selects sim_unit_007 with its metadata
+      await page.getByRole("button", { name: "Close Layer Panel" }).click();
+      await page.getByRole("button", { name: "Trace", exact: true }).click();
+      const inspector = page.getByRole("region", { name: "Entity Inspector Panel" });
+      await expect(inspector).toBeVisible();
+      await expect(inspector).toContainText(/Angeripalayam Processing 007/i);
+      await page.getByRole("button", { name: "Exit Task Focus Mode (Esc)" }).click();
+
+      // 5. Inspect real TNPCB station -> no Trace Pollution button, Focus in 3D keeps station selected
+      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      await searchBox.fill("Kasipalayam Bridge");
+      await page.getByText("Noyyal River at Kasipalayam Bridge").first().click();
+      await page.waitForTimeout(1100);
+
+      const canvas = page.locator("canvas").first();
+      const box = await canvas.boundingBox();
+      expect(box).not.toBeNull();
+      let selectedRealStation = false;
+      for (let dx = -45; dx <= 45 && !selectedRealStation; dx += 15) {
+        for (let dy = -45; dy <= 45 && !selectedRealStation; dy += 15) {
+          const px = box!.x + box!.width * 0.5 + dx;
+          const py = box!.y + box!.height * 0.5 + dy;
+          await page.mouse.move(px, py);
+          await page.waitForTimeout(25);
+          if ((await page.getByText(/TNPCB Station Metadata/i).count()) > 0) {
+            await page.mouse.click(px, py);
+            await page.waitForTimeout(180);
+            if ((await inspector.count()) > 0 && (await inspector.innerText()).includes("tnpcb_noyyal_002")) {
+              selectedRealStation = true;
+              await expect(inspector.getByRole("button", { name: /Trace Pollution/i })).toHaveCount(0);
+              await inspector.getByRole("button", { name: /Focus in 3D/i }).click();
+              await expect(inspector).toContainText(/tnpcb_noyyal_002/);
+              await expect(page.getByText("TRACE POLLUTION", { exact: true })).toHaveCount(0);
+              await page.getByRole("button", { name: "Close Inspector" }).click();
+            }
+          }
+        }
+      }
+      expect(selectedRealStation).toBe(true);
+
+      expect(apiErrors).toEqual([]);
       expect(pageErrors).toEqual([]);
       expect(consoleErrors).toEqual([]);
     } finally {

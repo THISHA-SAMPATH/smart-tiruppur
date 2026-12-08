@@ -2,19 +2,37 @@
 
 import React, { useState } from "react";
 import SourceBadge from "@/components/provenance/SourceBadge";
+import type { LayerToggles } from "@/components/Terrain3DViewer";
+import { buildDynamicLegendSummary } from "@/lib/digital-twin/integrity-controls";
 
 interface DigitalTwinLegendProps {
   interactionMode?: "EXPLORE" | "TRACE" | "RISK";
   isRiskActive?: boolean;
+  layers?: LayerToggles;
+  groundwaterAvailable?: boolean;
 }
 
 export default function DigitalTwinLegend({
   interactionMode = "EXPLORE",
   isRiskActive = false,
+  layers,
+  groundwaterAvailable = true,
 }: DigitalTwinLegendProps) {
   const [isOpen, setIsOpen] = useState(true);
 
-  const showRiskScale = isRiskActive || interactionMode === "RISK";
+  const summary = buildDynamicLegendSummary({
+    layers,
+    interactionMode,
+    isRiskActive,
+    groundwaterAvailable,
+  });
+
+  const showRoads = layers ? Boolean(layers.roads || layers.urbanRoads) : true;
+  const showRiver = layers ? Boolean(layers.river) : true;
+  const showBuildings = layers ? Boolean(layers.buildings) : true;
+  const showUnits = layers ? Boolean(layers.units) : false;
+  const showSensors = layers ? Boolean(layers.sensors) : true;
+  const showGroundwater = layers ? Boolean(layers.groundwater && groundwaterAvailable) : false;
 
   return (
     <div
@@ -23,9 +41,9 @@ export default function DigitalTwinLegend({
       style={{
         position: "absolute",
         bottom: "68px",
-        left: "68px", // 16px offset right of the 48px left rail
+        left: "68px",
         zIndex: 20,
-        width: "230px",
+        width: "242px",
         background: "rgba(255, 255, 255, 0.95)",
         border: "1px solid var(--hairline)",
         borderRadius: "var(--radius-md)",
@@ -41,7 +59,7 @@ export default function DigitalTwinLegend({
       {/* Header with Collapsible Toggle */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div style={{ fontWeight: 700, fontSize: "10.5px", letterSpacing: "0.04em", textTransform: "uppercase", color: "var(--ink-soft)" }}>
-          {interactionMode === "TRACE" ? "Trace Pollution Legend" : interactionMode === "RISK" || showRiskScale ? "STERI Risk Scale Legend" : "Explore Map Legend"}
+          {summary.title}
         </div>
         <button
           type="button"
@@ -64,11 +82,11 @@ export default function DigitalTwinLegend({
 
       {isOpen && (
         <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "8px" }}>
-          {/* Risk Ramp Bar - Rendered ONLY when Risk layer or Risk Mode is active */}
-          {showRiskScale && (
+          {/* Risk Ramp Bar - Rendered ONLY when Modelled STERI Risk overlay or Risk Mode is active */}
+          {summary.showRiskScale && (
             <div>
               <div style={{ fontSize: "9.5px", fontWeight: 600, color: "var(--ink-soft)", marginBottom: "3px", display: "flex", justifyContent: "space-between" }}>
-                <span>STERI/WQI RISK INTENSITY</span>
+                <span>STERI RISK TIERS (MODELLED)</span>
                 <span>Low → Critical</span>
               </div>
               <div
@@ -95,43 +113,59 @@ export default function DigitalTwinLegend({
             <div style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "10.5px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#0d9488", border: "2px solid #fff", boxShadow: "0 0 0 1px #0d9488" }} />
-                <span>Source (Industrial Unit)</span>
+                <span>Source Unit (Simulated Demo)</span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <span style={{ width: "14px", height: "0px", borderTop: "2px dashed #06b6d4" }} />
-                <span>Outfall (Discharge Path)</span>
+                <span>Outfall Link (Simulated Path)</span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <span style={{ width: "14px", height: "3px", borderRadius: "2px", background: "#06b6d4" }} />
-                <span>River path (Noyyal Route)</span>
+                <span>River Trace Route (Mapped OSM)</span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#ffffff", border: "2px solid #0d9488" }} />
-                <span>Downstream sensors</span>
+                <span>TNPCB Stations (Metadata · No Live Data)</span>
               </div>
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "10.5px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span style={{ width: "14px", height: "2px", background: "#cbd5e1" }} />
-                <span>Roads</span>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span style={{ width: "14px", height: "4px", borderRadius: "2px", background: "#0284c7" }} />
-                <span>Noyyal River (OSM · vis. width)</span>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span style={{ width: "10px", height: "10px", borderRadius: "2px", background: "#e2e8f0", border: "1px solid #cbd5e1" }} />
-                <span>Buildings (OSM · est. height)</span>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#d1d5db", border: "1.5px solid #9ca3af" }} />
-                <span>Industrial Units (Simulated Demo)</span>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#ffffff", border: "2px solid #0d9488" }} />
-                <span>TNPCB Stations (Metadata Only)</span>
-              </div>
+              {showRoads && (
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span style={{ width: "14px", height: "2px", background: "#cbd5e1" }} />
+                  <span>Roads (TNGIS / OSM Mapped)</span>
+                </div>
+              )}
+              {showRiver && (
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span style={{ width: "14px", height: "4px", borderRadius: "2px", background: "#0284c7" }} />
+                  <span>Noyyal River (OSM · vis. width)</span>
+                </div>
+              )}
+              {showBuildings && (
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span style={{ width: "10px", height: "10px", borderRadius: "2px", background: "#e2e8f0", border: "1px solid #cbd5e1" }} />
+                  <span>Buildings (OSM · est. height)</span>
+                </div>
+              )}
+              {showUnits && (
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#d1d5db", border: "1.5px solid #9ca3af" }} />
+                  <span>Industrial Units (Simulated Demo)</span>
+                </div>
+              )}
+              {showGroundwater && (
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#fde68a", border: "1.5px solid #d97706" }} />
+                  <span>FIRKA Groundwater (Modelled)</span>
+                </div>
+              )}
+              {showSensors && (
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#ffffff", border: "2px solid #0d9488" }} />
+                  <span>TNPCB Stations (Metadata Only)</span>
+                </div>
+              )}
               <div style={{ fontSize: "9.5px", color: "var(--ink-soft)", fontStyle: "italic", marginTop: "2px" }}>
                 Heights estimated; station readings unavailable
               </div>
@@ -140,14 +174,13 @@ export default function DigitalTwinLegend({
 
           <div style={{ height: "1px", background: "var(--hairline)" }} />
 
-          {/* Persistent Data Tag */}
+          {/* Dynamic Provenance Summary Footer */}
           <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "9.5px", color: "var(--ink-soft)" }}>
-            <SourceBadge type="HISTORICAL" />
-            <span>OSM / TNPCB metadata · Demo layers hidden</span>
+            <SourceBadge type={summary.badgeType} />
+            <span>{summary.footerText}</span>
           </div>
         </div>
       )}
     </div>
   );
 }
-

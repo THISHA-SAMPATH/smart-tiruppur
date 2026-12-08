@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { LedgerUnit } from "@/lib/types";
+import type { GroundwaterZone, LedgerUnit } from "@/lib/types";
 import type { SteriCityOverview } from "@/lib/steri/types";
+import { CGWB_TIRUPPUR_FIRKAS } from "@/lib/groundwater/firka-registry";
+import { buildFigureExportMetadata } from "@/lib/digital-twin/integrity-controls";
+import type { IndustrialOutfallConnection } from "@/lib/digital-twin/industrial";
 import { BuildingGISDataset, LayerBuilderContext, HydrologyGISDataset, RoadGISDataset, TerrainGrid } from "@/lib/digital-twin/types";
 import { buildTerrainLayer } from "@/lib/digital-twin/terrain";
 import {
@@ -171,6 +174,8 @@ interface Terrain3DViewerProps {
   focusPosition?: { x: number; y: number; z: number } | null;
   steriOverview?: SteriCityOverview | null;
   steriBaseline?: SteriCityOverview | null;
+  groundwaterZones?: GroundwaterZone[];
+  groundwaterUnavailable?: boolean;
   terrainSourceMode?: "REAL_DEM" | "PROCEDURAL_FALLBACK";
   onTerrainSourceChange?: (summary: TerrainSourceSummary) => void;
   onStationsCoverageChange?: (summary: TNPCBStationsCoverageSummary) => void;
@@ -178,21 +183,12 @@ interface Terrain3DViewerProps {
   onExitTrace?: () => void;
 }
 
-// ---------------------------------------------------------------------------
-// GEOREFERENCE SYSTEM FOR TIRUPPUR DISTRICT
-// Center: 11.1085° N, 77.3411° E
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// GEOREFERENCED DATA NODES
-// ---------------------------------------------------------------------------
-const GROUNDWATER_FIRKAS_GEO = [
-  { id: "firka_north", name: "Tiruppur North FIRKA", lat: 11.1320, lon: 77.3450, category: "Critical", draftRatio: "88%", color: 0xf59e0b },
-  { id: "firka_south", name: "Tiruppur South FIRKA", lat: 11.0820, lon: 77.3550, category: "Over-Exploited", draftRatio: "112%", color: 0xef4444 },
-  { id: "firka_avinashi", name: "Avinashi FIRKA", lat: 11.1920, lon: 77.2680, category: "Over-Exploited", draftRatio: "105%", color: 0xef4444 },
-  { id: "firka_palladam", name: "Palladam FIRKA", lat: 11.0020, lon: 77.2880, category: "Critical", draftRatio: "92%", color: 0xf59e0b },
-  { id: "firka_samalapuram", name: "Samalapuram FIRKA", lat: 11.0620, lon: 77.2380, category: "Semi-Critical", draftRatio: "74%", color: 0xeab308 },
-  { id: "firka_uthukuli", name: "Uthukuli FIRKA", lat: 11.1620, lon: 77.4380, category: "Safe", draftRatio: "48%", color: 0x10b981 },
-];
+const GROUNDWATER_CATEGORY_COLOR: Record<string, number> = {
+  Critical: 0xf59e0b,
+  "Over Exploited": 0xef4444,
+  "Semi Critical": 0xeab308,
+  Safe: 0x10b981,
+};
 
 /* Retired static fixture. Dynamic sectors are created from /api/steri below.
   {
@@ -334,6 +330,8 @@ export default function Terrain3DViewer({
   focusPosition,
   steriOverview,
   steriBaseline,
+  groundwaterZones = [],
+  groundwaterUnavailable = false,
   terrainSourceMode = "REAL_DEM",
   onTerrainSourceChange,
   onStationsCoverageChange,
@@ -375,6 +373,10 @@ export default function Terrain3DViewer({
   const hoverTargetsRef = useRef<THREE.Object3D[]>([]);
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
   const riverCurveRef = useRef<THREE.CatmullRomCurve3 | null>(null);
+  const outfallConnectionByUnitIdRef = useRef<Map<string, IndustrialOutfallConnection>>(new Map());
+  const interactionModeRef = useRef<InteractionAnalysisMode>(interactionMode);
+  interactionModeRef.current = interactionMode;
+  const activeTerrainGridRef = useRef<TerrainGrid | null>(null);
   const hoveredMeshRef = useRef<THREE.Object3D | null>(null);
   const onTerrainSourceChangeRef = useRef(onTerrainSourceChange);
   onTerrainSourceChangeRef.current = onTerrainSourceChange;
@@ -667,12 +669,125 @@ export default function Terrain3DViewer({
     hoverTargetsRef.current = partitioned.hoverTargets;
   }, [steriOverview, steriBaseline, selectedNode, gisDatasets]);
 
-  // Flood Intensity Level
+  // Modelled FIRKA Groundwater Overlays: only rendered when live /api/groundwater/zones data is available.
   useEffect(() => {
-    if (floodMeshRef.current) {
-      floodMeshRef.current.position.y = 0.6 + floodIntensity * 2.2;
+    const group = groundwaterGroupRef.current;
+    interactiveObjectsRef.current = interactiveObjectsRef.current.filter(
+      (object) => object.userData?.type !== "groundwater",
+    );
+    disposeObject3DResources(group, { activeSceneRoot: sceneRef.current, clearChildren: true });
+
+    if (!gisDatasets || groundwaterUnavailable || groundwaterZones.length === 0) {
+      const partitioned = partitionSelectableTargets(interactiveObjectsRef.current, terrainMeshRef.current);
+      clickTargetsRef.current = partitioned.clickTargets;
+      hoverTargetsRef.current = partitioned.hoverTargets;
+      return;
     }
-  }, [floodIntensity]);
+
+    setActiveTerrainGrid(gisDatasets.terrainGrid);
+    const gwCtx: LayerBuilderContext = {
+      scene: sceneRef.current ?? new THREE.Scene(),
+      interactiveObjects: interactiveObjectsRef.current,
+      geoTo3D,
+      vector3DToGeo,
+      sampleElevation: sampleTiruppurElevation,
+      terrainGrid: gisDatasets.terrainGrid,
+    };
+
+    const firkaMetaById = new Map(CGWB_TIRUPPUR_FIRKAS.map((f) => [f.zone_id, f]));
+    const firkaEntries = groundwaterZones
+      .flatMap((zone) => {
+        const meta = firkaMetaById.get(zone.zone_id);
+        if (!meta) return [];
+        const groundPos = sampleGroundedWorldPosition(meta.cy, meta.cx, gwCtx, 0.03);
+        if (!groundPos.available) return [];
+        return [
+          {
+            record: {
+              id: zone.zone_id,
+              name: `${zone.name} (${meta.taluk})`,
+              lat: meta.cy,
+              lon: meta.cx,
+              category: meta.baseline.category,
+              draftRatio: `${meta.baseline.stage_percent.toFixed(1)}%`,
+              color: GROUNDWATER_CATEGORY_COLOR[meta.baseline.category] ?? 0xf59e0b,
+              zone,
+            },
+            groundPos,
+          },
+        ];
+      });
+
+    if (firkaEntries.length > 0) {
+      const firkaRadius = 5.5;
+      const fillGeo = new THREE.RingGeometry(0, firkaRadius, 64);
+      fillGeo.rotateX(-Math.PI / 2);
+      const fillMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.06,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const firkaRecords = firkaEntries.map((e) => e.record);
+      const firkaBatch = new THREE.InstancedMesh(fillGeo, fillMat, firkaEntries.length);
+      firkaBatch.name = "Groundwater_Firkas_Batch";
+      firkaBatch.frustumCulled = false;
+      firkaBatch.userData = {
+        type: "groundwater",
+        isInstancedGroundwater: true,
+        firkaRecords,
+      };
+
+      const firkaDummy = new THREE.Object3D();
+      const firkaCol = new THREE.Color();
+      const outlinePositions: number[] = [];
+      const numSegs = 64;
+
+      firkaEntries.forEach(({ record, groundPos }, idx) => {
+        firkaDummy.position.copy(groundPos.position);
+        firkaDummy.scale.set(1, 1, 1);
+        firkaDummy.updateMatrix();
+        firkaBatch.setMatrixAt(idx, firkaDummy.matrix);
+        firkaCol.setHex(record.color);
+        firkaBatch.setColorAt(idx, firkaCol);
+
+        for (let s = 0; s < numSegs; s++) {
+          const t0 = (s / numSegs) * Math.PI * 2;
+          const t1 = ((s + 1) / numSegs) * Math.PI * 2;
+          outlinePositions.push(
+            groundPos.position.x + firkaRadius * Math.cos(t0),
+            groundPos.position.y + 0.02,
+            groundPos.position.z + firkaRadius * Math.sin(t0),
+            groundPos.position.x + firkaRadius * Math.cos(t1),
+            groundPos.position.y + 0.02,
+            groundPos.position.z + firkaRadius * Math.sin(t1),
+          );
+        }
+      });
+      firkaBatch.instanceMatrix.needsUpdate = true;
+      if (firkaBatch.instanceColor) firkaBatch.instanceColor.needsUpdate = true;
+      firkaBatch.computeBoundingSphere();
+
+      group.add(firkaBatch);
+      interactiveObjectsRef.current.push(firkaBatch);
+
+      if (outlinePositions.length >= 6) {
+        const outlineGeo = new THREE.BufferGeometry();
+        outlineGeo.setAttribute("position", new THREE.Float32BufferAttribute(outlinePositions, 3));
+        const outlineLines = new THREE.LineSegments(
+          outlineGeo,
+          new THREE.LineBasicMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.85 }),
+        );
+        outlineLines.name = "Groundwater_Firkas_Outlines_Batch";
+        group.add(outlineLines);
+      }
+    }
+
+    const partitioned = partitionSelectableTargets(interactiveObjectsRef.current, terrainMeshRef.current);
+    clickTargetsRef.current = partitioned.clickTargets;
+    hoverTargetsRef.current = partitioned.hoverTargets;
+  }, [gisDatasets, groundwaterZones, groundwaterUnavailable]);
 
   // TRACE Mode Highlight & Visually De-emphasize Unrelated Objects
   useEffect(() => {
@@ -699,12 +814,26 @@ export default function Terrain3DViewer({
         targetLookAtRef.current = new THREE.Vector3(activeUnitPos.x, activeUnitPos.y, activeUnitPos.z);
       }
 
-      // 3. Highlight Noyyal River route downstream from outfall along active curve
+      // 3. Highlight outfall discharge link and downstream Noyyal River route from target unit's actual outfall waterwayT
+      const unitConnection = outfallConnectionByUnitIdRef.current.get(selectedUnitId);
+      if (unitConnection) {
+        const outfallLineGeo = new THREE.BufferGeometry().setFromPoints([
+          unitConnection.outfallPosition.clone().setY(unitConnection.outfallPosition.y + 0.12),
+          unitConnection.waterwayPosition.clone().setY(unitConnection.waterwayPosition.y + 0.35),
+        ]);
+        traceGroup.add(
+          new THREE.Line(
+            outfallLineGeo,
+            new THREE.LineBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.95 }),
+          ),
+        );
+      }
+
       if (riverCurveRef.current) {
         const curve = riverCurveRef.current;
         const pts: THREE.Vector3[] = [];
         const steps = 80;
-        const startT = 0.2;
+        const startT = unitConnection ? Math.max(0, Math.min(0.95, unitConnection.waterwayT)) : 0.2;
         for (let i = 0; i <= steps; i++) {
           const t = startT + (1.0 - startT) * (i / steps);
           const p = curve.getPoint(Math.min(0.999, t));
@@ -825,6 +954,7 @@ export default function Terrain3DViewer({
 
       // Synchronize the active TerrainGrid before projecting any camera target or scene layer.
       setActiveTerrainGrid(gisDatasets.terrainGrid);
+      activeTerrainGridRef.current = gisDatasets.terrainGrid;
 
       // Oblique Urban View Perspective framing Tiruppur City Core (11.1085°N, 77.3411°E)
       const cityCenter = geoTo3D(11.1085, 77.3411, 0);
@@ -1053,6 +1183,9 @@ export default function Terrain3DViewer({
 
     // 5. Industrial Facilities Builder
     const industrialRes = buildIndustrialLayer({ ...builderCtx, activeWaterwayCurve: hydroRes.riverCurve });
+    outfallConnectionByUnitIdRef.current = new Map(
+      industrialRes.outfallConnections.map((conn) => [conn.unit.unit_id, conn]),
+    );
     unitsGroupRef.current.clear();
     unitsGroupRef.current.add(industrialRes.unitsGroup);
     dischargePathsGroupRef.current.clear();
@@ -1100,90 +1233,9 @@ export default function Terrain3DViewer({
     vegetationGroupRef.current.clear();
     vegetationGroupRef.current.add(vegRes.vegetationGroup);
 
-    // 8. Flood Mesh Plane
-    const floodGeo = new THREE.PlaneGeometry(140, 140);
-    floodGeo.rotateX(-Math.PI / 2);
-    const floodMesh = new THREE.Mesh(
-      floodGeo,
-      new THREE.MeshBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.25, side: THREE.DoubleSide })
-    );
-    floodMesh.position.y = 0.4;
-    floodMesh.visible = layers.floodRisk;
-    scene.add(floodMesh);
-    floodMeshRef.current = floodMesh;
-
-    // 10. Groundwater FIRKA Zones - Batched into 2 draw calls (1 InstancedMesh + 1 LineSegments)
-    groundwaterGroupRef.current.clear();
-    const firkaEntries = GROUNDWATER_FIRKAS_GEO.map((firka) => ({
-      firka,
-      groundPos: sampleGroundedWorldPosition(firka.lat, firka.lon, builderCtx, 0.03),
-    })).filter((entry) => entry.groundPos.available);
-
-    if (firkaEntries.length > 0) {
-      const firkaRadius = 5.5;
-      const fillGeo = new THREE.RingGeometry(0, firkaRadius, 64);
-      fillGeo.rotateX(-Math.PI / 2);
-      const fillMat = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.06,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      const firkaRecords = firkaEntries.map((e) => e.firka);
-      const firkaBatch = new THREE.InstancedMesh(fillGeo, fillMat, firkaEntries.length);
-      firkaBatch.name = "Groundwater_Firkas_Batch";
-      firkaBatch.frustumCulled = false;
-      firkaBatch.userData = {
-        type: "groundwater",
-        isInstancedGroundwater: true,
-        firkaRecords,
-      };
-
-      const firkaDummy = new THREE.Object3D();
-      const firkaCol = new THREE.Color();
-      const outlinePositions: number[] = [];
-      const numSegs = 64;
-
-      firkaEntries.forEach(({ firka, groundPos }, idx) => {
-        firkaDummy.position.copy(groundPos.position);
-        firkaDummy.scale.set(1, 1, 1);
-        firkaDummy.updateMatrix();
-        firkaBatch.setMatrixAt(idx, firkaDummy.matrix);
-        firkaCol.setHex(firka.color);
-        firkaBatch.setColorAt(idx, firkaCol);
-
-        for (let s = 0; s < numSegs; s++) {
-          const t0 = (s / numSegs) * Math.PI * 2;
-          const t1 = ((s + 1) / numSegs) * Math.PI * 2;
-          outlinePositions.push(
-            groundPos.position.x + firkaRadius * Math.cos(t0),
-            groundPos.position.y + 0.02,
-            groundPos.position.z + firkaRadius * Math.sin(t0),
-            groundPos.position.x + firkaRadius * Math.cos(t1),
-            groundPos.position.y + 0.02,
-            groundPos.position.z + firkaRadius * Math.sin(t1),
-          );
-        }
-      });
-      firkaBatch.instanceMatrix.needsUpdate = true;
-      if (firkaBatch.instanceColor) firkaBatch.instanceColor.needsUpdate = true;
-      firkaBatch.computeBoundingSphere();
-
-      groundwaterGroupRef.current.add(firkaBatch);
-      interactiveObjectsRef.current.push(firkaBatch);
-
-      if (outlinePositions.length >= 6) {
-        const outlineGeo = new THREE.BufferGeometry();
-        outlineGeo.setAttribute("position", new THREE.Float32BufferAttribute(outlinePositions, 3));
-        const outlineLines = new THREE.LineSegments(
-          outlineGeo,
-          new THREE.LineBasicMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.85 }),
-        );
-        outlineLines.name = "Groundwater_Firkas_Outlines_Batch";
-        groundwaterGroupRef.current.add(outlineLines);
-      }
-    }
+    // 8. Flat horizontal flood plane disabled (requires terrain-relative depth model).
+    floodMeshRef.current = null;
+    // 10. Groundwater FIRKA Zones are populated dynamically by the reactive groundwater useEffect above.
 
     // 11. Low-Zoom Simulated Industrial Cluster Marker (visible only when simulated units enabled & zoomed out)
     clusterGroupRef.current.clear();
@@ -1607,8 +1659,8 @@ export default function Terrain3DViewer({
                 : uData.data;
             if (firka) {
               name = firka.name;
-              value = `Draft Ratio: ${firka.draftRatio} (${firka.category})`;
-              badgeType = "HISTORICAL";
+              value = `Modelled Stage: ${firka.draftRatio} (${firka.category})`;
+              badgeType = "MODELLED";
             }
           } else if (uData.type === "road") {
             const batchedMeta = uData.isBatchedRoad
@@ -1789,14 +1841,20 @@ export default function Terrain3DViewer({
         }
       }
 
-      // Animate Instanced TNPCB Station Pulse Rings (zero heap allocations per frame)
-      if (!prefersReducedMotion && sensorPulseRingBatch && sensorPulseRingAnchors.length > 0) {
+      // Animate pulse rings ONLY for stations that actually have live measurements available.
+      if (!prefersReducedMotion && sensorPulseRingBatch && sensorPulseRingAnchors.length > 0 && sensorPulseRingBatch.visible) {
         const pulse = (elapsedTime * 1.5) % 1;
         const ringScale = 1 + pulse * 0.5;
         const ringOpacity = 0.5 * (1 - pulse);
         for (let idx = 0; idx < sensorPulseRingAnchors.length; idx++) {
-          pulseDummy.position.copy(sensorPulseRingAnchors[idx]);
-          pulseDummy.scale.set(ringScale, 1, ringScale);
+          const st = sensorRes.renderedStations[idx];
+          if (st?.measurementsAvailable) {
+            pulseDummy.position.copy(sensorPulseRingAnchors[idx]);
+            pulseDummy.scale.set(ringScale, 1, ringScale);
+          } else {
+            pulseDummy.position.copy(sensorPulseRingAnchors[idx]);
+            pulseDummy.scale.set(0, 0, 0);
+          }
           pulseDummy.updateMatrix();
           sensorPulseRingBatch.setMatrixAt(idx, pulseDummy.matrix);
         }
@@ -1837,54 +1895,63 @@ export default function Terrain3DViewer({
       const ctx = exportCanvas.getContext("2d");
       if (!ctx) return;
 
+      const exportMeta = buildFigureExportMetadata({
+        layers: layersRef.current,
+        interactionMode: interactionModeRef.current,
+        terrainProvenance: activeTerrainGridRef.current ? describeTerrainSource(activeTerrainGridRef.current) : null,
+      });
+
       // 1. Draw WebGL 3D Canvas
       ctx.drawImage(webglCanvas, 0, 0);
 
-      // 2. Burn in Header Label (Top Left)
+      // 2. Burn in Dynamic Provenance-Accurate Header Label (Top Left)
       ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
-      ctx.fillRect(20, 20, 480, 56);
+      ctx.fillRect(20, 20, 520, 56);
       ctx.strokeStyle = "#cbd5e1";
       ctx.lineWidth = 2;
-      ctx.strokeRect(20, 20, 480, 56);
+      ctx.strokeRect(20, 20, 520, 56);
 
       ctx.fillStyle = "#0f172a";
       ctx.font = "bold 15px sans-serif";
       ctx.fillText("TIRUPPUR ENVIRONMENTAL DIGITAL TWIN", 34, 44);
       ctx.fillStyle = "#0d9488";
       ctx.font = "bold 11px monospace";
-      ctx.fillText("[SIMULATED DEMO INPUTS · SCIENTIFIC FIGURE EXPORT]", 34, 62);
+      ctx.fillText(exportMeta.subtitle, 34, 62);
 
-      // 3. Burn in Legend Box (Bottom Left)
+      // 3. Burn in Context-Accurate Legend Box (Bottom Left)
+      const legendHeight = exportMeta.includeRiskLegend ? 110 : 72;
+      const legendTop = exportCanvas.height - legendHeight - 20;
       ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
-      ctx.fillRect(20, exportCanvas.height - 130, 380, 110);
+      ctx.fillRect(20, legendTop, 420, legendHeight);
       ctx.strokeStyle = "#cbd5e1";
       ctx.lineWidth = 2;
-      ctx.strokeRect(20, exportCanvas.height - 130, 380, 110);
+      ctx.strokeRect(20, legendTop, 420, legendHeight);
 
       ctx.fillStyle = "#0f172a";
-      ctx.font = "bold 11px sans-serif";
-      ctx.fillText("NOYYAL RIVER WATER QUALITY RISK RAMP", 34, exportCanvas.height - 110);
+      ctx.font = "bold 10.5px sans-serif";
+      ctx.fillText(exportMeta.legendTitle, 34, legendTop + 22);
 
-      // Gradient Ramp Bar
-      const grad = ctx.createLinearGradient(34, 0, 360, 0);
-      grad.addColorStop(0, "#86efac");
-      grad.addColorStop(0.25, "#fde68a");
-      grad.addColorStop(0.5, "#fdba74");
-      grad.addColorStop(0.75, "#f87171");
-      grad.addColorStop(1, "#b91c1c");
-      ctx.fillStyle = grad;
-      ctx.fillRect(34, exportCanvas.height - 102, 330, 10);
+      if (exportMeta.includeRiskLegend) {
+        const grad = ctx.createLinearGradient(34, 0, 360, 0);
+        grad.addColorStop(0, "#86efac");
+        grad.addColorStop(0.25, "#fde68a");
+        grad.addColorStop(0.5, "#fdba74");
+        grad.addColorStop(0.75, "#f87171");
+        grad.addColorStop(1, "#b91c1c");
+        ctx.fillStyle = grad;
+        ctx.fillRect(34, legendTop + 32, 330, 10);
+
+        ctx.fillStyle = "#475569";
+        ctx.font = "10px sans-serif";
+        ctx.fillText("Low (0.0)", 34, legendTop + 56);
+        ctx.fillText("Moderate", 110, legendTop + 56);
+        ctx.fillText("High", 190, legendTop + 56);
+        ctx.fillText("Critical (1.0)", 290, legendTop + 56);
+      }
 
       ctx.fillStyle = "#475569";
       ctx.font = "10px sans-serif";
-      ctx.fillText("Low (0.0)", 34, exportCanvas.height - 78);
-      ctx.fillText("Moderate", 110, exportCanvas.height - 78);
-      ctx.fillText("High", 190, exportCanvas.height - 78);
-      ctx.fillText("Critical (1.0)", 290, exportCanvas.height - 78);
-
-      ctx.fillStyle = "#64748b";
-      ctx.font = "10px sans-serif";
-      ctx.fillText("● Station Point (Measured/Simulated)  ── Interpolated Stretch", 34, exportCanvas.height - 42);
+      ctx.fillText(exportMeta.stationSummaryLine, 34, exportCanvas.height - 34);
 
       // 4. Trigger PNG Download
       const dataUrl = exportCanvas.toDataURL("image/png");
