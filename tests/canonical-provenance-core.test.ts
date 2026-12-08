@@ -277,3 +277,23 @@ test("5. DataProvenanceCard renders supplied canonicalProvenance without prefix 
   assert.equal(terrainRealProv.canonical?.outputProvenance, "OPEN_DATA");
   assert.equal(terrainRealProv.canonical?.uncertainty.confidence, null);
 });
+
+test("6. Generic GIS, terrain fallback, and sensor provenance keep timestamps null and legacy classifications consistent", () => {
+  const gis = getObjectProvenance("way/10", "road");
+  assert.equal(gis.timestamp, null);
+  assert.equal(fromLegacyDataProvenance(gis).timestamp, null);
+
+  const sensor = getObjectProvenance("tnpcb_noyyal_002", "sensor");
+  assert.equal(sensor.timestamp, null);
+  assert.equal(fromLegacyDataProvenance(sensor).timestamp, null);
+
+  const noData = getObjectProvenance("terrain_nodata_11.1_77.3", "terrain");
+  assert.equal(noData.sourceType, "UNAVAILABLE");
+  assert.equal(noData.dataStatus, noData.canonical?.outputProvenance);
+  assert.equal(fromLegacyDataProvenance(noData).timestamp, null);
+
+  const fallback = getObjectProvenance("terrain_fallback_11.1_77.3", "terrain");
+  assert.equal(fallback.sourceType, "SIMULATED");
+  assert.equal(fallback.dataStatus, fallback.canonical?.outputProvenance);
+  assert.equal(fromLegacyDataProvenance(fallback).timestamp, null);
+});

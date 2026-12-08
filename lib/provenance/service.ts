@@ -16,7 +16,7 @@ export {
 
 /** Provenance displayed by the Digital Twin: repository-backed inputs only. */
 export function getObjectProvenance(objectId: string, objectType = "node"): DataProvenance {
-  const base = { provenanceId: `prov_${objectId}`, targetObjectId: objectId, timestamp: new Date().toISOString(), spatialLocation: "Tiruppur Digital Twin study area" };
+  const base = { provenanceId: `prov_${objectId}`, targetObjectId: objectId, timestamp: null, spatialLocation: "Tiruppur Digital Twin study area" };
 
   if (objectType === "steri_risk" || objectId.startsWith("steri_")) {
     return {
@@ -128,8 +128,8 @@ export function getObjectProvenance(objectId: string, objectType = "node"): Data
       source: isNoDataId
         ? "Copernicus GLO-30 DSM — NoData or outside coverage at requested location"
         : "Synthetic procedural terrain fallback (not Copernicus DEM measurements)",
-      sourceType: "MODELLED",
-      dataStatus: "MODELLED",
+      sourceType: isNoDataId ? "UNAVAILABLE" : "SIMULATED",
+      dataStatus: isNoDataId ? "UNAVAILABLE" : "SIMULATED",
       processingStatus: "SIMULATION_MODEL",
       canonical: buildCanonicalProvenance({
         outputProvenance: isNoDataId ? "UNAVAILABLE" : "SIMULATED",

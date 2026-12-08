@@ -77,7 +77,7 @@ export interface CanonicalProvenance {
 }
 
 // Legacy Digital Twin card vocabulary retained for non-breaking migration of existing callers.
-export type DataStatus = "OPEN_DATA" | "DERIVED" | "SIMULATED" | "MODELLED";
+export type DataStatus = "OPEN_DATA" | "DERIVED" | "SIMULATED" | "MODELLED" | "UNAVAILABLE";
 
 export interface DataProvenance {
   provenanceId: string;
@@ -85,7 +85,7 @@ export interface DataProvenance {
   targetObjectName: string;
   source: string;
   sourceType: DataStatus;
-  timestamp: string;
+  timestamp: string | null;
   spatialLocation: string;
   dataStatus: DataStatus;
   processingStatus: "SOURCE_METADATA" | "DERIVED_CALCULATION" | "SIMULATION_MODEL";
