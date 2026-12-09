@@ -119,6 +119,35 @@ function cleanOptionalString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+const ISO_TIMESTAMP_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?$/i;
+
+function cleanOptionalTimestamp(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  const match = ISO_TIMESTAMP_PATTERN.exec(trimmed);
+  if (!match) return null;
+
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const hour = hourText === undefined ? 0 : Number(hourText);
+  const minute = minuteText === undefined ? 0 : Number(minuteText);
+  const second = secondText === undefined ? 0 : Number(secondText);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+  if (
+    month < 1 || month > 12 || day < 1 || day > daysInMonth[month - 1] ||
+    hour > 23 || minute > 59 || second > 59 || !Number.isFinite(Date.parse(trimmed))
+  ) {
+    return null;
+  }
+
+  return trimmed;
+}
+
 function cleanStringArray(values: unknown): string[] {
   if (!Array.isArray(values)) return [];
   return values
@@ -183,7 +212,7 @@ export function adaptSourceMetadata(
     datasetStage: cleanOptionalString(raw.datasetStage),
     spatialResolutionMeters:
       typeof res === "number" && Number.isFinite(res) && res > 0 ? res : null,
-    observedAt: cleanOptionalString(raw.observedAt),
+    observedAt: cleanOptionalTimestamp(raw.observedAt),
     hasTelemetryReadings: raw.hasTelemetryReadings === true,
     caveats: cleanStringArray(raw.caveats),
   };
@@ -232,7 +261,7 @@ export function buildCanonicalProvenance(
     sources: Array.isArray(input.sources) ? input.sources.map(adaptSourceMetadata) : [],
     methodology: adaptMethodologyMetadata(input.methodology),
     uncertainty: adaptUncertainty(input.uncertainty),
-    timestamp: cleanOptionalString(input.timestamp),
+    timestamp: cleanOptionalTimestamp(input.timestamp),
     disclaimer: cleanOptionalString(input.disclaimer),
   };
 }
@@ -317,7 +346,7 @@ export function fromLegacyDataProvenance(
       basis: "UNAVAILABLE",
       note: null,
     },
-    timestamp: cleanOptionalString(legacy.timestamp),
+    timestamp: legacy.timestamp,
     disclaimer: null,
   });
 }
@@ -332,7 +361,15 @@ export function isCanonicalProvenance(value: unknown): value is CanonicalProvena
     VALID_INPUT_SET.has(v.inputProvenance) &&
     typeof v.measurementAvailability === "string" &&
     VALID_AVAILABILITY_SET.has(v.measurementAvailability) &&
+    (v.timestamp === undefined || v.timestamp === null || cleanOptionalTimestamp(v.timestamp) !== null) &&
     Array.isArray(v.sources) &&
+    v.sources.every((source) =>
+      !!source && typeof source === "object" &&
+      typeof (source as Record<string, unknown>).name === "string" &&
+      ((source as Record<string, unknown>).observedAt === undefined ||
+        (source as Record<string, unknown>).observedAt === null ||
+        cleanOptionalTimestamp((source as Record<string, unknown>).observedAt) !== null),
+    ) &&
     typeof v.uncertainty === "object" &&
     v.uncertainty !== null
   );

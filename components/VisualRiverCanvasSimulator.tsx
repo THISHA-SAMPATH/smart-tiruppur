@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
+import { simulatedEnforcementAction } from "@/lib/simulated-enforcement";
 
 // Dynamically import GisRiverPhysicsMap to avoid SSR Leaflet window errors
 const GisRiverPhysicsMap = dynamic(
@@ -62,7 +63,7 @@ export default function VisualRiverCanvasSimulator() {
   const [dispersionDx, setDispersionDx] = useState(2.5); // m2/s
   const [citizenDistanceKm, setCitizenDistanceKm] = useState(1.2);
 
-  // Live Telemetry Readouts
+  // Simulated station readouts; these are not TNPCB observations.
   const [st1Ec, setSt1Ec] = useState(1420); // Upstream Mangalam
   const [st2Ec, setSt2Ec] = useState(1450); // Kasipalayam Exit
   const [st3Ec, setSt3Ec] = useState(1850); // Orathapalayam Dam
@@ -82,14 +83,14 @@ export default function VisualRiverCanvasSimulator() {
       setRiverFlowM3s(2.2);
       setEffluentFlowM3d(480);
       setRawEffluentEc(9200);
-      addLog("Preset Applied: 🚨 Midnight Illegal Bypass at Arulpuram Dyers (480 m³/d, 9200 µS/cm)");
+      addLog("Simulation preset: illustrative bypass scenario (480 m³/d, 9200 µS/cm); not an observed incident.");
     } else if (preset === "MONSOON") {
       setUnit007Bypass(false);
       setUnit001Bypass(false);
       setUnit012Bypass(false);
       setRiverFlowM3s(65.0);
       setEffluentFlowM3d(0);
-      addLog("Preset Applied: 🌧️ High Monsoon Flow Dilution (65 m³/s fresh river discharge)");
+      addLog("Simulation preset: illustrative high-monsoon flow scenario (65 m³/s); not an observed river discharge.");
     } else if (preset === "BREACH") {
       setUnit007Bypass(false);
       setUnit001Bypass(true);
@@ -97,14 +98,14 @@ export default function VisualRiverCanvasSimulator() {
       setRiverFlowM3s(3.0);
       setEffluentFlowM3d(250);
       setRawEffluentEc(5400);
-      addLog("Preset Applied: ⚙️ ZLD RO Membrane Breach at Kasipalayam Zone (Partial Brine Leak)");
+      addLog("Simulation preset: illustrative RO membrane breach scenario; not a verified facility incident.");
     } else if (preset === "COMPLIANT") {
       setUnit007Bypass(false);
       setUnit001Bypass(false);
       setUnit012Bypass(false);
       setRiverFlowM3s(4.0);
       setEffluentFlowM3d(0);
-      addLog("Preset Applied: ✅ All Units Zero Liquid Discharge (ZLD) Compliant");
+      addLog("Simulation preset: illustrative zero-discharge scenario; no facility compliance status was verified.");
     }
   };
 
@@ -174,12 +175,11 @@ export default function VisualRiverCanvasSimulator() {
     st3Ec,
   ]);
 
-  // Handle Legal Notice Action
+  // Apply a local simulated enforcement action; this does not contact an authority.
   const handleIssueNotice = () => {
+    const action = simulatedEnforcementAction(true);
     setTnpcbNoticeIssued(true);
-    addLog(
-      "🚨 TNPCB SECTION 33A EMERGENCY DIRECTION ISSUED: Power connection cut order dispatched to TANGEDCO for Arulpuram Dyers."
-    );
+    addLog(action.logMessage);
   };
 
   const handleEmergencyZldFix = () => {
@@ -187,7 +187,7 @@ export default function VisualRiverCanvasSimulator() {
     setUnit001Bypass(false);
     setUnit012Bypass(false);
     setTnpcbNoticeIssued(false);
-    addLog("🏭 INDUSTRY SCADA OVERRIDE: Emergency Secondary RO Evaporator Engaged. Zero Bypass achieved.");
+    addLog("Simulated industry response recorded locally; no facility equipment was controlled or verified.");
   };
 
   return (
@@ -226,13 +226,13 @@ export default function VisualRiverCanvasSimulator() {
                   boxShadow: "0 0 12px rgba(56, 189, 248, 0.5)",
                 }}
               >
-                HYDRO-CHEMICAL SCADA COMMAND CENTER
+                HYDRO-CHEMICAL SIMULATION CONSOLE
               </span>
               <span
                 className={st2Ec > 3000 ? "scada-badge-alarm" : "scada-badge-ok"}
                 style={{ padding: "3px 10px", borderRadius: "12px", fontSize: "11px" }}
               >
-                {st2Ec > 3000 ? "🔴 CRITICAL OVERRUN ALARM" : "🟢 STREAM STABLE"}
+                {st2Ec > 3000 ? "🔴 SIMULATED EC THRESHOLD EXCEEDED" : "🟢 SIMULATED STREAM STATE"}
               </span>
             </div>
             <h1
@@ -247,8 +247,8 @@ export default function VisualRiverCanvasSimulator() {
               Tiruppur Noyyal Reach Hydrodynamic Physics Simulator
             </h1>
             <p style={{ margin: 0, fontSize: "13px", color: "#cbd5e1", maxWidth: "840px", lineHeight: "1.5" }}>
-              Spatial GIS transport simulation powered by 1D Advection-Dispersion equations, mass-balance dilution modeling,
-              and real-time TNPCB Section 33A enforcement triggers.
+              Spatial GIS transport simulation using 1D Advection-Dispersion equations and mass-balance dilution modeling.
+              All inputs and actions are local demonstrations; no TNPCB telemetry or enforcement action is connected.
             </p>
           </div>
 
@@ -551,7 +551,7 @@ export default function VisualRiverCanvasSimulator() {
             }}
           >
             <div style={{ fontWeight: 800, color: "#38bdf8", marginBottom: "6px", fontSize: "10px", letterSpacing: "0.05em" }}>
-              SCADA TERMINAL STREAM AUDIT TRAIL:
+              SIMULATION ACTIVITY LOG:
             </div>
             {enforcementLogs.length === 0 ? (
               <div style={{ color: "#475569" }}>System operating within baseline constraints. No bypass events logged.</div>
@@ -570,7 +570,7 @@ export default function VisualRiverCanvasSimulator() {
           {/* Station Readouts Card */}
           <div className="scada-glass-card" style={{ padding: "18px" }}>
             <h3 style={{ fontSize: "13px", margin: "0 0 14px", color: "#94a3b8", fontWeight: 800, letterSpacing: "0.04em", textTransform: "uppercase" }}>
-              📡 LIVE TNPCB STATION TELEMETRY
+              📡 SIMULATED STATION READINGS — NOT OFFICIAL TNPCB OBSERVATIONS
             </h3>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "10px" }}>
@@ -632,7 +632,7 @@ export default function VisualRiverCanvasSimulator() {
             </div>
           </div>
 
-          {/* Hydrograph Live SVG Time-Series Chart */}
+          {/* Locally generated simulated time-series chart */}
           <div className="scada-glass-card" style={{ padding: "18px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
               <h3 style={{ fontSize: "12px", margin: 0, color: "#94a3b8", fontWeight: 800, letterSpacing: "0.04em" }}>
@@ -805,7 +805,7 @@ export default function VisualRiverCanvasSimulator() {
             {roleMode === "REGULATOR" && (
               <div>
                 <p style={{ fontSize: "12px", margin: "0 0 12px", color: "#cbd5e1", lineHeight: "1.4" }}>
-                  Automated Water Act Section 33A emergency power disconnection notice triggers on EC &gt; 3,500 µS/cm.
+                  Demonstration only: the local EC threshold can trigger a simulated Section 33A action. No notice is sent to TNPCB or TANGEDCO.
                 </p>
                 <button
                   type="button"
@@ -823,7 +823,7 @@ export default function VisualRiverCanvasSimulator() {
                   }}
                   onClick={handleIssueNotice}
                 >
-                  {tnpcbNoticeIssued ? "✓ Section 33A Order Dispatched to TANGEDCO" : "🚨 Issue Section 33A Emergency Closure Order"}
+                  {simulatedEnforcementAction(tnpcbNoticeIssued).buttonLabel}
                 </button>
               </div>
             )}

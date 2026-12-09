@@ -5,6 +5,7 @@ import { fetchServerGroundwaterZones } from "@/lib/groundwater-proxy";
 import RegulatorCitizenReportsSection from "@/components/RegulatorCitizenReportsSection";
 import CetpCapacitySimulator from "@/components/CetpCapacitySimulator";
 import TnpcbReportButton from "@/components/TnpcbReportButton";
+import RegulatorEventSummary from "@/components/RegulatorEventSummary";
 
 export const dynamic = "force-dynamic";
 
@@ -32,17 +33,15 @@ export default async function RegulatorDashboardPage() {
         <div>
           <p className="eyebrow">REGULATORY OPERATIONS / OVERVIEW</p>
           <h1>Regulator Operations Centre</h1>
-          <p>
-            Welcome, {currentUser?.name}. Real-time industrial discharge telemetry, attribution inference, evidence chain of custody, and groundwater risk oversight.
-          </p>
+          <RegulatorEventSummary name={currentUser?.name} />
         </div>
         <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
           <TnpcbReportButton />
           <Link href="/terrain" className="btn btn-primary" style={{ background: "linear-gradient(135deg, #0284c7 0%, #2563eb 100%)", border: "none" }}>
-            View Live Network in 3D 🌐 →
+            Explore Network in 3D 🌐 →
           </Link>
           <Link href="/monitoring" className="btn-ghost" style={{ border: "1px solid var(--hairline)" }}>
-            Open Live Discharge Operations →
+            Review Discharge Events & Records →
           </Link>
         </div>
       </header>
@@ -154,7 +153,7 @@ export default async function RegulatorDashboardPage() {
           <Link href="/simulator" className="card" style={{ textDecoration: "none", color: "inherit", border: "1px solid var(--teal)" }}>
             <span className="card-index">[ WORKSPACE 04 ]</span>
             <h3 style={{ fontSize: "20px", margin: "6px 0" }}>Visual GIS Simulator 🎨</h3>
-            <p className="small muted">Interactive spatial advection-dispersion modeling, live outfall valves, and automated Section 33A enforcement triggers.</p>
+            <p className="small muted">Interactive advection-dispersion modeling with simulated outfall controls and local demonstration actions.</p>
             <span className="module-link" style={{ marginTop: "12px", display: "inline-block", color: "var(--teal)" }}>Launch Simulator →</span>
           </Link>
         </div>

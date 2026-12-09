@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireServerPageAuth } from "@/lib/server-auth";
 import CitizenReportSection from "@/components/CitizenReportSection";
 import CitizenWorkspaceClient from "@/components/CitizenWorkspaceClient";
+import CitizenRecordsDisclosure from "@/components/CitizenRecordsDisclosure";
 
 export const dynamic = "force-dynamic";
 
@@ -34,9 +35,7 @@ export default async function CitizenDashboardPage() {
         <div className="card">
           <span className="card-index">[ PUBLIC INTELLIGENCE ]</span>
           <h3 style={{ fontSize: "20px", margin: "8px 0" }}>Water Stewardship & Transparency</h3>
-          <p className="small muted">
-            Tiruppur textile facilities operate zero liquid discharge (ZLD) systems. The NoyyalSense platform enables verifiable compliance and environmental accountability.
-          </p>
+          <CitizenRecordsDisclosure />
         </div>
 
         <div className="card" style={{ border: "1px solid var(--teal)" }}>
