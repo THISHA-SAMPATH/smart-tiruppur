@@ -6,6 +6,7 @@ import type { ContractEvent, LedgerUnit, SensorReading } from "@/lib/types";
 import SensorTrends from "@/components/SensorTrends";
 import StaleBanner, { ErrorBanner } from "@/components/StaleBanner";
 import UnitCard from "@/components/UnitCard";
+import { getComplianceState } from "@/components/UnitComplianceStatus";
 import MonsoonRainSimulator from "@/components/MonsoonRainSimulator";
 
 export default function MonitoringWorkspace() {
@@ -176,7 +177,7 @@ export default function MonitoringWorkspace() {
                 transition: "all 0.15s ease",
               }}
             >
-              Compliant ({units.filter((u) => u.compliance_status?.toLowerCase().includes("compliant")).length})
+              Compliant ({units.filter((u) => !unitsMeta.stale && getComplianceState(u.compliance_status) === "compliant").length})
             </button>
             <button
               type="button"
@@ -193,7 +194,7 @@ export default function MonitoringWorkspace() {
                 transition: "all 0.15s ease",
               }}
             >
-              Action / Review ({units.filter((u) => !u.compliance_status?.toLowerCase().includes("compliant")).length})
+              Action / Review ({units.filter((u) => unitsMeta.stale || getComplianceState(u.compliance_status) !== "compliant").length})
             </button>
           </div>
         </div>
@@ -214,8 +215,11 @@ export default function MonitoringWorkspace() {
                 u.unit_id.toLowerCase().includes(q) ||
                 u.cetp_zld_status?.toLowerCase().includes(q);
               if (!matchesQuery) return false;
-              if (unitFilter === "COMPLIANT") return u.compliance_status?.toLowerCase().includes("compliant");
-              if (unitFilter === "REVIEW") return !u.compliance_status?.toLowerCase().includes("compliant");
+              const compliance = unitsMeta.stale
+                ? "unavailable"
+                : getComplianceState(u.compliance_status);
+              if (unitFilter === "COMPLIANT") return compliance === "compliant";
+              if (unitFilter === "REVIEW") return compliance !== "compliant";
               return true;
             });
 
@@ -230,7 +234,7 @@ export default function MonitoringWorkspace() {
             return (
               <div className="unit-grid">
                 {displayUnits.map((unit) => (
-                  <UnitCard key={unit.unit_id} unit={unit} />
+                  <UnitCard key={unit.unit_id} unit={unit} stale={unitsMeta.stale} />
                 ))}
               </div>
             );

@@ -4,6 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import UnitComplianceStatus from "../components/UnitComplianceStatus";
 import UnitProfileSectionHeading from "../components/UnitProfileSectionHeading";
+import { FALLBACK_UNITS } from "../lib/ledger/fallback-units";
 
 test("unit page initial status is neutral while the ledger profile is loading", () => {
   const html = renderToStaticMarkup(
@@ -59,4 +60,18 @@ test("fresh ledger unit profiles are not labeled as live sensor telemetry", () =
   assert.match(freshProfile, /Ledger Profile Record/);
   assert.doesNotMatch(freshProfile, /Live Sensor Telemetry|Operational Telemetry/);
   assert.match(staleProfile, /Offline Catalog Preview/);
+});
+
+test("unit detail status renderer suppresses compliance from a stale fallback profile", () => {
+  const fallbackUnit = FALLBACK_UNITS[0];
+  const html = renderToStaticMarkup(
+    React.createElement(UnitComplianceStatus, {
+      status: fallbackUnit.compliance_status,
+      stale: true,
+    }),
+  );
+
+  assert.match(html, /Status unavailable/);
+  assert.doesNotMatch(html, />\s*Compliant\s*</);
+  assert.doesNotMatch(html, /#059669|#10b981/);
 });

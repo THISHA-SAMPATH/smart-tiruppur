@@ -13,6 +13,7 @@ type CertificateModalModule = typeof import("../components/DppCertificateModal")
 type OutcomeBannerModule = typeof import("../components/VerifyOutcomeBanner");
 type DetailsPanelModule = typeof import("../components/DppDetailsPanel");
 type EvidenceSummaryModule = typeof import("../components/DppEvidenceSummary");
+type DppComplianceSummaryModule = typeof import("../components/DppComplianceSummary");
 type LedgerProxyModule = typeof import("../lib/ledger-proxy");
 
 let getVerify: ApiModule["getVerify"];
@@ -26,6 +27,7 @@ let DppCertificateModal: CertificateModalModule["default"];
 let VerifyOutcomeBanner: OutcomeBannerModule["default"];
 let DppDetailsPanel: DetailsPanelModule["default"];
 let DppEvidenceSummary: EvidenceSummaryModule["default"];
+let DppComplianceSummary: DppComplianceSummaryModule["default"];
 
 function mockJsonResponse(body: unknown, status = 200, statusText = "OK"): Response {
   return new Response(JSON.stringify(body), {
@@ -88,6 +90,7 @@ describe("DPP Verification Fail-Closed Security", () => {
     ({ default: VerifyOutcomeBanner } = await import("../components/VerifyOutcomeBanner"));
     ({ default: DppDetailsPanel } = await import("../components/DppDetailsPanel"));
     ({ default: DppEvidenceSummary } = await import("../components/DppEvidenceSummary"));
+    ({ default: DppComplianceSummary } = await import("../components/DppComplianceSummary"));
   });
 
   afterEach(() => {
@@ -400,6 +403,9 @@ describe("DPP Verification Fail-Closed Security", () => {
     assert.equal(fallbackResult.data?.is_fallback, true);
     assert.equal(fallbackResult.data?.recent_environmental_evidence.status, "UNAVAILABLE");
     assert.equal(fallbackResult.data?.recent_environmental_evidence.confidence, null);
+    assert.equal(fallbackResult.data?.unit_profile.compliance_status, "Unavailable");
+    assert.match(fallbackResult.data?.compliance_summary ?? "", /compliance status unavailable/i);
+    assert.doesNotMatch(fallbackResult.data?.compliance_summary ?? "", /Compliant/);
 
     const fallbackHtml = renderToStaticMarkup(
       React.createElement(DppEvidenceSummary, { dpp: fallbackResult.data! }),
@@ -408,6 +414,11 @@ describe("DPP Verification Fail-Closed Security", () => {
     assert.match(fallbackHtml, /Environmental Evidence:[\s\S]*Unavailable/);
     assert.doesNotMatch(fallbackHtml, /Environmental Evidence:[\s\S]*PASS/);
     assert.doesNotMatch(fallbackHtml, /94%|Confidence\s+\d+%/);
+    const fallbackComplianceHtml = renderToStaticMarkup(
+      React.createElement(DppComplianceSummary, { dpp: fallbackResult.data!, stale: fallbackResult.stale }),
+    );
+    assert.match(fallbackComplianceHtml, /Compliance status unavailable in this offline preview/);
+    assert.doesNotMatch(fallbackComplianceHtml, /Compliant/);
 
     const onlineDpp = validateAndAdaptDpp(
       {
@@ -427,6 +438,10 @@ describe("DPP Verification Fail-Closed Security", () => {
       "unit_001",
     );
     assert.ok(onlineDpp);
+    const onlineComplianceHtml = renderToStaticMarkup(
+      React.createElement(DppComplianceSummary, { dpp: onlineDpp, stale: false }),
+    );
+    assert.match(onlineComplianceHtml, /Online DPP response/);
     const onlineHtml = renderToStaticMarkup(
       React.createElement(DppEvidenceSummary, { dpp: onlineDpp }),
     );
@@ -676,7 +691,10 @@ describe("DPP Verification Fail-Closed Security", () => {
 
   it("17. Fallback DPP details panel does not display unsupported certification or approval claims", () => {
     const unit: LedgerUnit = FALLBACK_UNITS[0];
-    const fallbackDpp: DppResponse = getFallbackUnitDpp(unit.unit_id);
+    const fallbackDpp: DppResponse = {
+      ...getFallbackUnitDpp(unit.unit_id),
+      compliance_summary: "Compliance: Compliant. This legacy fallback claim is unverified.",
+    };
 
     const html = renderToStaticMarkup(
       React.createElement(DppDetailsPanel, {
@@ -717,11 +735,16 @@ describe("DPP Verification Fail-Closed Security", () => {
     assert.match(html, /Preview Offline Certificate/);
     assert.match(html, /Illustrative baseline status: UNAVAILABLE/);
     assert.doesNotMatch(html, /Illustrative baseline status: PASS/);
+    assert.match(html, /Compliance status unavailable in this offline preview/);
+    assert.doesNotMatch(html, /Compliance: Compliant/);
   });
 
   it("18. Fallback PDF/export modal contains no unsupported ZLD, EU Category A, or Green Ledger issuance claims", () => {
     const unit: LedgerUnit = FALLBACK_UNITS[0];
-    const fallbackDpp: DppResponse = getFallbackUnitDpp(unit.unit_id);
+    const fallbackDpp: DppResponse = {
+      ...getFallbackUnitDpp(unit.unit_id),
+      compliance_summary: "Compliance: Compliant. This legacy fallback claim is unverified.",
+    };
 
     const html = renderToStaticMarkup(
       React.createElement(DppCertificateModal, {
@@ -741,6 +764,8 @@ describe("DPP Verification Fail-Closed Security", () => {
     assert.doesNotMatch(html, /EU COMPLIANCE AUDIT CERTIFICATE/);
     assert.doesNotMatch(html, /Ledger Chain SHA-256 Verified/);
     assert.match(html, /OFFLINE DPP PREVIEW/);
+    assert.match(html, /Compliance status unavailable in this offline preview/);
+    assert.doesNotMatch(html, /Compliance: Compliant/);
     assert.match(html, /Illustrative Demo Data — Not Certified/);
     assert.match(html, /ILLUSTRATIVE DEMO PREVIEW — NOT ISSUED BY LIVE GREEN LEDGER/);
   });

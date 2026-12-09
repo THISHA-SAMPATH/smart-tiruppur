@@ -2,6 +2,7 @@
 
 import type { DppResponse, LedgerUnit } from "@/lib/types";
 import QrCodeDisplay from "@/components/QrCodeDisplay";
+import DppComplianceSummary from "@/components/DppComplianceSummary";
 
 interface DppCertificateModalProps {
   isOpen: boolean;
@@ -405,9 +406,11 @@ export default function DppCertificateModal({
             <h4 style={{ margin: "0 0 8px", fontSize: "13px", color: "#111827" }}>
               Environmental Audit Summary
             </h4>
-            <p style={{ margin: 0, fontSize: "12px", color: "#4b5563" }}>
-              {dpp.compliance_summary}
-            </p>
+            <DppComplianceSummary
+              dpp={dpp}
+              stale={effectiveFallback}
+              style={{ margin: 0, fontSize: "12px", color: "#4b5563" }}
+            />
             <p style={{ margin: "8px 0 0", fontSize: "11px", color: "#4b5563" }}>
               {effectiveFallback
                 ? "Catalog Certifications (Illustrative Demo Only): "

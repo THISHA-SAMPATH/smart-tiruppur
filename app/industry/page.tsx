@@ -7,6 +7,8 @@ import DppEvidenceSummary from "@/components/DppEvidenceSummary";
 import ZldMembraneHealthCard from "@/components/ZldMembraneHealthCard";
 import WaterRecyclingRoiCard from "@/components/WaterRecyclingRoiCard";
 import QrCodeDisplay from "@/components/QrCodeDisplay";
+import IndustryComplianceRating from "@/components/IndustryComplianceRating";
+import DppComplianceSummary from "@/components/DppComplianceSummary";
 
 export const dynamic = "force-dynamic";
 
@@ -108,12 +110,7 @@ export default async function IndustryDashboardPage() {
             <strong style={{ fontSize: "16px", marginTop: "4px", display: "block" }}>{unit?.cetp_zld_status || "Unavailable"}</strong>
           </div>
 
-          <div style={{ background: "var(--paper)", padding: "12px 14px", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
-            <p className="small muted" style={{ margin: 0 }}>Compliance Rating</p>
-            <strong style={{ fontSize: "16px", marginTop: "4px", display: "block", color: "var(--teal)" }}>
-              {unit?.compliance_status || "Unavailable"}
-            </strong>
-          </div>
+          <IndustryComplianceRating status={unit?.compliance_status} stale={unitRes.stale} />
 
           <div style={{ background: "var(--paper)", padding: "12px 14px", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
             <p className="small muted" style={{ margin: 0 }}>Water Reuse Rate</p>
@@ -152,9 +149,7 @@ export default async function IndustryDashboardPage() {
 
         {dpp ? (
           <div className="card">
-            <p style={{ margin: 0, fontSize: "15px" }}>
-              {dpp.compliance_summary || "No compliance summary available."}
-            </p>
+            <DppComplianceSummary dpp={dpp} stale={dppRes.stale} style={{ margin: 0, fontSize: "15px" }} />
             <DppEvidenceSummary dpp={dpp} />
             <div style={{ display: "flex", gap: "16px", marginTop: "16px", alignItems: "center" }}>
               {dpp.verification_id && (
