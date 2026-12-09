@@ -15,7 +15,7 @@ export interface TopCandidate {
 
 export interface ContractEvent {
   event_id: string;
-  timestamp: string;
+  timestamp: string | null;
   status: "flagged" | "normal";
   decision: Decision;
   most_likely_source: string | null;
@@ -158,6 +158,8 @@ export interface HariSensorHealth {
 
 export interface HariSimulateEventResponse {
   event_id: string;
+  /** Source event/computation time when explicitly supplied by inference; never adapter time. */
+  timestamp?: string | null;
   // The inference service has returned both an array and a unit-to-score map.
   posterior_top3: HariPosteriorEntry[] | Record<string, number>;
   decision: HariDecision;

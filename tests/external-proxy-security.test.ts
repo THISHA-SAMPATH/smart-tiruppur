@@ -1250,6 +1250,73 @@ describe("Phase 2D.2A — External Ledger & Groundwater Security Boundary Suite"
     assert.equal(hugeBodyRes.status, 413);
   });
 
+  it("rejects incomplete adapted events at the ledger route without attempting persistence", async () => {
+    const adapterMod = await import("../lib/adapter");
+    const regTok = tokens.regulator;
+    const previousLedgerUrl = mutableEnv.LEDGER_INTERNAL_URL;
+    mutableEnv.LEDGER_INTERNAL_URL = "http://localhost:8000";
+
+    try {
+      let persistenceCalls = 0;
+      let persistedBody: unknown = null;
+      globalThis.fetch = (async (_input, init) => {
+        persistenceCalls += 1;
+        persistedBody = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
+        return Response.json({ ok: true });
+      }) as typeof fetch;
+
+      const incompleteEvent = adapterMod.adaptHariEvent({
+        event_id: "incomplete-inference-event",
+        posterior_top3: [{ unit: "U007", probability: 0.8 }, { unit: "U001", probability: 0.2 }],
+        decision: { decision: "INVESTIGATE", unit: "U007" },
+      });
+      assert.equal(incompleteEvent.confidence, null);
+      assert.deepEqual(incompleteEvent.sensor_conditions, {
+        missing_sensor_count: null,
+        drift_detected: null,
+      });
+      assert.equal(incompleteEvent.evidence_sufficiency, "unknown");
+
+      const rejected = await ledgerEventsRoute.POST(
+        makeRequest("/api/ledger/events", {
+          method: "POST",
+          token: regTok,
+          headers: { origin: "http://localhost:3000", host: "localhost:3000" },
+          body: incompleteEvent,
+        }),
+      );
+      assert.equal(rejected.status, 400);
+      assert.deepEqual(await rejected.json(), { error: "Invalid ledger event payload." });
+      assert.equal(persistenceCalls, 0);
+
+      const completeEvent = adapterMod.adaptHariEvent({
+        event_id: "complete-inference-event",
+        timestamp: "2026-12-08T10:15:30.000Z",
+        posterior_top3: [{ unit: "U007", probability: 0.8 }, { unit: "U001", probability: 0.2 }],
+        decision: { decision: "INVESTIGATE", confidence: 0.8, unit: "U007" },
+        sensor_health: { missing_count: 0, drift_detected: false },
+      });
+      assert.equal(completeEvent.evidence_sufficiency, "adequate");
+      assert.equal(completeEvent.confidence, 0.8);
+      assert.ok(ledgerProxyMod.validateContractEventInput(completeEvent));
+      const accepted = await ledgerEventsRoute.POST(
+        makeRequest("/api/ledger/events", {
+          method: "POST",
+          token: regTok,
+          headers: { origin: "http://localhost:3000", host: "localhost:3000" },
+          body: completeEvent,
+        }),
+      );
+      assert.equal(accepted.status, 200);
+      assert.deepEqual(await accepted.json(), { ok: true });
+      assert.equal(persistenceCalls, 1);
+      assert.deepEqual(persistedBody, completeEvent);
+    } finally {
+      if (previousLedgerUrl === undefined) delete mutableEnv.LEDGER_INTERNAL_URL;
+      else mutableEnv.LEDGER_INTERNAL_URL = previousLedgerUrl;
+    }
+  });
+
   it("12. Denies revoked, deactivated, or demoted users across proxies and handles /verify ID mismatch & 404/410 cleanly", async () => {
     // Public verify upstream 404 & mismatched verification_id
     globalThis.fetch = (async () =>

@@ -135,5 +135,33 @@ test("Alert UI renders missing inference confidence and sensor health as unavail
   );
   assert.match(html, /confidence unavailable/);
   assert.match(html, /Sensor health unavailable/);
+  assert.match(html, /Event time unavailable/);
   assert.equal(/confidence 0%|0 sensor\(s\) missing/.test(html), false);
+});
+
+test("Alert UI preserves supplied event times and treats invalid times as unavailable", () => {
+  const baseEvent = adaptHariEvent({
+    event_id: "timestamped-event",
+    timestamp: "2026-12-08T10:15:30.000Z",
+    posterior_top3: [],
+    decision: { decision: "ABSTAIN" },
+  });
+  const renderEvent = (event: typeof baseEvent) => renderToStaticMarkup(
+    React.createElement(AlertFeed, {
+      events: [event],
+      onRecordAction: async () => null,
+    }),
+  );
+
+  assert.equal(baseEvent.timestamp, "2026-12-08T10:15:30.000Z");
+  assert.doesNotMatch(renderEvent(baseEvent), /Event time unavailable/);
+
+  const invalidEvent = adaptHariEvent({
+    event_id: "invalid-timestamp-event",
+    timestamp: "invalid",
+    posterior_top3: [],
+    decision: { decision: "ABSTAIN" },
+  });
+  assert.equal(invalidEvent.timestamp, null);
+  assert.match(renderEvent(invalidEvent), /Event time unavailable/);
 });

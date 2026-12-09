@@ -47,6 +47,13 @@ function validProbability(value: unknown): number | null {
     : null;
 }
 
+function validEventTimestamp(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim() || !Number.isFinite(Date.parse(value))) {
+    return null;
+  }
+  return value;
+}
+
 function estimateSeverity(
   confidence: number | null | undefined,
   decision: Decision,
@@ -127,7 +134,7 @@ export function adaptHariEvent(raw: HariSimulateEventResponse): ContractEvent {
 
   return {
     event_id: raw.event_id,
-    timestamp: new Date().toISOString(),
+    timestamp: validEventTimestamp(raw.timestamp),
     status: decision === "investigate" ? "flagged" : "normal",
     decision,
     most_likely_source: mostLikelySource,

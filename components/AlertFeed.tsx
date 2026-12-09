@@ -121,7 +121,9 @@ function AlertCard({
               ) : null}
             </div>
             <span className="small muted" style={{ whiteSpace: "nowrap" }}>
-              {new Date(ev.timestamp).toLocaleString()}
+              {ev.timestamp && Number.isFinite(Date.parse(ev.timestamp))
+                ? new Date(ev.timestamp).toLocaleString()
+                : "Event time unavailable"}
             </span>
           </div>
       {ev.decision === "investigate" && (

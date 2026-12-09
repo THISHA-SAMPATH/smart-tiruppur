@@ -34,6 +34,21 @@ test("inference adapter preserves explicit zero confidence and does not impute m
   assert.equal(missing.evidence_sufficiency, "unknown");
 });
 
+test("inference adapter preserves only a supplied valid event timestamp", () => {
+  const missing = adaptHariEvent(inferenceResponse());
+  assert.equal(missing.timestamp, null);
+
+  const suppliedTimestamp = "2026-12-08T10:15:30.000Z";
+  assert.equal(
+    adaptHariEvent(inferenceResponse({ timestamp: suppliedTimestamp })).timestamp,
+    suppliedTimestamp,
+  );
+  assert.equal(
+    adaptHariEvent(inferenceResponse({ timestamp: "not-a-timestamp" })).timestamp,
+    null,
+  );
+});
+
 test("inference adapter keeps absent or incomplete sensor health unknown and requires complete evidence", () => {
   const missingHealth = adaptHariEvent(inferenceResponse({ sensor_health: undefined }));
   assert.deepEqual(missingHealth.sensor_conditions, {
