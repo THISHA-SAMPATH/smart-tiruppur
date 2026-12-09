@@ -25,6 +25,7 @@ import {
   getFallbackGroundwaterAssessment,
   getFallbackGroundwaterZones,
 } from "@/lib/groundwater/firka-registry";
+import { isValidStrictIsoTimestamp } from "./provenance/timestamps";
 
 export interface FetchResult<T> {
   data: T | null;
@@ -383,7 +384,7 @@ function parseVerifyPayload(
     !verificationId ||
     !unitId ||
     !issueDate ||
-    Number.isNaN(Date.parse(issueDate)) ||
+    !isValidStrictIsoTimestamp(issueDate) ||
     !complianceStatus
   ) {
     return {

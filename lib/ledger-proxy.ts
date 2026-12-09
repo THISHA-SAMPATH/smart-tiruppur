@@ -21,6 +21,7 @@ import {
   type SafeUpstreamFetchResult,
 } from "./upstream-proxy";
 import { FALLBACK_UNITS, getFallbackUnitDpp } from "./ledger/fallback-units";
+import { isValidStrictIsoTimestamp } from "./provenance/timestamps";
 
 export const LEDGER_GLOBAL_ROLES = ["ADMIN", "REGULATOR"] as const;
 export const LEDGER_UNIT_ROLES = ["ADMIN", "REGULATOR", "INDUSTRY"] as const;
@@ -221,7 +222,7 @@ export function validateAndAdaptDpp(
 
   const issue_date = asNonEmptyString(raw.issue_date, 64);
   const verification_id = asNonEmptyString(raw.verification_id, 128);
-  if (!issue_date || Number.isNaN(Date.parse(issue_date)) || !verification_id) {
+  if (!isValidStrictIsoTimestamp(issue_date) || !verification_id) {
     return null;
   }
 
@@ -372,7 +373,7 @@ export function validateLedgerEntry(
   if (
     !event_id ||
     !timestamp ||
-    Number.isNaN(Date.parse(timestamp)) ||
+    !isValidStrictIsoTimestamp(timestamp) ||
     !unit_id ||
     (expectedUnitId !== undefined &&
       unit_id.toLowerCase() !== expectedUnitId.trim().toLowerCase()) ||
@@ -480,7 +481,7 @@ export function validateVerifyResponse(
     !verification_id ||
     !unit_id ||
     !issue_date ||
-    Number.isNaN(Date.parse(issue_date)) ||
+    !isValidStrictIsoTimestamp(issue_date) ||
     !compliance_status
   ) {
     return null;
@@ -516,7 +517,7 @@ export function validateContractEventInput(raw: unknown): ContractEvent | null {
     !event_id ||
     !isValidUpstreamSafeId(event_id) ||
     !timestamp ||
-    Number.isNaN(Date.parse(timestamp)) ||
+    !isValidStrictIsoTimestamp(timestamp) ||
     (status !== "flagged" && status !== "normal") ||
     (decision !== "investigate" && decision !== "abstain" && decision !== "normal") ||
     !explanation ||

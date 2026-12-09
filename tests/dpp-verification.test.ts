@@ -120,6 +120,19 @@ describe("DPP Verification Fail-Closed Security", () => {
     assert.equal(outcome.data?.valid, true);
     assert.equal(outcome.data?.unit_id, "unit_002");
 
+    const offsetDateOutcome = await getVerify("vrf_offset_date", {
+      fetchFn: async () =>
+        mockJsonResponse({
+          verification_id: "vrf_offset_date",
+          unit_id: "unit_002",
+          valid: true,
+          issue_date: "2026-12-08T15:45:30+05:30",
+          compliance_status: "Compliant",
+        }),
+    });
+    assert.equal(offsetDateOutcome.status, "VERIFIED");
+    assert.equal(offsetDateOutcome.data?.issue_date, "2026-12-08T15:45:30+05:30");
+
     const html = renderToStaticMarkup(React.createElement(VerifyOutcomeBanner, { outcome }));
     assert.match(html, /data-verify-status="VERIFIED"/);
     assert.match(html, /Valid DPP Passport/);
@@ -287,6 +300,8 @@ describe("DPP Verification Fail-Closed Security", () => {
       { valid: true, verification_id: "", unit_id: "unit_001", issue_date: "2026-11-01", compliance_status: "OK" },
       { valid: true, verification_id: "vrf_x", unit_id: "", issue_date: "2026-11-01", compliance_status: "OK" },
       { valid: true, verification_id: "vrf_x", unit_id: "unit_001", issue_date: "not-a-date", compliance_status: "OK" },
+      { valid: true, verification_id: "vrf_malformed", unit_id: "unit_001", issue_date: "2026-02-31T12:00:00Z", compliance_status: "OK" },
+      { valid: true, verification_id: "vrf_bad_offset", unit_id: "unit_001", issue_date: "2026-11-01T00:00:00+14:01", compliance_status: "OK" },
       { valid: true, verification_id: "vrf_x", unit_id: "unit_001", issue_date: "2026-11-01", compliance_status: "" },
     ];
 
