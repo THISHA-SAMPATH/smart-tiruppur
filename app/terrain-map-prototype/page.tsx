@@ -45,6 +45,7 @@ import type {
   GroundwaterRisk,
   CgwbBaseline,
 } from "@/lib/types";
+import GroundwaterRegistrySamples from "@/components/digital-twin/GroundwaterRegistrySamples";
 import {
   runScenarioWhatIfEngine,
   DEFAULT_SCENARIO_PARAMS,
@@ -3763,9 +3764,6 @@ export default function TerrainMapPrototypePage() {
               const activeColor = getGroundwaterRiskColor(activeCategory);
               const netBalanceHam = activeResource - activeExtraction;
 
-              const piezometerCount =
-                groundwaterAssessment?.simulation?.total_observations ??
-                selectedFirka.num_piezometers;
               const observations = groundwaterAssessment?.simulation?.observations ?? [];
 
               return (
@@ -4076,7 +4074,7 @@ export default function TerrainMapPrototypePage() {
                     <strong>Measurement Unit Note:</strong> 1 <strong>ham</strong> (Hectare-metre) = 10,000 m³ = 10 Megalitres. Values represent official annual volumetric groundwater budgeting figures from CGWB GEC-2015 methodology. These are <em>not</em> water table depth or metres below ground level (mbgl).
                   </div>
 
-                  {/* Piezometer Monitoring Network */}
+                  {/* Registry sample values; individual source records are not verified. */}
                   <div
                     style={{
                       marginTop: "10px",
@@ -4086,44 +4084,7 @@ export default function TerrainMapPrototypePage() {
                       border: "1px solid #e2e8f0",
                     }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <span style={{ fontSize: "10.5px", fontWeight: 700, color: "#334155" }}>
-                        Monitoring Piezometers:
-                      </span>
-                      <span style={{ fontSize: "10.5px", fontWeight: 700, color: "#0f766e" }}>
-                        {piezometerCount} Network Wells in Firka
-                      </span>
-                    </div>
-
-                    {observations.length > 0 && (
-                      <div style={{ marginTop: "6px" }}>
-                        <div style={{ fontSize: "9.5px", color: "#64748b", marginBottom: "3px" }}>
-                          Historical Water-Level Index Sample Observations (m):
-                        </div>
-                        <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                          {observations.map((obs, idx) => (
-                            <span
-                              key={idx}
-                              style={{
-                                fontSize: "10px",
-                                fontFamily: "monospace",
-                                padding: "2px 5px",
-                                borderRadius: "4px",
-                                background: obs !== null ? "#e0f2fe" : "#f1f5f9",
-                                color: obs !== null ? "#0369a1" : "#94a3b8",
-                                border: "1px solid #cbd5e1",
-                              }}
-                            >
-                              Well #{idx + 1}: {obs !== null ? `${obs} m` : "Unavailable"}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <div style={{ fontSize: "9px", color: "#64748b", marginTop: "5px", lineHeight: "1.35" }}>
-                      Piezometer values represent historical CGWB index monitoring wells within the Firka. Individual well-head GPS coordinates are not published in open-data tables; map markers are anchored to administrative Firka centroids.
-                    </div>
+                    <GroundwaterRegistrySamples entries={observations} />
                   </div>
 
                   {/* STERI Model Integration */}
