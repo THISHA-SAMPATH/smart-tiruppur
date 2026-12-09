@@ -3,7 +3,7 @@
 **Project:** Smart Tiruppur Environmental Digital Twin / NoyyalSense
 **Document Type:** Scientific Figure Specifications & Publication Captions
 **Target Audience:** Academic Journal Authors, Reviewers, Geospatial Editors
-**Last Updated:** October 2026
+**Last Updated:** December 9, 2026
 **Framework:** Publication Guidelines for Environmental Informatics and Geospatial Manuscripts (Verification & Reproducibility)
 
 ---
@@ -18,7 +18,7 @@ To ensure scientific integrity and visual consistency, all figures should be cap
 * **Requirements:**
   1. Set the exact camera presets specified for each figure.
   2. Enable the required layer toggles and select target entities.
-  3. Ensure the bottom-right Legend box and top-right Provenance / Attribution badges are unobstructed.
+  3. Keep the lower-left map legend, bottom-right map attribution, and right-side analysis panel unobstructed from one another.
 
 ### 1.2 Capturing Figures from `/terrain` (Three.js 3D Viewer)
 * **Technology:** Three.js WebGL canvas with custom 2D canvas figure compositing.
@@ -34,7 +34,8 @@ To ensure scientific integrity and visual consistency, all figures should be cap
 ### Figure 1: Overall Tiruppur Digital Twin Geographic Overview
 
 * **Page & Mode:** `/terrain-map-prototype` — Default View.
-* **Camera Framing:** **City Overview** preset (Center: `[77.3411, 11.1085]`, Zoom: `12.4`, Pitch: `0.0°`, Bearing: `0.0°`).
+* **Camera Framing:** City Overview preset at center `[77.3411, 11.1085]`, zoom `13.5`, pitch `0 degrees`, bearing `0 degrees`.
+* **Captured Image:** [fig-01-overview.png](figures/fig-01-overview.png); Chrome 158.0.8127.108, 1920 x 1440 CSS px, device scale 1; captured and visually inspected 2026-12-09.
 * **Active Layers & Controls:**
   * OpenFreeMap Liberty vector basemap enabled.
   * Noyyal River GeoJSON overlay visible.
@@ -44,7 +45,7 @@ To ensure scientific integrity and visual consistency, all figures should be cap
   * Legend: Noyyal River (`#0284c7`), Industrial Facilities (`12 units`), Monitoring Stations (`3 stations`).
   * Source Attribution: *Basemap © OpenFreeMap, OpenMapTiles contributors; River data from OpenStreetMap; Coordinates for demonstration.*
 * **Publication Caption:**
-  > **Figure 1. Geographic overview of the Smart Tiruppur Environmental Digital Twin prototype.** The regional view presents the Noyyal River basin corridor traversing the municipal core of Tiruppur, Tamil Nadu ($11.1085^\circ\text{ N}, 77.3411^\circ\text{ E}$). The platform overlays open-access geospatial hydrography (OpenStreetMap) onto vector basemaps (OpenFreeMap Liberty), identifying 12 simulated textile manufacturing clusters and 3 statutory water quality monitoring locations.
+  > **Figure 1. Geographic overview of the Smart Tiruppur Environmental Digital Twin prototype.** The MapLibre view shows OpenFreeMap Liberty vector basemap and local Noyyal River GeoJSON around Tiruppur. Twelve industrial markers are explicitly simulated facility archetypes, and the three monitoring markers represent station metadata; the page does not consume live station readings. OpenStreetMap-derived basemap geometry is community mapped and is not a surveyed municipal inventory.
 * **Disclosed Limitations:**
   * Basemap features reflect general OpenStreetMap community data.
   * Industrial facility locations represent representative cluster archetypes, not an exhaustive or official industrial census.
@@ -54,17 +55,18 @@ To ensure scientific integrity and visual consistency, all figures should be cap
 ### Figure 2: Noyyal River Corridor, Industrial Facilities, and Monitoring Stations
 
 * **Page & Mode:** `/terrain-map-prototype` — Entity Inspection Mode.
-* **Camera Framing:** Center: `[77.3450, 11.1120]`, Zoom: `13.8`, Pitch: `25.0°`, Bearing: `-10.0°`.
+* **Camera Framing:** Center `[77.3411, 11.1085]`, zoom `12.5`, pitch `0 degrees`, bearing `0 degrees`; station selected by its registry coordinates.
+* **Captured Image:** [fig-02-station-inspection.png](figures/fig-02-station-inspection.png); Chrome 158.0.8127.108, 1920 x 1440 CSS px, device scale 1; captured and visually inspected 2026-12-09.
 * **Active Layers & Controls:**
-  * Industrial Facilities layer active with status color coding (Green = Compliant, Orange = Warning, Red = Investigate).
+  * Industrial Facilities and Monitoring Stations layers on; selected station panel uses simulated demonstration parameters.
   * Monitoring Stations layer active with blue telemetry tower markers.
   * Selection: Click on `Kasipalayam Bridge Telemetry` (`sensor_002`) to display the telemetry card in the right-hand inspection panel.
 * **Essential Legend Entries & Credits:**
-  * Status Ramp: `COMPLIANT`, `WARNING`, `INVESTIGATE`.
+  * Legend identifies the river, 12 simulated facilities, 3 synthetic station points, and the selected station's simulation disclosure; there is no measured telemetry status ramp.
   * Telemetry Symbol: `Kasipalayam Bridge Telemetry (S_B)`.
-  * Credits: *Station locations match TNPCB NWMP official coordinates; Sensor readings represent synthetic demonstration values.*
+  * Credits: *Registry station identifiers and coordinates are presented as scenario metadata; this figure does not independently establish official coordinate correspondence. Displayed parameters are simulated inputs.*
 * **Publication Caption:**
-  > **Figure 2. Spatial distribution of industrial textile facilities and downstream monitoring telemetry.** Spatial alignment along the Noyyal River showing the relationship between upstream processing clusters and the Kasipalayam Bridge telemetry exit station ($11.11975^\circ\text{ N}, 77.39716^\circ\text{ E}$). Station markers occupy real-world TNPCB National Water Quality Monitoring Programme coordinates, while displayed chemical parameters (pH 6.8, Electrical Conductivity $2850\ \mu S/\text{cm}$, Turbidity 45 NTU) represent simulated continuous readings.
+  > **Figure 2. Station metadata and simulated demonstration parameters in the Tiruppur map prototype.** The selected `sensor_002` entry, Kasipalayam Bridge Telemetry (11.11975^\circ N, 77.39716^\circ E), displays pH 6.8, EC 2,850 uS/cm, turbidity 45 NTU, and modelled river flow 128 L/s as simulated workflow inputs. Its station designation and coordinates do not indicate live telemetry; the displayed values are not field-measured observations.
 * **Disclosed Limitations:**
   * Station readings are simulated demonstration values; continuous live hardware telemetry is currently unlinked.
 
@@ -73,17 +75,18 @@ To ensure scientific integrity and visual consistency, all figures should be cap
 ### Figure 3: Modelled Trace Pollution Pathway from an Urban Industrial Outfall
 
 * **Page & Mode:** `/terrain-map-prototype` — Trace Pollution Mode.
-* **Camera Framing:** Center: `[77.3750, 11.1150]`, Zoom: `14.5`, Pitch: `35.0°`, Bearing: `-15.0°`.
+* **Camera Framing:** Center `[77.3411, 11.1085]`, zoom `12.5`, pitch `0 degrees`, bearing `0 degrees`.
+* **Captured Image:** [fig-03-modelled-trace.png](figures/fig-03-modelled-trace.png); Chrome 158.0.8127.108, 1920 x 1440 CSS px, device scale 1; captured and visually inspected 2026-12-09.
 * **Active Layers & Controls:**
   * Select `sim_unit_004` (*Kasipalayam Dyeing Unit 004*).
   * Click **Trace Pollution** button.
-  * Active display: Cyan snapped discharge connector from facility to river, followed by orange/red downstream advective transport line terminating at `Kasipalayam Bridge Telemetry` (`sensor_002`).
-  * Right panel: **Trace Pollution** tab showing distance ($0.65\text{ km}$), estimated transit time ($0.7\text{ hours}$), and nominal flow.
+  * Active display: modelled discharge path, downstream channel, linked-station highlights, and a selected `sim_unit_004` detail panel.
+  * Right panel: 26 m overland snapping distance and linked station distance/travel estimates; no calibrated transport result.
 * **Essential Legend Entries & Credits:**
-  * Legend: `Modelled Discharge Path` (Cyan), `Instream Transport Segment` (Orange/Red), `Downstream Receptor`.
+  * Legend: `Modelled Discharge Path` (red dashed), `Downstream Channel` (orange), `Linked Station Target` (cyan). The rendered view includes station highlights, not a separate calibrated transport result.
   * Credits: *Modelled advective pathway; Snapped to OpenStreetMap river geometry; Nominal velocity 0.25 m/s (±50% uncalibrated).*
 * **Publication Caption:**
-  > **Figure 3. Advective pollution pathway tracing from a textile dyeing facility to downstream monitoring station.** Modelled downstream transport pathway initiated from Kasipalayam Dyeing Unit 004 ($11.1190^\circ\text{ N}, 77.3950^\circ\text{ E}$). The algorithm calculates geodesic snapping to the Noyyal River centerline polyline ($0.12\text{ km}$ overland connector) and propagates instream advective transit along the river stem ($0.65\text{ km}$) to the Kasipalayam Bridge telemetry receptor, estimating a transit time of $0.7\text{ hours}$ under nominal baseflow ($v = 0.25\text{ m/s}$).
+  > **Figure 3. Modelled pathway screening from a simulated facility archetype.** The `sim_unit_004` example snaps its synthetic outfall 26 m to the local Noyyal river geometry. The panel links the route to Kasipalayam Bridge Telemetry at approximately 0.2 km downstream (modelled travel about 0.3 h) and Orathapalayam Reservoir Exit at 15.8 km (about 17.6 h), using the displayed nominal velocity assumption. These are geometry-derived screening distances and uncalibrated travel estimates, not observed pollutant transport, verified drainage connections, or water-quality effects.
 * **Disclosed Limitations:**
   * The pathway represents a deterministic mathematical snap to the river centerline, not physical proof of an unpermitted pipe or open channel.
   * Transit time uses an uncalibrated constant velocity assumption ($0.25\text{ m/s}$; $\pm 50\%$ uncertainty) and does not model 2D hydrodynamic dispersion or transient river storage.
@@ -94,36 +97,38 @@ To ensure scientific integrity and visual consistency, all figures should be cap
 ### Figure 4: Handling of Facilities Operating Outside Direct River Discharge Corridors
 
 * **Page & Mode:** `/terrain-map-prototype` — Trace Pollution Fallback Inspection.
-* **Camera Framing:** Center: `[77.4100, 11.1250]`, Zoom: `13.5`, Pitch: `10.0°`, Bearing: `0.0°`.
+* **Camera Framing:** Center `[77.3411, 11.1085]`, zoom `12.5`, pitch `0 degrees`, bearing `0 degrees`.
+* **Captured Image:** [fig-04-unavailable-trace.png](figures/fig-04-unavailable-trace.png); Chrome 158.0.8127.108, 1920 x 1440 CSS px, device scale 1; captured and visually inspected 2026-12-09.
 * **Active Layers & Controls:**
-  * Select an industrial facility situated $> 2.5\text{ km}$ from the digitized river centerline.
+  * Select `sim_unit_009` (Nallur Industrial Cluster 009), then start Trace Pollution to show its unavailable-path response.
   * Click **Trace Pollution** button.
   * Display: Informational banner in right-hand panel confirming that the distance exceeds the $2,500\text{ m}$ threshold; map maintains clean state without fabricating an overland connector.
 * **Essential Legend Entries & Credits:**
   * Panel Banner: *Nearest mapped waterway is ... m away, which exceeds the model's overland discharge channel threshold (2,500 m).*
   * Credits: *Enforces scientific constraint: Prevents arbitrary pathway fabrication; Physical conveyance route classified as unknown.*
 * **Publication Caption:**
-  > **Figure 4. Scientific integrity constraint: Fallback handling for facilities outside the river snapping corridor.** When evaluating facilities located beyond the valid $2,500\text{ m}$ geodesic snapping threshold, the system suppresses synthetic pathway rendering and informs the user that the distance exceeds the hydrologic connection threshold. The physical conveyance route for unmodeled facilities is designated as unknown, preventing the algorithmic fabrication of unsupported pollutant pathways across unmodeled topography.
+  > **Figure 4. Unavailable pathway handling beyond the modelled snapping threshold.** For the explicitly simulated `sim_unit_009` example, the nearest mapped waterway is reported as 3,740 m away, beyond the 2,500 m overland snapping threshold. The route status is UNAVAILABLE and no connector is drawn. This does not establish the presence or absence of an actual drain, sewer, or discharge connection.
 * **Disclosed Limitations:**
   * Mapped exclusion relies on geodesic Euclidean distance to the primary river centerline; municipal underground storm sewer connectivity is not modeled.
   * No inference of Zero Liquid Discharge (ZLD) or CETP operation is made without facility-specific evidence.
 
 ---
 
-### Figure 5: Multi-Sector Flood Hazard and Topographic Runoff Accumulation
+### Figure 5: Modelled Multi-Sector Flood-Risk Screening
 
 * **Page & Mode:** `/terrain-map-prototype` — Flood Exposure Mode.
-* **Camera Framing:** Center: `[77.3480, 11.1100]`, Zoom: `13.2`, Pitch: `20.0°`, Bearing: `0.0°`.
+* **Camera Framing:** Center `[77.3411, 11.1085]`, zoom `12.5`, pitch `0 degrees`, bearing `0 degrees`.
+* **Captured Image:** [fig-05-flood-screening.png](figures/fig-05-flood-screening.png); Chrome 158.0.8127.108, 1920 x 1440 CSS px, device scale 1; captured and visually inspected 2026-12-09.
 * **Active Layers & Controls:**
   * Click **Flood Exposure** button.
   * Select Scenario: `HEAVY_RAIN` (150 mm/day rainfall, 12 h duration, 85 $m^3/\text{s}$ river baseflow).
   * Map: Six sector indicators visible with classified risk badges (e.g., Kasipalayam marked as `CRITICAL`, Angeripalayam as `VERY HIGH`, Mangalam as `HIGH`, Tiruppur North as `LOW`).
-  * Right panel: **Flood Analysis** tab displaying citywide maximum accumulation indicator ($1.45\text{ m}$ at Kasipalayam) and affected infrastructure list.
+  * Right panel: Heavy scenario, six assessment points, peak modelled accumulation indicator (1.45 m), estimated sector parameters, and scientific limitations.
 * **Essential Legend Entries & Credits:**
   * Legend: `Sector Risk Categories` (Low: $<0.20$, Moderate: $0.20\text{--}0.39$, High: $0.40\text{--}0.59$, Very High: $0.60\text{--}0.79$, Critical: $\ge 0.80$).
   * Credits: *Modelled multi-criteria screening based on nominal sector topography and rainfall scenarios.*
 * **Publication Caption:**
-  > **Figure 5. Terrain-based flood hazard screening across six vulnerable urban sectors under heavy monsoonal rainfall.** Flood exposure assessment under the `HEAVY_RAIN` scenario ($150\text{ mm/day}$ precipitation, $85\text{ m}^3/\text{s}$ river discharge). Circular sector markers reflect multi-criteria risk scores combining elevation depression, river proximity, and nominal slope. Low-lying topographic depressions such as the Kasipalayam Noyyal Exit Trough (290 m ASL) exhibit high hazard indicators (score 0.97, $1.45\text{ m}$ accumulation depth), whereas elevated sectors (Tiruppur North Foothills, 318 m ASL) remain in the low hazard tier.
+  > **Figure 5. Modelled sector-level flood-risk screening under the HEAVY_RAIN scenario.** The display applies the 150 mm/day and 85 m^3/s scenario inputs to six discrete sector profiles. The Kasipalayam Noyyal Exit Trough is shown as CRITICAL (97%) with a displayed modelled accumulation indicator of 1.45 m. This is an estimated, point-based screening output, not a measured flood depth, calibrated hydraulic forecast, inundation boundary, or 2D flood surface; the page discloses its static estimated inputs and unavailable DEM/hydrometric measurements.
 * **Disclosed Limitations:**
   * Output values represent scalar screening indicators at six discrete sector locations, **not** continuous 2D inundation polygon surfaces.
   * Elevations and slopes are fixed nominal profile constants; the model is not a calibrated 2D hydraulic simulation (e.g., HEC-RAS).
@@ -133,17 +138,18 @@ To ensure scientific integrity and visual consistency, all figures should be cap
 ### Figure 6: Central Ground Water Board (CGWB 2024) Administrative Firka Groundwater Assessment
 
 * **Page & Mode:** `/terrain-map-prototype` — Groundwater Assessment Mode.
-* **Camera Framing:** Center: `[77.3600, 11.0900]`, Zoom: `11.8`, Pitch: `0.0°`, Bearing: `0.0°`.
+* **Camera Framing:** Center `[77.3450, 11.0850]`, zoom `12.5`, pitch `0 degrees`, bearing `0 degrees`; Groundwater action recenters on Tiruppur South Firka.
+* **Captured Image:** [fig-06-groundwater-assessment.png](figures/fig-06-groundwater-assessment.png); Chrome 158.0.8127.108, 1920 x 1440 CSS px, device scale 1; captured and visually inspected 2026-12-09.
 * **Active Layers & Controls:**
   * Click **Groundwater** button.
   * Map: 33 Firka centroid badges rendered across Tiruppur District, color-coded by official CGWB extraction stage (Green = Safe, Yellow = Semi-Critical, Orange = Critical, Red = Over-Exploited).
   * Selection: Select `Tiruppur South` Firka.
-  * Right panel: **Groundwater** tab showing Assessment Year `2024`, Extractable Resource ($2,985.45\text{ ham}$), Total Annual Extraction ($3,355.65\text{ ham}$), Stage of Extraction ($112.4\%$), and Net Deficit ($-370.20\text{ ham}$).
+  * Right panel: 2024 assessment year, 2,985.5 ham resource, 3,355.7 ham annual draft, 112.4% extraction stage, and minus 370.2 ham net balance.
 * **Essential Legend Entries & Credits:**
   * Legend: `CGWB Extraction Stage Scale` ($<70\%$ Safe, $70\text{--}89\%$ Semi-Critical, $90\text{--}99\%$ Critical, $\ge 100\%$ Over-Exploited).
   * Credits: *Source: Central Ground Water Board (CGWB) Dynamic Assessment 2024; Volumetric unit: 1 ham = 10,000 m³.*
 * **Publication Caption:**
-  > **Figure 6. Administrative Firka groundwater resource assessment across Tiruppur District (CGWB 2024).** Spatial representation of groundwater stress across 33 revenue assessment units (Firkas) based on official Central Ground Water Board (CGWB) 2024 dynamic resource compilations. Tiruppur South exhibits severe overdraft ($112.4\%$ stage of extraction, Over-Exploited classification) with a net annual volumetric deficit of $370.20\text{ ham}$ ($3.702\text{ million m}^3$). Markers represent Firka geographic centroids.
+  > **Figure 6. Tiruppur South administrative groundwater assessment display.** The selected Firka is shown against the CGWB 2024 annual assessment baseline: extractable resource 2,985.5 ham, annual draft 3,355.7 ham, extraction stage 112.4%, and net balance minus 370.2 ham. These are administrative annual resource figures, not current water-table measurements. Map markers represent Firka centroids, not piezometer locations or aquifer boundaries; the panel states that live telemetry is unavailable and no authoritative Firka boundary polygons are present.
 * **Disclosed Limitations:**
   * Data represent administrative annual aggregates published for 2024; spatial markers represent Firka geographic centroids, not physical boreholes, piezometer wells, or continuous aquifer boundary surfaces.
 
@@ -152,7 +158,8 @@ To ensure scientific integrity and visual consistency, all figures should be cap
 ### Figure 7: Comparative Scenario Evaluation (Baseline vs. Alternative Policy Interventions)
 
 * **Page & Mode:** `/terrain-map-prototype` — Scenario Comparison Workflow.
-* **Camera Framing:** Viewport with Right-Hand Analysis Panel expanded to 420px width.
+* **Camera Framing:** Center `[77.3450, 11.0850]`, zoom `12.5`, pitch `0 degrees`, bearing `0 degrees`; 420px scenario panel open.
+* **Captured Image:** [fig-07-scenario-comparison.png](figures/fig-07-scenario-comparison.png); Chrome 158.0.8127.108, 1920 x 1440 CSS px, device scale 1; captured and visually inspected 2026-12-09.
 * **Active Layers & Controls:**
   * Click **⚖️ Compare Scenarios** button.
   * Select Domain: `🌊 Flood Model` or `💧 Groundwater`.
@@ -165,7 +172,7 @@ To ensure scientific integrity and visual consistency, all figures should be cap
   * Table Headers: `Metric`, `Baseline (0 mm/d)`, `Alternative (150 mm/d)`, `Delta (Δ)`, `Status`.
   * Credits: *Deterministic evaluation using lib/flood/engine.ts; Division-by-zero protected.*
 * **Publication Caption:**
-  > **Figure 7. Side-by-side scenario comparison interface evaluating monsoonal flood hazard shifts.** Side-by-side comparison evaluating dry-weather baseline conditions against a heavy rainfall scenario ($150\text{ mm/day}$). The interface displays absolute and relative changes across mean flood risk scores ($0.00 \to 0.43$, $\Delta = +0.43$), modelled runoff accumulation ($0.00\text{ m} \to 0.65\text{ m}$), and sector risk category distributions (3 sectors transitioning to High/Very High/Critical risk), accompanied by model-supported interpretation and provenance metadata.
+  > **Figure 7. Baseline versus heavy-rain scenario comparison.** The flood comparison shows BASELINE (0 mm/day) against HEAVY_RAIN (150 mm/day), including mean sector score from 0.00 to 0.43, displayed accumulation indicator from 0.00 to 1.45 m, river flow from 10 to 85 m^3/s, and the sector category distribution. The outputs are modelled screening comparisons using estimated static sector parameters; percentage deltas with zero baselines are marked N/A, and the provenance text disclaims a 2D hydraulic forecast or building-specific inundation.
 * **Disclosed Limitations:**
   * Percentage deltas for zero baselines are safely handled as "N/A (base 0)" to prevent false mathematical conclusions.
   * Evaluates supported model outputs only; does not combine disparate physical units into an unsubstantiated aggregate index.

@@ -3,7 +3,7 @@
 **Project:** Smart Tiruppur Environmental Digital Twin / NoyyalSense
 **Document Type:** Test & Verification Protocol
 **Target Audience:** QA Engineers, Geospatial Auditors, System Evaluators
-**Last Updated:** October 2026
+**Last Updated:** December 9, 2026
 **Execution Environment:** Windows x64, Node.js v20+, MapLibre GL JS v4.7.1
 
 ---
@@ -22,7 +22,7 @@ Static analysis, compilation, and production build checks were executed directly
 
 ## 2. Interactive UI Verification Protocol
 
-> **Audit Notice:** Per the research evaluation protocol, browser automation and automated visual testing were prohibited during this pass. All browser-based interactions are documented with step-by-step reproducibility instructions and marked with their verified operational status (`NOT RUN` for manual visual inspection).
+> **Audit Notice:** The Playwright figure capture for FIG-01 through FIG-07 is recorded below. The 27 individual `VAL-*` protocol cases remain `NOT RUN` unless separately executed and documented; figure screenshots do not count as completion of those cases.
 
 ```mermaid
 graph TD
@@ -50,19 +50,13 @@ The interactive test protocol defines exactly **27 unique test cases** across 6 
 | **Group 6** | Cross-Module Interaction & State Isolation | `VAL-RST-01` to `VAL-RST-03` | 3 | `NOT RUN` (0/3) |
 | **Total** | **Comprehensive Interactive Test Suite** | **27 Unique Test IDs** | **27** | **`NOT RUN` (0/27)** |
 
-### Phase 3A.7 Execution Record (2026-12-09)
+### Phase 3A.7 Figure Capture Record (2026-12-09)
 
-**Status: NOT RUN (0 PASS, 0 FAIL, 0 BLOCKED, 27 NOT RUN).** No application
-server was running during this phase. The existing `.next/BUILD_ID` was dated
-2026-12-08, before the Phase 3A.7 source changes, so it is not a valid build
-for exercising the current source. `next dev --help` exposes no isolated
-output-directory option; starting development mode would write the ignored
-`.next` generated-asset directory, which this phase was required to preserve.
-The matrix also includes authenticated data workflows, and no dedicated test
-database identity was verified. Therefore the stale production build and
-database-backed paths were not used to claim results. Chrome and Edge are
-installed, but no browser was launched without a current, safely isolated app
-server. All 27 cases below remain `NOT RUN`; no screenshots were captured.
+**FIG-01 through FIG-07: CAPTURED / VISUALLY INSPECTED.** Captures were made from the isolated production build corresponding to source commit `6ee79889c92e1d639dae562fc95f6372fd5c0a3a` plus the reviewed legend/status presentation change. Browser: Chrome 158.0.8127.108; viewport: 1920 x 1440 CSS pixels; device scale factor: 1. The existing guarded E2E runner verified the dedicated `smart-tiruppur-test` database and used its real database-backed regulator login. No authentication bypass was used. Screenshots are stored under `docs/research/figures/fig-01-*.png` through `fig-07-*.png`.
+
+The screenshots were individually inspected. The provenance legend now sits at the lower left, clear of the right-side analysis panels and bottom-right map attribution. The flood and groundwater panels show their scientific-provenance disclosures at this viewport. Desktop Chrome only was checked; no mobile validation is claimed.
+
+This capture sequence is not execution of the complete 27-case manual validation protocol. The separate `VAL-*` cases below remain `NOT RUN` unless run and recorded individually; the figure capture must not be treated as a 27/27 validation result.
 
 ---
 

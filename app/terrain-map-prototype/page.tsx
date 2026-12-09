@@ -2284,7 +2284,7 @@ export default function TerrainMapPrototypePage() {
               }
             });
 
-            setStatus("Map ready · Basemap, 3D Buildings, Noyyal River, 12 Facilities & 3 Stations loaded");
+            setStatus("Map ready · Basemap, building layer, Noyyal River, 12 Facilities & 3 Stations loaded");
           } catch (error) {
             console.error("Layer loading error:", error);
             if (active) {
@@ -5451,12 +5451,12 @@ export default function TerrainMapPrototypePage() {
           </div>
         )}
 
-        {/* Bottom-Right Interactive Legend Box */}
+        {/* Bottom-Left Interactive Legend Box keeps map attribution and right-side analysis panels clear. */}
         <div
           style={{
             position: "absolute",
-            bottom: "16px",
-            right: "16px",
+            bottom: "54px",
+            left: "16px",
             padding: "12px 15px",
             borderRadius: "12px",
             background: "rgba(255,255,255,0.96)",
