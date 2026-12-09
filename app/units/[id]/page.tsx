@@ -9,6 +9,8 @@ import StaleBanner from "@/components/StaleBanner";
 import DppEvidenceSummary from "@/components/DppEvidenceSummary";
 import { useAuth } from "@/components/AuthProvider";
 import QrCodeDisplay from "@/components/QrCodeDisplay";
+import UnitComplianceStatus from "@/components/UnitComplianceStatus";
+import UnitProfileSectionHeading from "@/components/UnitProfileSectionHeading";
 
 export default function UnitDetailPage() {
   const params = useParams<{ id: string }>();
@@ -67,9 +69,6 @@ export default function UnitDetailPage() {
     });
   }, [unitId]);
 
-  const isCompliant =
-    unit?.compliance_status?.toLowerCase().includes("compliant") ?? true;
-
   return (
     <div className="workspace-page">
       {/* 1. WORKSPACE HEADER WITH BREADCRUMB & FACILITY STATUS */}
@@ -97,30 +96,10 @@ export default function UnitDetailPage() {
             >
               {unitId}
             </span>
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                fontSize: "11.5px",
-                fontWeight: 700,
-                padding: "3px 10px",
-                borderRadius: "999px",
-                background: isCompliant ? "rgba(16, 185, 129, 0.12)" : "rgba(245, 158, 11, 0.12)",
-                color: isCompliant ? "#059669" : "#d97706",
-                border: isCompliant ? "1px solid rgba(16, 185, 129, 0.3)" : "1px solid rgba(245, 158, 11, 0.3)",
-              }}
-            >
-              <span
-                style={{
-                  width: "6px",
-                  height: "6px",
-                  borderRadius: "50%",
-                  background: isCompliant ? "#10b981" : "#f59e0b",
-                }}
-              />
-              {unit?.compliance_status || (isCompliant ? "Compliant" : "Under Review")}
-            </span>
+            <UnitComplianceStatus
+              status={unit?.compliance_status}
+              loading={!unit && !unitMeta.error}
+            />
           </div>
 
           <h1 style={{ fontSize: "28px", margin: "4px 0 6px", color: "var(--ink)" }}>
@@ -174,14 +153,7 @@ export default function UnitDetailPage() {
       {/* 2. FACILITY OPERATIONAL METRICS */}
       {unit && (
         <section className="card" style={{ marginBottom: "28px", padding: "24px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
-            <h3 style={{ fontSize: "16px", fontWeight: 700, margin: 0 }}>
-              Operational Telemetry & Environmental Circularity
-            </h3>
-            <span className="small muted">
-              {unitMeta.stale ? "Offline Catalog Preview" : "Live Sensor Telemetry"}
-            </span>
-          </div>
+          <UnitProfileSectionHeading stale={unitMeta.stale} />
 
           <div
             className="grid"
@@ -203,9 +175,7 @@ export default function UnitDetailPage() {
               <p className="small muted" style={{ margin: 0, fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.5px" }}>
                 Compliance Rating
               </p>
-              <strong style={{ fontSize: "16px", marginTop: "4px", display: "block", color: isCompliant ? "#059669" : "#d97706" }}>
-                {unit.compliance_status ?? "Compliant"}
-              </strong>
+              <UnitComplianceStatus status={unit.compliance_status} variant="rating" />
             </div>
 
             <div style={{ background: "var(--paper)", padding: "14px 16px", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
