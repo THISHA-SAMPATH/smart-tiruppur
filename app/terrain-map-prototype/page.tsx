@@ -2473,8 +2473,8 @@ export default function TerrainMapPrototypePage() {
       if (selectedEntity && selectedEntity.category === "industrial") {
         traceFacility(selectedEntity.id);
       } else {
-        // Start tracing with central representative unit_004
-        selectAndTrace("unit_004");
+        // Start tracing with central representative sim_unit_004
+        selectAndTrace("sim_unit_004");
       }
     }
   }
@@ -5420,7 +5420,7 @@ export default function TerrainMapPrototypePage() {
 
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
               <button
-                onClick={() => selectAndTrace("unit_004")}
+                onClick={() => selectAndTrace("sim_unit_004")}
                 style={{
                   ...buttonStyle,
                   fontSize: "11px",
@@ -5434,7 +5434,7 @@ export default function TerrainMapPrototypePage() {
                 ➔ Test Unit 004 (Kasipalayam · 26m to river)
               </button>
               <button
-                onClick={() => selectAndTrace("unit_009")}
+                onClick={() => selectAndTrace("sim_unit_009")}
                 style={{
                   ...buttonStyle,
                   fontSize: "11px",
