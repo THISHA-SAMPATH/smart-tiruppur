@@ -4,6 +4,7 @@ import React, { useState, useMemo } from "react";
 import type { GroundwaterAssessment, GroundwaterZone, GroundwaterRisk } from "@/lib/types";
 import {
   CGWB_TIRUPPUR_FIRKAS,
+  calculateGroundwaterDataCompleteness,
   getGroundwaterRiskColors,
   computeGroundwaterRiskCategory,
 } from "@/lib/groundwater/firka-registry";
@@ -14,7 +15,6 @@ import {
   AlertTriangle,
   ShieldCheck,
   Calendar,
-  Radio,
   Sliders,
   RotateCcw,
   Search,
@@ -70,6 +70,22 @@ export default function GroundwaterPanel({
 
   const baseline = assessment?.cgwb_baseline || activeFirkaMeta.baseline;
   const simulation = assessment?.simulation;
+  const fallbackEntriesPresent = activeFirkaMeta.observations.filter((value) => value !== null).length;
+  const dataCompleteness = simulation?.data_completeness ??
+    (simulation
+      ? calculateGroundwaterDataCompleteness(
+          simulation.valid_observations,
+          simulation.total_observations,
+        )
+      : calculateGroundwaterDataCompleteness(
+          fallbackEntriesPresent,
+          activeFirkaMeta.observations.length,
+        ));
+  const calibratedConfidence =
+    assessment?.canonicalProvenance?.uncertainty.available === true &&
+    typeof assessment.canonicalProvenance.uncertainty.confidence === "number"
+      ? assessment.canonicalProvenance.uncertainty.confidence
+      : null;
   const baselineRisk: GroundwaterRisk = baseline.category;
   const simulatedRisk: GroundwaterRisk =
     simulation?.risk ??
@@ -505,19 +521,19 @@ export default function GroundwaterPanel({
                 <strong>CGWB {assessment?.assessment_year || 2024}</strong>
               </div>
               <div className="groundwater-summary-item">
-                <span>Valid Observatories</span>
+                <span>Registry values present</span>
                 <strong>
-                  {simulation?.valid_observations ?? activeFirkaMeta.observations.filter((o) => o !== null).length} /{" "}
-                  {simulation?.total_observations ?? activeFirkaMeta.observations.length} Active Wells
+                  {simulation?.valid_observations ?? fallbackEntriesPresent} /{" "}
+                  {simulation?.total_observations ?? activeFirkaMeta.observations.length} entries
                 </strong>
               </div>
               <div className="groundwater-summary-item">
-                <span>Model Confidence</span>
-                <strong>
-                  {simulation
-                    ? `${(simulation.confidence * 100).toFixed(1)}%`
-                    : `${((activeFirkaMeta.observations.filter((o) => o !== null).length / (activeFirkaMeta.observations.length || 1)) * 100).toFixed(0)}%`}
-                </strong>
+                <span>Data Completeness</span>
+                <strong>{dataCompleteness === null ? "Unavailable" : `${Math.round(dataCompleteness * 100)}%`}</strong>
+              </div>
+              <div className="groundwater-summary-item">
+                <span>Calibrated Model Confidence</span>
+                <strong>{calibratedConfidence === null ? "Not established" : `${(calibratedConfidence * 100).toFixed(1)}%`}</strong>
               </div>
               <div className="groundwater-summary-item">
                 <span>GEC-2015 Category</span>
@@ -736,21 +752,21 @@ export default function GroundwaterPanel({
               </div>
             </div>
 
-            {/* Piezometer Monitoring Network */}
+            {/* Registry reference values, not station-verified telemetry */}
             <div className="groundwater-card" style={{ padding: "22px 24px" }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <Radio size={18} color="var(--teal)" />
+                  <FileText size={18} color="var(--indigo)" />
                   <h4 style={{ margin: 0, fontSize: "16px", fontWeight: 700 }}>
-                    Piezometer Observatories ({activeFirkaMeta.num_piezometers} Wells)
+                    Groundwater Registry Reference Values
                   </h4>
                 </div>
                 <span className="badge badge-normal" style={{ fontSize: "11px" }}>
-                  CGWB Hydrograph Network
+                  Historical / reference entries
                 </span>
               </div>
               <p className="muted small" style={{ margin: "0 0 16px 0", fontSize: "12.5px" }}>
-                Depth to water-table levels recorded across local observation piezometer wells (meters below ground level · m bgl).
+                Values are shown as stored in the local FIRKA registry. The source of individual entries is not established; per-reading station identities and timestamps are unavailable. These are not timestamped, station-verified live observations. Non-null values are reference entries only (m bgl).
               </p>
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: "10px" }}>
@@ -768,13 +784,13 @@ export default function GroundwaterPanel({
                     }}
                   >
                     <span style={{ fontSize: "10.5px", fontWeight: 600, color: "var(--ink-soft)", textTransform: "uppercase" }}>
-                      Station #{idx + 1}
+                      Registry entry #{idx + 1}
                     </span>
                     <strong style={{ fontSize: "15px", color: obs !== null ? "var(--ink)" : "#e11d48" }}>
-                      {obs !== null ? `${obs.toFixed(1)} m bgl` : "Offline"}
+                      {obs !== null ? `${obs.toFixed(1)} m bgl` : "No value"}
                     </strong>
                     <span style={{ fontSize: "11px", color: obs !== null ? "#16a34a" : "#e11d48" }}>
-                      {obs !== null ? "Telemetry Valid" : "Null Observation"}
+                      {obs !== null ? "Reference value · origin/time unverified" : "No value in registry"}
                     </span>
                   </div>
                 ))}

@@ -21,6 +21,7 @@ import {
 import type { ServerServiceResult } from "./ledger-proxy";
 import { buildCanonicalProvenance } from "./provenance/adapters";
 import type { CanonicalProvenance } from "./provenance/types";
+import { calculateGroundwaterDataCompleteness } from "./groundwater/firka-registry";
 
 export const GROUNDWATER_ALLOWED_ROLES = [
   "ADMIN",
@@ -295,6 +296,10 @@ function validateGroundwaterSimulation(raw: unknown): GroundwaterSimulation | nu
     resource_ham,
     estimated_stage_percent,
     confidence,
+    data_completeness: calculateGroundwaterDataCompleteness(
+      valid_observations,
+      total_observations,
+    ),
     risk: risk as GroundwaterRisk,
     observations,
     valid_observations,

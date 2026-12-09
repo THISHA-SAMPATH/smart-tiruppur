@@ -5,6 +5,7 @@ import type {
   CgwbBaseline,
   GroundwaterSimulation,
 } from "@/lib/types";
+import { buildCanonicalProvenance } from "../provenance/adapters";
 
 export interface FirkaMetadata {
   zone_id: string;
@@ -643,14 +644,15 @@ export function getFallbackGroundwaterAssessment(
 
   const validObs = firka.observations.filter((o) => o !== null).length;
   const totalObs = firka.observations.length;
-  const confidence = Number((validObs / (totalObs || 1)).toFixed(2));
+  const dataCompleteness = calculateGroundwaterDataCompleteness(validObs, totalObs);
 
   const simulation: GroundwaterSimulation = {
     status: "assessed",
     estimated_extraction_ham: estimatedExtraction,
     resource_ham: firka.baseline.annual_extractable_resource_ham,
     estimated_stage_percent: estimatedStage,
-    confidence: confidence,
+    confidence: null,
+    data_completeness: dataCompleteness,
     risk: simulatedRisk,
     observations: firka.observations,
     valid_observations: validObs,
@@ -664,5 +666,56 @@ export function getFallbackGroundwaterAssessment(
     num_piezometers: firka.num_piezometers,
     cgwb_baseline: firka.baseline,
     simulation,
+    provenance: {
+      source: "local_cgwb_baseline",
+      has_live_observation_timestamps: false,
+      has_station_provenance: false,
+      limitation:
+        "Local FIRKA registry reference values are shown as stored. The source of individual observation entries is not established; they have no per-reading station identifiers or timestamps and are not a live telemetry feed.",
+    },
+    canonicalProvenance: buildCanonicalProvenance({
+      outputProvenance: "MODELLED",
+      inputProvenance: "UNAVAILABLE",
+      measurementAvailability: "UNAVAILABLE",
+      sources: [
+        {
+          name: "Local FIRKA reference registry",
+          hasTelemetryReadings: false,
+          caveats: [
+            "The registry associates baseline fields with the CGWB 2024 assessment cycle; the origin of individual observation entries is not established.",
+            "Per-reading station identifiers and timestamps are unavailable.",
+          ],
+        },
+      ],
+      methodology: {
+        name: "Local FIRKA baseline extraction scenario",
+        isValidatedAgainstObservations: null,
+        assumptions: ["Applies the selected extraction multiplier to registry baseline values."],
+        limitations: ["Individual registry observation entries are not independently station- or time-verified."],
+      },
+      uncertainty: {
+        supported: false,
+        basis: "UNAVAILABLE",
+        note: "Calibrated model confidence and measurement verification are not established.",
+      },
+      timestamp: null,
+    }),
   };
+}
+
+/** Completeness ratio = valid non-null entries / total entries; null for empty or invalid counts. */
+export function calculateGroundwaterDataCompleteness(
+  validEntries: number,
+  totalEntries: number,
+): number | null {
+  if (
+    !Number.isInteger(validEntries) ||
+    !Number.isInteger(totalEntries) ||
+    validEntries < 0 ||
+    totalEntries <= 0 ||
+    validEntries > totalEntries
+  ) {
+    return null;
+  }
+  return validEntries / totalEntries;
 }

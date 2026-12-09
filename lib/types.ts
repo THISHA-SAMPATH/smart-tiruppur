@@ -208,7 +208,10 @@ export interface GroundwaterSimulation {
   estimated_extraction_ham: number;
   resource_ham: number;
   estimated_stage_percent: number;
-  confidence: number;
+  /** Upstream calibrated confidence, when supplied. Not populated from completeness ratios. */
+  confidence: number | null;
+  /** Valid observation entries divided by total entries; this is completeness, not confidence. */
+  data_completeness?: number | null;
   risk: GroundwaterRisk;
   observations: Array<number | null>;
   valid_observations: number;
