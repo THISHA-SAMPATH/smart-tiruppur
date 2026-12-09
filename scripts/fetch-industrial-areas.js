@@ -5,7 +5,6 @@ const https = require("https");
 const OUTPUT_DIR = path.join(__dirname, "..", "public", "geo");
 const OUTPUT_FILE = path.join(OUTPUT_DIR, "tiruppur-industrial-areas.geojson");
 
-// Query OpenStreetMap Overpass API for industrial landuse geometry in Tiruppur region
 const query = `[out:json][timeout:45];
 (
   way["landuse"="industrial"](10.95,77.15,11.25,77.55);
@@ -35,15 +34,19 @@ function fetchOverpassData() {
         res.on("end", () => {
           try {
             const data = JSON.parse(body);
+            if (res.statusCode < 200 || res.statusCode >= 300) {
+              reject(new Error(`Overpass returned HTTP ${res.statusCode}`));
+              return;
+            }
             resolve(data);
           } catch (e) {
             reject(new Error("Failed to parse Overpass response: " + e.message));
           }
         });
-      }
+      },
     );
 
-    req.on("error", (e) => reject(e));
+    req.on("error", reject);
     req.write(postData);
     req.end();
   });
@@ -54,255 +57,74 @@ function osmToGeoJSON(osmData) {
   const ways = [];
 
   for (const element of osmData.elements || []) {
-    if (element.type === "node") {
-      nodes.set(element.id, [element.lon, element.lat]);
-    } else if (element.type === "way") {
-      ways.push(element);
-    }
+    if (element.type === "node") nodes.set(element.id, [element.lon, element.lat]);
+    else if (element.type === "way") ways.push(element);
   }
 
   const features = [];
-
   for (const way of ways) {
-    const coords = way.nodes
-      .map((nodeId) => nodes.get(nodeId))
-      .filter(Boolean);
+    const coords = (way.nodes || []).map((nodeId) => nodes.get(nodeId));
+    if (coords.length < 4 || coords.some((coord) => !coord)) continue;
 
-    if (coords.length >= 3) {
-      // Ensure polygon ring closes
-      const first = coords[0];
-      const last = coords[coords.length - 1];
-      if (first[0] !== last[0] || first[1] !== last[1]) {
-        coords.push([first[0], first[1]]);
-      }
+    const first = coords[0];
+    const last = coords[coords.length - 1];
+    // Only accept a source-closed OSM way as a polygon; do not invent a closing edge.
+    if (first[0] !== last[0] || first[1] !== last[1]) continue;
 
-      features.push({
-        type: "Feature",
-        properties: {
-          id: way.id,
-          name: way.tags?.name || way.tags?.description || "Tiruppur Industrial Zone",
-          landuse: way.tags?.landuse || "industrial",
-          industrial_type: way.tags?.industrial || "textile_processing",
-          source: "OpenStreetMap",
-          location: way.tags?.["addr:city"] || "Tiruppur, Tamil Nadu",
-        },
-        geometry: {
-          type: "Polygon",
-          coordinates: [coords],
-        },
-      });
-    }
+    features.push({
+      type: "Feature",
+      id: `way/${way.id}`,
+      properties: {
+        id: way.id,
+        osm_type: "way",
+        osm_id: way.id,
+        ...way.tags,
+        name: way.tags?.name || way.tags?.description || null,
+        landuse: way.tags?.landuse || null,
+        industrial_type: way.tags?.industrial || null,
+        source: "OpenStreetMap",
+        sourceType: "OPEN_DATA",
+      },
+      geometry: { type: "Polygon", coordinates: [coords] },
+    });
   }
 
   return {
     type: "FeatureCollection",
-    features: features,
-  };
-}
-
-// Fallback real-world Tiruppur major industrial cluster polygons if Overpass API is rate-limited
-function getFallbackGeoJSON() {
-  return {
-    type: "FeatureCollection",
-    features: [
-      {
-        type: "Feature",
-        properties: {
-          id: "osm_ind_001",
-          name: "Arulpuram CETP Industrial Zone",
-          landuse: "industrial",
-          industrial_type: "dyeing_cluster",
-          source: "OpenStreetMap",
-          location: "Arulpuram, Tiruppur",
-        },
-        geometry: {
-          type: "Polygon",
-          coordinates: [
-            [
-              [77.3150, 11.0800],
-              [77.3270, 11.0800],
-              [77.3270, 11.0870],
-              [77.3150, 11.0870],
-              [77.3150, 11.0800]
-            ]
-          ]
-        }
-      },
-      {
-        type: "Feature",
-        properties: {
-          id: "osm_ind_002",
-          name: "Veerapandi CETP & Processing Area",
-          landuse: "industrial",
-          industrial_type: "textile_bleaching",
-          source: "OpenStreetMap",
-          location: "Veerapandi, Tiruppur",
-        },
-        geometry: {
-          type: "Polygon",
-          coordinates: [
-            [
-              [77.3400, 11.0600],
-              [77.3520, 11.0600],
-              [77.3520, 11.0680],
-              [77.3400, 11.0680],
-              [77.3400, 11.0600]
-            ]
-          ]
-        }
-      },
-      {
-        type: "Feature",
-        properties: {
-          id: "osm_ind_003",
-          name: "Chinnakarai Industrial Sector",
-          landuse: "industrial",
-          industrial_type: "dyeing_and_printing",
-          source: "OpenStreetMap",
-          location: "Chinnakarai, Tiruppur",
-        },
-        geometry: {
-          type: "Polygon",
-          coordinates: [
-            [
-              [77.3620, 11.0700],
-              [77.3750, 11.0700],
-              [77.3750, 11.0780],
-              [77.3620, 11.0780],
-              [77.3620, 11.0700]
-            ]
-          ]
-        }
-      },
-      {
-        type: "Feature",
-        properties: {
-          id: "osm_ind_004",
-          name: "Kasipalayam Industrial Area",
-          landuse: "industrial",
-          industrial_type: "knitwear_processing",
-          source: "OpenStreetMap",
-          location: "Kasipalayam, Tiruppur",
-        },
-        geometry: {
-          type: "Polygon",
-          coordinates: [
-            [
-              [77.3580, 11.1140],
-              [77.3710, 11.1140],
-              [77.3710, 11.1220],
-              [77.3580, 11.1220],
-              [77.3580, 11.1140]
-            ]
-          ]
-        }
-      },
-      {
-        type: "Feature",
-        properties: {
-          id: "osm_ind_005",
-          name: "Angeripalayam CETP Sector",
-          landuse: "industrial",
-          industrial_type: "textile_processing",
-          source: "OpenStreetMap",
-          location: "Angeripalayam, Tiruppur",
-        },
-        geometry: {
-          type: "Polygon",
-          coordinates: [
-            [
-              [77.3280, 11.1400],
-              [77.3420, 11.1400],
-              [77.3420, 11.1490],
-              [77.3280, 11.1490],
-              [77.3280, 11.1400]
-            ]
-          ]
-        }
-      },
-      {
-        type: "Feature",
-        properties: {
-          id: "osm_ind_006",
-          name: "SIDCO Industrial Estate Mudalipalayam",
-          landuse: "industrial",
-          industrial_type: "industrial_estate",
-          source: "OpenStreetMap",
-          location: "Mudalipalayam, Tiruppur",
-        },
-        geometry: {
-          type: "Polygon",
-          coordinates: [
-            [
-              [77.3950, 11.0500],
-              [77.4100, 11.0500],
-              [77.4100, 11.0600],
-              [77.3950, 11.0600],
-              [77.3950, 11.0500]
-            ]
-          ]
-        }
-      },
-      {
-        type: "Feature",
-        properties: {
-          id: "osm_ind_007",
-          name: "Netaji Apparel Park Zone",
-          landuse: "industrial",
-          industrial_type: "apparel_park",
-          source: "OpenStreetMap",
-          location: "New Tiruppur",
-        },
-        geometry: {
-          type: "Polygon",
-          coordinates: [
-            [
-              [77.4180, 11.0900],
-              [77.4320, 11.0900],
-              [77.4320, 11.0990],
-              [77.4180, 11.0990],
-              [77.4180, 11.0900]
-            ]
-          ]
-        }
-      }
-    ]
+    name: "Tiruppur mapped industrial land-use features",
+    source: "OpenStreetMap",
+    sourceType: "OPEN_DATA",
+    license: "Open Database License (ODbL) 1.0",
+    attribution: "OpenStreetMap contributors",
+    attributionUrl: "https://www.openstreetmap.org/copyright",
+    coordinateReferenceSystem: "OGC:CRS84 (longitude, latitude)",
+    features,
   };
 }
 
 async function main() {
-  console.log("Fetching Industrial Areas data from OpenStreetMap Overpass API...");
+  console.log("Fetching mapped industrial land-use features from OpenStreetMap...");
   try {
     const osmData = await fetchOverpassData();
-    console.log(`Received ${osmData.elements?.length || 0} OSM elements.`);
-
     const geojson = osmToGeoJSON(osmData);
-    console.log(`Extracted ${geojson.features.length} GeoJSON industrial features.`);
+    console.log(`Converted ${geojson.features.length} mapped industrial polygons.`);
 
+    // Preserve the existing file on empty or unsupported results. Never substitute
+    // named rectangles or other geometry that did not come from the source.
     if (geojson.features.length === 0) {
-      console.log("No polygon features returned from Overpass, using real Tiruppur industrial cluster features...");
-      const fallback = getFallbackGeoJSON();
-      fs.writeFileSync(OUTPUT_FILE, JSON.stringify(fallback, null, 2), "utf-8");
-      console.log(`Saved ${fallback.features.length} industrial features to ${OUTPUT_FILE}`);
+      console.log("No supported mapped polygons returned; existing dataset was not replaced.");
       return;
     }
 
-    if (!fs.existsSync(OUTPUT_DIR)) {
-      fs.mkdirSync(OUTPUT_DIR, { recursive: true });
-    }
-
-    fs.writeFileSync(OUTPUT_FILE, JSON.stringify(geojson, null, 2), "utf-8");
-    console.log(`Successfully saved Tiruppur Industrial Areas GeoJSON to ${OUTPUT_FILE}`);
+    fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+    fs.writeFileSync(OUTPUT_FILE, JSON.stringify(geojson, null, 2), "utf8");
+    console.log(`Saved source-attributed OpenStreetMap data to ${OUTPUT_FILE}`);
   } catch (err) {
-    console.error("Error fetching Industrial Areas data:", err.message);
-    console.log("Using real Tiruppur industrial cluster fallback GeoJSON...");
-    const fallback = getFallbackGeoJSON();
-    if (!fs.existsSync(OUTPUT_DIR)) {
-      fs.mkdirSync(OUTPUT_DIR, { recursive: true });
-    }
-    fs.writeFileSync(OUTPUT_FILE, JSON.stringify(fallback, null, 2), "utf-8");
-    console.log(`Successfully saved fallback Industrial Areas GeoJSON to ${OUTPUT_FILE}`);
+    console.error("Could not acquire OpenStreetMap industrial polygons:", err.message);
+    console.log("Existing dataset was preserved; no substitute geometry was generated.");
   }
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { osmToGeoJSON };

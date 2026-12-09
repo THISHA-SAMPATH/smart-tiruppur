@@ -248,7 +248,7 @@ export default function TiruppurMap() {
                 display: "inline-block",
               }}
             />
-            Industrial Areas
+            Industrial Areas — simulated demo polygons (not authoritative)
           </label>
 
           <label
