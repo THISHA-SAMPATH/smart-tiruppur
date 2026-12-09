@@ -49,7 +49,7 @@ Inspected directly from GeoTIFF IFD tags and ESA XML metadata:
 - **Coverage Verification:** Completely covers:
   - The full `140 × 140` unit (`40 km × 40 km`) Three.js terrain canvas (`10.9283°..11.2887° N`, `77.1575°..77.5247° E`)
   - Default `createProceduralTerrainGrid` bounds (`11.00°..11.22° N`, `77.20°..77.55° E`)
-  - Existing Tiruppur roads (`public/geo/tiruppur-roads.geojson`), buildings (`public/geo/tiruppur-buildings.geojson`), urban extents, industrial areas, and TNPCB Noyyal monitoring stations
+  - OSM urban roads (`public/geo/tiruppur-urban-roads.geojson`), buildings, urban extents, industrial areas, and TNPCB Noyyal monitoring stations. The regional TNGIS road export is retained separately at `data/restricted/tiruppur-roads.tngis.geojson` and is not a public static asset because redistribution permission is undocumented.
 - **Derived Artifact:** `data/dem/derived/tiruppur-copernicus-glo30-grid.json`
   - **Dimensions:** `width = 565`, `height = 457` (`258,205` grid samples)
   - **Sample Spacing:** `3 arc-seconds` (`3/3600° ≈ 0.000833333°`, `~92.5 m` N–S × `~90.77 m` E–W), sampled 1-to-3 directly on exact `RasterPixelIsPoint` pixel centers (`sourceType: "REAL"`)

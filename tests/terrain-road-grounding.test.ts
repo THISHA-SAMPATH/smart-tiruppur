@@ -29,7 +29,7 @@ import {
 
 const ROOT_DIR = process.cwd();
 const OSM_ROADS_PATH = path.join(ROOT_DIR, "public", "geo", "tiruppur-urban-roads.geojson");
-const TNGIS_ROADS_PATH = path.join(ROOT_DIR, "public", "geo", "tiruppur-roads.geojson");
+const TNGIS_ROADS_PATH = path.join(ROOT_DIR, "data", "restricted", "tiruppur-roads.tngis.geojson");
 const DEM_GRID_PATH = path.join(
   ROOT_DIR,
   "data",

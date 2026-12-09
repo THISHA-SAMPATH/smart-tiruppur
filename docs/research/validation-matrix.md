@@ -50,6 +50,20 @@ The interactive test protocol defines exactly **27 unique test cases** across 6 
 | **Group 6** | Cross-Module Interaction & State Isolation | `VAL-RST-01` to `VAL-RST-03` | 3 | `NOT RUN` (0/3) |
 | **Total** | **Comprehensive Interactive Test Suite** | **27 Unique Test IDs** | **27** | **`NOT RUN` (0/27)** |
 
+### Phase 3A.7 Execution Record (2026-12-09)
+
+**Status: NOT RUN (0 PASS, 0 FAIL, 0 BLOCKED, 27 NOT RUN).** No application
+server was running during this phase. The existing `.next/BUILD_ID` was dated
+2026-12-08, before the Phase 3A.7 source changes, so it is not a valid build
+for exercising the current source. `next dev --help` exposes no isolated
+output-directory option; starting development mode would write the ignored
+`.next` generated-asset directory, which this phase was required to preserve.
+The matrix also includes authenticated data workflows, and no dedicated test
+database identity was verified. Therefore the stale production build and
+database-backed paths were not used to claim results. Chrome and Edge are
+installed, but no browser was launched without a current, safely isolated app
+server. All 27 cases below remain `NOT RUN`; no screenshots were captured.
+
 ---
 
 ### Group 1: Base Mapping, Camera, and Entity Layers

@@ -72,8 +72,8 @@ export default function DataModelProvenancePanel({
       type: "OPEN_DATA",
       inputBasis: "OPEN_DATA_GEOMETRY",
       measurementAvailability: "METADATA_ONLY",
-      source: "TNGIS regional highway & OSM urban road GeoJSONs.",
-      limitation: "GIS geometry only; carriageway display widths are visual estimates.",
+      source: "OSM urban road GeoJSON; regional TNGIS road extract is served only for explicitly authorized local development.",
+      limitation: "The regional extract's public redistribution permission is undocumented and it is omitted from public deployments; GIS geometry only, with visualized carriageway widths not surveyed.",
     },
     {
       component: "Buildings",

@@ -129,7 +129,7 @@ export default function DigitalTwinLegend({
               {showRoads && (
                 <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                   <span style={{ width: "14px", height: "2px", background: "#cbd5e1" }} />
-                  <span>Roads (TNGIS / OSM Mapped)</span>
+                  <span>Roads (OSM; TNGIS local-only)</span>
                 </div>
               )}
               {showRiver && (

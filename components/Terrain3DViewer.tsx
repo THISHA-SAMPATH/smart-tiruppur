@@ -323,7 +323,7 @@ export default function Terrain3DViewer({
 
     Promise.all([
       loadCachedGeoJson<any>("/geo/noyyal-river.geojson"),
-      loadCachedGeoJson<any>("/geo/tiruppur-roads.geojson"),
+      loadCachedGeoJson<any>("/api/local-data/tngis-roads"),
       loadCachedGeoJson<any>("/geo/tiruppur-urban-roads.geojson"),
       loadCachedGeoJson<any>("/geo/tiruppur-buildings.geojson"),
       loadCachedGeoJson<any>("/geo/tiruppur-urban-buildings.geojson"),

@@ -27,6 +27,7 @@ const OFFLINE_SUITES = [
   "tests/terrain-resolution.test.ts",
   "tests/renderer-lifecycle.test.ts",
   "tests/roads-batching.test.ts",
+  "tests/tngis-roads-publication.test.ts",
   "tests/terrain-road-grounding.test.ts",
   "tests/overlays-draping.test.ts",
   "tests/hydrology-clipping.test.ts",

@@ -290,7 +290,7 @@ test("5. GeoJSON module cache avoids refetching across TABLE -> 3D remounts and 
   clearGeoJsonCacheForTest();
   const staticPaths = [
     "/geo/noyyal-river.geojson",
-    "/geo/tiruppur-roads.geojson",
+    "/api/local-data/tngis-roads",
     "/geo/tiruppur-urban-roads.geojson",
     "/geo/tiruppur-buildings.geojson",
     "/geo/tiruppur-urban-buildings.geojson",

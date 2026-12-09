@@ -54,6 +54,12 @@ Key properties:
 - **Configurable exaggeration:** Callers may pass an explicit `verticalExaggeration` argument or configure the active session scale via `setVerticalExaggeration(factor)` (`factor = 1` gives strict `1:1` metric relief).
 - **Consistent ASL reporting:** `sampleRealElevationMeters(lat, lon)` inverts the active scaled world `Y` through `worldYToElevationMeters`, ensuring inspector readouts match `TerrainGrid` / procedural meters ASL.
 
-## 4. Synthetic Fallback & Current Scope Note
+## 4. Active Terrain Source, Bounds & Fallback
 
-Until Phase 3A.2B integrates quantized Copernicus GLO-30 / SRTM 30 m DEM tiles into `TerrainGrid` (`sourceType: "REAL"`), `/terrain` uses the synthetic basin mathematical surface in `sampleProceduralElevationMeters` (`sourceType: "PROCEDURAL_FALLBACK"`).
+The default `/terrain` path requests the validated grid through `/api/terrain/dem` (`loadRealTiruppurTerrainGrid()` in `lib/digital-twin/dem-grid.ts`). The packaged runtime grid is derived from Copernicus DEM GLO-30 at 3-arc-second spacing (approximately 90.8 m east-west by 92.5 m north-south near Tiruppur). The native source is a Digital Surface Model: it may include buildings and canopy and is not a bare-earth DTM, a photogrammetric mesh, or a surveyed elevation surface. Mesh interpolation uses this grid and does not create additional source detail.
+
+The `140 × 140` world-unit terrain canvas spans `x,z = -70..+70`, or approximately `40 km × 40 km` at the configured horizontal scale. Its inverse-projected geographic bounds are approximately west `77.1575° E`, south `10.9283° N`, east `77.5247° E`, and north `11.2887° N`. The local tangent-plane projection is centered at `11.1085° N, 77.3411° E`; the horizontal axes and conversion equations are specified above.
+
+The DEM uses EGM2008 orthometric heights in metres above sea level. World `Y` is referenced to `288 m ASL` and scaled by `WORLD_SCALE × verticalExaggeration`; the default vertical exaggeration is `10` (`lib/geo/projection.ts`). This exaggerates relief and should not be interpreted as an unscaled physical cross-section. The terrain source inspector reports the active DSM and its limitations.
+
+The synthetic mathematical surface from `sampleProceduralElevationMeters()` is used when `terrainSourceMode` explicitly selects `PROCEDURAL_FALLBACK`, or when the real grid cannot be loaded and the renderer's documented fallback path is reached. It is labelled simulated and is never substituted into a real grid's NoData or out-of-bounds samples. The fallback is not the default terrain source.

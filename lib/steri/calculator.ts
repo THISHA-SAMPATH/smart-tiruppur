@@ -135,7 +135,7 @@ function calculateOverview(
     const openDataMetadataSources = [
       "public/geo/tnpcb-noyyal-stations.json (station coordinates & metadata only; zero measured readings)",
       "public/geo/tiruppur-buildings*.geojson (partial OpenStreetMap mapped building footprint extracts; non-survey geometry)",
-      "public/geo/tiruppur-roads.geojson (OSM/TNGIS road geometry metadata)",
+      "data/restricted/tiruppur-roads.tngis.geojson (regional TNGIS road geometry; omitted from public deployments unless locally authorized)",
     ];
 
     const unitInputProvenance: CanonicalInputProvenance =
