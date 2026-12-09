@@ -1,4 +1,5 @@
 ﻿import assert from "node:assert/strict";
+import fs from "node:fs";
 import Module from "node:module";
 import path from "node:path";
 import test, { before } from "node:test";
@@ -10,6 +11,7 @@ let getFallbackGroundwaterAssessment: typeof import("../lib/groundwater/firka-re
 let calculateGroundwaterDataCompleteness: typeof import("../lib/groundwater/firka-registry").calculateGroundwaterDataCompleteness;
 let validateGroundwaterAssessment: typeof import("../lib/groundwater-proxy").validateGroundwaterAssessment;
 let GroundwaterPanel: typeof import("../components/GroundwaterPanel").default;
+let GroundwaterRegistrySamples: typeof import("../components/digital-twin/GroundwaterRegistrySamples").default;
 let AlertFeed: typeof import("../components/AlertFeed").default;
 let adaptHariEvent: typeof import("../lib/adapter").adaptHariEvent;
 
@@ -37,6 +39,7 @@ before(async () => {
   } = await import("../lib/groundwater/firka-registry"));
   ({ validateGroundwaterAssessment } = await import("../lib/groundwater-proxy"));
   GroundwaterPanel = (await import("../components/GroundwaterPanel")).default;
+  GroundwaterRegistrySamples = (await import("../components/digital-twin/GroundwaterRegistrySamples")).default;
   AlertFeed = (await import("../components/AlertFeed")).default;
   ({ adaptHariEvent } = await import("../lib/adapter"));
 });
@@ -54,6 +57,26 @@ function renderPanel(assessment: GroundwaterAssessment | null): string {
     }),
   );
 }
+
+test("terrain prototype renders registry values without fabricated historical CGWB or well identity claims", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(GroundwaterRegistrySamples, { entries: [14.2, null, 16.0] }),
+  );
+
+  assert.match(html, /Registry sample values \(m; individual provenance unverified\)/);
+  assert.match(html, /Registry entry #1: 14\.2 m/);
+  assert.match(html, /Registry entry #2: Unavailable/);
+  assert.match(html, /source, date, and well or station identity[\s\S]*not been established/i);
+  assert.match(html, /not verified historical CGWB observations or timestamped live readings/i);
+  assert.equal(/Historical Water-Level Index Sample Observations|Well #\d+|Network Wells in Firka/.test(html), false);
+
+  const prototypeSource = fs.readFileSync(
+    path.resolve(process.cwd(), "app/terrain-map-prototype/page.tsx"),
+    "utf8",
+  );
+  assert.match(prototypeSource, /<GroundwaterRegistrySamples entries=\{observations\} \/>/);
+  assert.equal(/Historical Water-Level Index Sample Observations|Well #\{idx \+ 1\}|Piezometer values represent historical CGWB/i.test(prototypeSource), false);
+});
 
 test("Groundwater fallback reports completeness separately from confidence and labels registry entries honestly", () => {
   assert.equal(calculateGroundwaterDataCompleteness(3, 4), 0.75);
@@ -79,6 +102,7 @@ test("Groundwater fallback reports completeness separately from confidence and l
   assert.match(html, /not timestamped, station-verified live observations/i);
   assert.match(html, /Registry entry #1/);
   assert.equal(html.includes("origin/time unverified"), true);
+  assert.doesNotMatch(html, /Historical \/ reference entries|historical CGWB observations/i);
   assert.equal(/Telemetry Valid|Station #1|\bOffline\b|recorded across local observation piezometer wells/i.test(html), false);
 });
 

@@ -762,7 +762,7 @@ export default function GroundwaterPanel({
                   </h4>
                 </div>
                 <span className="badge badge-normal" style={{ fontSize: "11px" }}>
-                  Historical / reference entries
+                  Unverified registry entries
                 </span>
               </div>
               <p className="muted small" style={{ margin: "0 0 16px 0", fontSize: "12.5px" }}>
