@@ -1317,6 +1317,31 @@ describe("Phase 2D.2A — External Ledger & Groundwater Security Boundary Suite"
     }
   });
 
+  it("keeps a null regulator source probability unreachable through the numeric ledger contract", async () => {
+    const adapterMod = await import("../lib/adapter");
+    const ledgerEntry = {
+      event_id: "evt_probability_001",
+      timestamp: "2026-12-01T00:00:00.000Z",
+      unit_id: "unit_001",
+      decision: "INVESTIGATE",
+      confidence: 0,
+      model_version: "inference-v1",
+      regulator_action: null,
+      previous_hash: "",
+      current_hash: "hash_001",
+    };
+
+    assert.equal(
+      ledgerProxyMod.validateLedgerEntry({ ...ledgerEntry, confidence: null }),
+      null,
+    );
+    const validEntry = ledgerProxyMod.validateLedgerEntry(ledgerEntry);
+    assert.ok(validEntry);
+    const event = adapterMod.mapLedgerEntryToContractEvent(validEntry);
+    assert.equal(event.status, "flagged");
+    assert.equal(event.source_probability, 0);
+  });
+
   it("12. Denies revoked, deactivated, or demoted users across proxies and handles /verify ID mismatch & 404/410 cleanly", async () => {
     // Public verify upstream 404 & mismatched verification_id
     globalThis.fetch = (async () =>

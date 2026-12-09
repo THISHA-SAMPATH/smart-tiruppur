@@ -73,9 +73,9 @@ export function getFallbackUnitDpp(unitId: string): DppResponse {
       renewable_energy_percentage: unit.renewable_energy_percentage,
     },
     recent_environmental_evidence: {
-      status: "PASS",
+      status: "UNAVAILABLE",
       last_event_id: null,
-      confidence: 0.94,
+      confidence: null,
     },
     issue_date: new Date().toISOString(),
     verification_id: verificationHash,

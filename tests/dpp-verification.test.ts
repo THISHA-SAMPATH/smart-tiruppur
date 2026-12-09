@@ -12,15 +12,20 @@ type VerifyStateModule = typeof import("../lib/verify-state");
 type CertificateModalModule = typeof import("../components/DppCertificateModal");
 type OutcomeBannerModule = typeof import("../components/VerifyOutcomeBanner");
 type DetailsPanelModule = typeof import("../components/DppDetailsPanel");
+type EvidenceSummaryModule = typeof import("../components/DppEvidenceSummary");
+type LedgerProxyModule = typeof import("../lib/ledger-proxy");
 
 let getVerify: ApiModule["getVerify"];
+let getUnitDpp: ApiModule["getUnitDpp"];
 let FALLBACK_UNITS: FallbackModule["FALLBACK_UNITS"];
 let getFallbackUnitDpp: FallbackModule["getFallbackUnitDpp"];
+let validateAndAdaptDpp: LedgerProxyModule["validateAndAdaptDpp"];
 let executeVerificationAttempt: VerifyStateModule["executeVerificationAttempt"];
 let createVerificationCoordinator: VerifyStateModule["createVerificationCoordinator"];
 let DppCertificateModal: CertificateModalModule["default"];
 let VerifyOutcomeBanner: OutcomeBannerModule["default"];
 let DppDetailsPanel: DetailsPanelModule["default"];
+let DppEvidenceSummary: EvidenceSummaryModule["default"];
 
 function mockJsonResponse(body: unknown, status = 200, statusText = "OK"): Response {
   return new Response(JSON.stringify(body), {
@@ -52,6 +57,7 @@ function installFakeWindowLocalStorage(initial: Record<string, string>) {
 
 describe("DPP Verification Fail-Closed Security", () => {
   const originalWindow = (globalThis as unknown as { window?: unknown }).window;
+  const originalFetch = globalThis.fetch;
 
   before(async () => {
     const projectRoot = path.resolve(__dirname, "..");
@@ -72,17 +78,20 @@ describe("DPP Verification Fail-Closed Security", () => {
       return originalResolve.call(this, request, parent, isMain, options);
     };
 
-    ({ getVerify } = await import("../lib/api"));
+    ({ getVerify, getUnitDpp } = await import("../lib/api"));
     ({ FALLBACK_UNITS, getFallbackUnitDpp } = await import("../lib/ledger/fallback-units"));
+    ({ validateAndAdaptDpp } = await import("../lib/ledger-proxy"));
     ({ executeVerificationAttempt, createVerificationCoordinator } = await import(
       "../lib/verify-state"
     ));
     ({ default: DppCertificateModal } = await import("../components/DppCertificateModal"));
     ({ default: VerifyOutcomeBanner } = await import("../components/VerifyOutcomeBanner"));
     ({ default: DppDetailsPanel } = await import("../components/DppDetailsPanel"));
+    ({ default: DppEvidenceSummary } = await import("../components/DppEvidenceSummary"));
   });
 
   afterEach(() => {
+    globalThis.fetch = originalFetch;
     if (originalWindow === undefined) {
       delete (globalThis as unknown as { window?: unknown }).window;
     } else {
@@ -362,6 +371,8 @@ describe("DPP Verification Fail-Closed Security", () => {
     assert.doesNotMatch(htmlFallback, /APPROVED/);
     assert.match(htmlFallback, /OFFLINE PREVIEW/);
     assert.match(htmlFallback, /Offline \/ Fallback Preview/);
+    assert.match(htmlFallback, /Noyyal River Baseline Status: <strong>UNAVAILABLE<\/strong>/);
+    assert.doesNotMatch(htmlFallback, /Noyyal River Baseline Status: <strong>PASS<\/strong>/);
 
     const liveCatalogOnlyDpp: DppResponse = { ...fallbackDpp, is_fallback: false };
     const htmlCatalogPreview = renderToStaticMarkup(
@@ -378,6 +389,50 @@ describe("DPP Verification Fail-Closed Security", () => {
     assert.doesNotMatch(htmlCatalogPreview, /VERIFIED DPP PASSPORT/);
     assert.doesNotMatch(htmlCatalogPreview, /Ledger Chain SHA-256 Verified/);
     assert.match(htmlCatalogPreview, /CATALOG PREVIEW — NOT INDIVIDUALLY VERIFIED/);
+  });
+
+  it("offline DPP fallback renders environmental evidence as unavailable while preserving valid online evidence", async () => {
+    globalThis.fetch = (async () =>
+      mockJsonResponse({ error: "Ledger service unavailable" }, 503, "Service Unavailable")) as typeof fetch;
+
+    const fallbackResult = await getUnitDpp("unit_001");
+    assert.equal(fallbackResult.stale, true);
+    assert.equal(fallbackResult.data?.is_fallback, true);
+    assert.equal(fallbackResult.data?.recent_environmental_evidence.status, "UNAVAILABLE");
+    assert.equal(fallbackResult.data?.recent_environmental_evidence.confidence, null);
+
+    const fallbackHtml = renderToStaticMarkup(
+      React.createElement(DppEvidenceSummary, { dpp: fallbackResult.data! }),
+    );
+    assert.match(fallbackHtml, /Offline preview — unverified/);
+    assert.match(fallbackHtml, /Environmental Evidence:[\s\S]*Unavailable/);
+    assert.doesNotMatch(fallbackHtml, /Environmental Evidence:[\s\S]*PASS/);
+    assert.doesNotMatch(fallbackHtml, /94%|Confidence\s+\d+%/);
+
+    const onlineDpp = validateAndAdaptDpp(
+      {
+        unit_id: "unit_001",
+        unit_profile: FALLBACK_UNITS[0],
+        compliance_summary: "Online DPP response",
+        reuse_and_energy: { reuse_percentage: 96.5, renewable_energy_percentage: 82 },
+        recent_environmental_evidence: {
+          status: "PASS",
+          last_event_id: "evt_001",
+          confidence: 0.82,
+        },
+        issue_date: "2026-12-01T00:00:00.000Z",
+        verification_id: "vrf_online_001",
+        qr_url: "/units/unit_001/qr",
+      },
+      "unit_001",
+    );
+    assert.ok(onlineDpp);
+    const onlineHtml = renderToStaticMarkup(
+      React.createElement(DppEvidenceSummary, { dpp: onlineDpp }),
+    );
+    assert.match(onlineHtml, /Environmental Evidence:[\s\S]*PASS/);
+    assert.match(onlineHtml, /Confidence 82%/);
+    assert.doesNotMatch(onlineHtml, /Offline preview — unverified/);
   });
 
   it("12. Requested ID vs returned verification_id mismatch returns UNVERIFIABLE, while trimmed case-normalized match returns VERIFIED", async () => {
@@ -660,6 +715,8 @@ describe("DPP Verification Fail-Closed Security", () => {
     assert.match(html, /ILLUSTRATIVE DEMO DATA/);
     assert.match(html, /Illustrative Demo Data/);
     assert.match(html, /Preview Offline Certificate/);
+    assert.match(html, /Illustrative baseline status: UNAVAILABLE/);
+    assert.doesNotMatch(html, /Illustrative baseline status: PASS/);
   });
 
   it("18. Fallback PDF/export modal contains no unsupported ZLD, EU Category A, or Green Ledger issuance claims", () => {
