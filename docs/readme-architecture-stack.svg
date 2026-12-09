@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-labelledby="title desc">
+  <title id="title">NoyyalSense isometric architecture stack</title>
+  <desc id="desc">A layered isometric illustration of Smart Tiruppur data sources, domain models, application security, storage, and visual interfaces. Synthetic inputs and unavailable evidence are shown separately.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#071427"/>
+      <stop offset="1" stop-color="#102744"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1c4565"/>
+      <stop offset="1" stop-color="#153551"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#163650"/>
+      <stop offset="1" stop-color="#10283f"/>
+    </linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#102a42"/>
+      <stop offset="1" stop-color="#0b1f34"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#39d6c5"/>
+      <stop offset="1" stop-color="#55a9ff"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="170%" height="190%">
+      <feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#020914" flood-opacity=".42"/>
+    </filter>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#7eb1cb" opacity=".16"/>
+    </pattern>
+    <style>
+      text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+      .title{font-size:27px;font-weight:760;letter-spacing:.02em;fill:#eef8ff}
+      .sub{font-size:14px;fill:#a9c0d4}
+      .kicker{font-size:11px;font-weight:750;letter-spacing:.14em;fill:#72decf}
+      .label{font-size:15px;font-weight:730;fill:#f2f8ff}
+      .detail{font-size:12px;fill:#c1d2df}
+      .small{font-size:11px;fill:#8fa9bf}
+      .chip{font-size:11px;font-weight:700;fill:#d8f8f4}
+    </style>
+  </defs>
+  <rect width="1200" height="620" rx="28" fill="url(#bg)"/>
+  <rect width="1200" height="620" rx="28" fill="url(#dots)"/>
+  <path d="M0 470 C170 390 240 530 420 460 S730 395 900 470 1080 520 1200 440 V620 H0Z" fill="#0a1c30" opacity=".68"/>
+
+  <text x="58" y="61" class="kicker">SMART TIRUPPUR · NOYYALSENSE</text>
+  <text x="58" y="100" class="title">A provenance-aware environmental digital twin</text>
+  <text x="58" y="126" class="sub">Isometric system view · mapped data, models and synthetic scenarios stay distinguishable</text>
+
+  <!-- 3D-style layered application stack -->
+  <g filter="url(#shadow)">
+    <!-- UI and visualization layer -->
+    <path d="M323 184 424 126 912 126 1012 184 912 242 424 242Z" fill="url(#top)" stroke="#59c8dc" stroke-width="1.4"/>
+    <path d="M424 242 912 242 912 282 424 282Z" fill="url(#front)" stroke="#3daabc" stroke-width="1.1"/>
+    <path d="M912 242 1012 184 1012 224 912 282Z" fill="url(#side)" stroke="#30708a" stroke-width="1.1"/>
+    <text x="470" y="164" class="kicker">VISUAL EXPERIENCE</text>
+    <text x="470" y="190" class="label">MapLibre map · Three.js terrain · provenance UI</text>
+    <text x="453" y="268" class="detail">Interactive layers, scenario panels, source disclosures</text>
+
+    <!-- app and security layer -->
+    <path d="M323 274 424 216 912 216 1012 274 912 332 424 332Z" fill="#193e58" stroke="#4a9fc6" stroke-width="1.4"/>
+    <path d="M424 332 912 332 912 372 424 372Z" fill="#123249" stroke="#367da0" stroke-width="1.1"/>
+    <path d="M912 332 1012 274 1012 314 912 372Z" fill="#0d273d" stroke="#2d6888" stroke-width="1.1"/>
+    <text x="470" y="254" class="kicker">APPLICATION + SECURITY BOUNDARY</text>
+    <text x="470" y="280" class="label">Next.js routes · sessions · roles · validation · rate limits</text>
+    <text x="453" y="358" class="detail">Page guards plus route-level authorization and guarded proxies</text>
+
+    <!-- model and provenance layer -->
+    <path d="M323 364 424 306 912 306 1012 364 912 422 424 422Z" fill="#203954" stroke="#8b8bd2" stroke-width="1.4"/>
+    <path d="M424 422 912 422 912 462 424 462Z" fill="#192c48" stroke="#646bac" stroke-width="1.1"/>
+    <path d="M912 422 1012 364 1012 404 912 462Z" fill="#111f38" stroke="#555c98" stroke-width="1.1"/>
+    <text x="470" y="344" class="kicker" fill="#c3b8ff">DOMAIN + PROVENANCE</text>
+    <text x="470" y="370" class="label">GIS · flood · groundwater · STERI · trace · prediction</text>
+    <text x="453" y="448" class="detail">Measured / open data / estimated / modelled / simulated / unavailable</text>
+
+    <!-- storage and source integration layer -->
+    <path d="M323 454 424 396 912 396 1012 454 912 512 424 512Z" fill="#254354" stroke="#59b5a7" stroke-width="1.4"/>
+    <path d="M424 512 912 512 912 552 424 552Z" fill="#173546" stroke="#448f88" stroke-width="1.1"/>
+    <path d="M912 512 1012 454 1012 494 912 552Z" fill="#102b3b" stroke="#34716f" stroke-width="1.1"/>
+    <text x="470" y="434" class="kicker">DATA + PERSISTENCE</text>
+    <text x="470" y="460" class="label">PostgreSQL / Prisma · GIS files · guarded upstream APIs</text>
+    <text x="453" y="538" class="detail">OSM · Copernicus DSM · CGWB registry · reports · demo inputs</text>
+  </g>
+
+  <!-- Provenance markers -->
+  <g transform="translate(72 198)">
+    <rect width="196" height="75" rx="15" fill="#123c45" stroke="#36c5aa"/>
+    <circle cx="20" cy="23" r="5" fill="#49ddbd"/>
+    <text x="36" y="27" class="chip">OPEN / MAPPED DATA</text>
+    <text x="18" y="52" class="small">Geometry is not live telemetry</text>
+  </g>
+  <g transform="translate(72 292)">
+    <rect width="196" height="75" rx="15" fill="#302b52" stroke="#9885e8"/>
+    <circle cx="20" cy="23" r="5" fill="#b7a4ff"/>
+    <text x="36" y="27" class="chip">MODELLED OUTPUTS</text>
+    <text x="18" y="52" class="small">Assumption-dependent results</text>
+  </g>
+  <g transform="translate(72 386)">
+    <rect width="196" height="75" rx="15" fill="#49331f" stroke="#e6a24f"/>
+    <circle cx="20" cy="23" r="5" fill="#ffbd65"/>
+    <text x="36" y="27" class="chip">SYNTHETIC INPUTS</text>
+    <text x="18" y="52" class="small">Clearly labeled demo scenarios</text>
+  </g>
+  <g transform="translate(72 480)">
+    <rect width="196" height="62" rx="15" fill="#263343" stroke="#8294a8"/>
+    <circle cx="20" cy="22" r="5" fill="#a8b5c2"/>
+    <text x="36" y="26" class="chip">UNKNOWN = UNAVAILABLE</text>
+    <text x="18" y="47" class="small">No invented measurement defaults</text>
+  </g>
+
+  <!-- data flow arrow -->
+  <path d="M288 570 H1005" stroke="url(#accent)" stroke-width="2" stroke-dasharray="5 8" opacity=".82"/>
+  <path d="m1005 564 12 6-12 6" fill="none" stroke="#55c4ce" stroke-width="2"/>
+  <text x="508" y="596" class="small">Sources → provenance → protected services → maps and decision support</text>
+</svg>

@@ -1,268 +1,281 @@
+# NoyyalSense · Smart Tiruppur
+
 <div align="center">
 
-# 💧 NoyyalSense — Smart Tiruppur Green Ledger
+### An environmental digital twin for exploring Tiruppur’s data, models, and provenance
 
-### *Civic Intelligence & Physics-Aware Industrial Pollution Attribution Platform*
+**Map the basin · inspect source data · compare scenarios · review evidence**
 
-[![Next.js](https://img.shields.io/badge/Next.js-14.2-000000?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.0-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon_Cloud-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://neon.tech)
-[![Prisma](https://img.shields.io/badge/Prisma-ORM-2D3748?style=for-the-badge&logo=prisma&logoColor=white)](https://www.prisma.io/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-Python_3.11-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![Deployment](https://img.shields.io/badge/Vercel-Live_Production-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://smart-tiruppur.vercel.app)
+![Next.js 15](https://img.shields.io/badge/Next.js-15-111827?logo=next.js&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Prisma-4169E1?logo=postgresql&logoColor=white)
+![MapLibre](https://img.shields.io/badge/MapLibre-GL-396CB2)
+![Three.js](https://img.shields.io/badge/Three.js-Terrain-black?logo=threedotjs)
 
----
+[Explore the map](#explore-the-application) · [Architecture](#how-the-system-fits-together) · [Security](#security-and-access-layers) · [Run locally](#run-locally) · [Data limits](#data-and-scientific-limits)
 
-[🌐 **Live Production Application**](https://smart-tiruppur.vercel.app) • [🔑 **Role-Based Login Portal**](https://smart-tiruppur.vercel.app/login) • [🗺️ **Interactive GIS Map**](https://smart-tiruppur.vercel.app/map) • [🛡️ **Public DPP Verification**](https://smart-tiruppur.vercel.app/verify)
+<br />
+
+<img src="docs/readme-architecture-stack.svg" alt="Isometric view of the Smart Tiruppur application, API security, domain services, data storage, and GIS inputs" width="900" />
+
+<sub>Isometric system overview · the production UI also includes a Three.js terrain viewer.</sub>
 
 </div>
 
-<br/>
+> **Research prototype:** NoyyalSense provides geospatial exploration and decision-support tools. It is not an operational environmental monitoring network, a regulatory determination system, or a substitute for field investigation.
 
-> **Core Research Question:**  
-> *Can we infer the most likely industrial discharge source from sparse, noisy downstream river measurements, and abstain when the evidence is too weak to make a defensible legal accusation?*
+<details>
+<summary><strong>What can I explore?</strong></summary>
 
----
+| Workspace | What it supports |
+| --- | --- |
+| Digital twin map | Browse mapped roads, river geometry, facilities and station metadata. Explore the [MapLibre prototype code](app/terrain-map-prototype) or [Three.js terrain code](app/terrain). |
+| Flood screening | Compare modelled rainfall scenarios at six static sector points. Outputs are not flood boundaries or validated hydraulic forecasts. |
+| Groundwater | Review FIRKA-level assessment baselines and hypothetical extraction scenarios. Registry sample provenance is disclosed as unverified. |
+| Pollution tracing | Explore heuristic routes based on mapped river geometry and synthetic demonstration flows. A route is not evidence of a real discharge or causal connection. |
+| Scenario comparison | Compare model outputs and assumptions across flood, groundwater, and STERI views. |
+| Evidence and actions | Review role-protected reports, recommendations, and audit information where available. |
+| Digital Product Passports | Inspect organized product records and their provenance. A passport does not independently prove compliance or environmental stewardship. |
 
-## 🌟 Executive Summary
+</details>
 
-**NoyyalSense** is an enterprise-grade civic intelligence and environmental compliance platform built for the textile hub of **Tiruppur, Tamil Nadu**. Situated along the Noyyal River basin, Tiruppur faces severe environmental pressure from textile dyeing units and industrial effluent discharges.
+## How the system fits together
 
-NoyyalSense combines **physics-aware Bayesian source attribution**, a **cryptographic SHA-256 hash-chained Green Ledger**, **CGWB FIRKA groundwater risk modeling**, and **Digital Product Passports (DPP)** into a unified multi-tenant platform for regulators, industry operators, groundwater officers, and citizens.
+The diagram below reflects the current repository architecture. Expand the groups to explore the flow; select a node to jump to its source folder or documentation.
 
----
-
-## 🏗️ Core Architecture & Data Flow
+<details open>
+<summary><strong>Interactive architecture map</strong></summary>
 
 ```mermaid
-flowchart TD
-    subgraph SENSORS ["1. Water Quality Sensor Simulator"]
-        S1["Node 01: Orathupalayam Dam\n(pH, EC, Turbidity, Flow)"]
-        S2["Node 02: Kasipalayam Reach\n(pH, EC, Turbidity, Flow)"]
-        S3["Node 03: Mangalam Reach\n(pH, EC, Turbidity, Flow)"]
-    end
+flowchart LR
+  subgraph INPUTS["Sources and inputs"]
+    OSM["OpenFreeMap / OpenStreetMap<br/>mapped vector data"]
+    DEM["Copernicus GLO-30 DSM<br/>derived terrain grid"]
+    REG["CGWB FIRKA assessment<br/>TNPCB station metadata"]
+    DEMO["Synthetic demo facilities,<br/>stations and scenario inputs"]
+    REPORTS["Persisted citizen reports<br/>and operator records"]
+  end
 
-    subgraph INFERENCE ["2. Bayesian Source Attribution Model"]
-        INF["FastAPI Inference Engine\n(Posterior Calculation & Thresholding)"]
-        DEC{"Evidence Decision"}
-        DEC -- "P(Unit) > 75%" --> ADV["INVESTIGATE\nHigh-Confidence Identification"]
-        DEC -- "Normal Bounds" --> NORM["NORMAL\nBaseline Operations"]
-        DEC -- "P(Unit) < 75% / Noise" --> ABS["ABSTAIN\nInsufficient Evidence"]
-    end
+  subgraph CORE["GIS, provenance and models"]
+    GIS["GIS normalization<br/>and terrain sampling"]
+    PROV["Canonical provenance<br/>and availability"]
+    MODELS["Flood · STERI · groundwater<br/>trace · prediction analysis"]
+  end
 
-    subgraph LEDGER ["3. Cryptographic Green Ledger"]
-        GL["FastAPI Ledger Service\nSHA-256 Hash-Chained Evidence Log"]
-        DPP["Digital Product Passport (DPP)\nQR Code Generation"]
-    end
+  subgraph APP["Next.js application and API"]
+    AUTH["Session validation<br/>role and unit access"]
+    GUARD["Request validation · rate limits<br/>safe upstream proxy"]
+    ROUTES["App Router pages<br/>and API handlers"]
+  end
 
-    subgraph DASHBOARD ["4. Role-Based Workspaces (Next.js 14)"]
-        REG["Regulator Workbench"]
-        IND["Industry Facility Portal"]
-        GWO["Groundwater FIRKA Assessment"]
-        CIT["Citizen Transparency Portal"]
-    end
+  subgraph STORE["Persistence"]
+    DB[("PostgreSQL<br/>via Prisma")]
+    UPSTREAM["Configured ledger / inference /<br/>groundwater upstreams"]
+  end
 
-    SENSORS -->|Real-time Sensor Stream| INF
-    INF --> DEC
-    ADV -->|Log Incident| GL
-    NORM -->|Log Baseline| GL
-    ABS -->|Log Abstention| GL
-    GL --> DPP
-    GL --> REG
-    GL --> IND
-    GL --> GWO
-    GL --> CIT
+  subgraph UI["Visualizations and decision support"]
+    MAP["MapLibre<br/>/terrain-map-prototype"]
+    TERRAIN["Three.js<br/>/terrain"]
+    PANELS["Provenance panels<br/>and scenario views"]
+  end
+
+  OSM --> GIS
+  DEM --> GIS
+  REG --> PROV
+  DEMO -. "explicitly synthetic" .-> PROV
+  REPORTS --> PROV
+  GIS --> MODELS
+  PROV --> MODELS
+  PROV --> ROUTES
+  MODELS --> ROUTES
+  AUTH --> ROUTES
+  GUARD --> ROUTES
+  ROUTES <--> DB
+  ROUTES <--> UPSTREAM
+  ROUTES --> MAP
+  ROUTES --> TERRAIN
+  ROUTES --> PANELS
+  PROV --> PANELS
+
+  click GIS "https://github.com/THISHA-SAMPATH/smart-tiruppur/tree/main/lib/digital-twin" "GIS and terrain code"
+  click PROV "https://github.com/THISHA-SAMPATH/smart-tiruppur/tree/main/lib/provenance" "Canonical provenance code"
+  click AUTH "https://github.com/THISHA-SAMPATH/smart-tiruppur/tree/main/lib/auth.ts" "Session implementation"
+  click GUARD "https://github.com/THISHA-SAMPATH/smart-tiruppur/tree/main/lib/upstream-proxy.ts" "Upstream request safeguards"
+  click MAP "https://github.com/THISHA-SAMPATH/smart-tiruppur/tree/main/app/terrain-map-prototype" "MapLibre prototype"
+  click TERRAIN "https://github.com/THISHA-SAMPATH/smart-tiruppur/tree/main/app/terrain" "Three.js terrain page"
 ```
 
----
+**Persistence boundary:** PostgreSQL/Prisma stores application records such as accounts, reports, actions, and rate-limit buckets. External service proxies are separate boundaries; the map’s GIS layers are not a measurement database.
 
-## 🔑 Key Pillars & System Capabilities
+For a detailed implementation-grounded figure, see [FIG-08 — System Architecture](docs/research/figures/fig-08-system-architecture.svg).
 
-### 1. 🛡️ Physics-Aware Source Attribution & Uncertainty Modeling
-- **Downstream Water Sensor Network**: Real-time telemetry monitoring pH, Electrical Conductivity (EC), Turbidity, and Flow rates across the Noyyal River network.
-- **Uncertainty-Aware Decision Engine**: Rather than treating every spike as a definitive alert, the inference model evaluates posterior probability distributions.
-- **Three-Tier Status Classification**:
-  - 🔴 **INVESTIGATE**: High-confidence identification of specific discharging units (e.g., `unit_007`).
-  - 🟢 **NORMAL**: Water quality parameters within permissible environmental limits.
-  - 🟡 **ABSTAIN**: Detects anomaly but abstains from false accusations when sensor noise or multi-source overlap creates ambiguity.
+</details>
 
-### 2. 📜 Cryptographic Green Ledger & Digital Product Passports (DPP)
-- **Tamper-Evident Evidence Log**: Every sensor reading, attribution decision, and regulator action is written to an immutable, SHA-256 hash-chained ledger.
-- **Digital Product Passport (DPP)**: Generates verifiable compliance passports for textile batches produced in Tiruppur.
-- **Public & European Buyer Verification (`/verify`)**:
-  - 🌍 **Multi-Language Support**: Instant translation across English (EN), German (DE), French (FR), Italian (IT), and Spanish (ES).
-  - 📷 **Live Camera QR Code Scanner**: Direct scanning of physical garment hangtag QR codes.
-  - 📄 **Exportable PDF Compliance Certificate**: Print-ready EU customs audit certificate with SHA-256 hash seals, ZLD water recycling metrics, and REACH/OEKO-TEX standards.
-  - 🧵 **5-Stage Garment Batch Lifecycle**: Visual supply chain provenance tracking from Yarn Sourcing $\rightarrow$ ZLD Dyeing $\rightarrow$ Water Sensor Verification $\rightarrow$ Green Ledger Minting $\rightarrow$ EU Export Clearance.
+## Data and scientific limits
 
-### 3. 🌐 CGWB FIRKA Groundwater Assessment
-- **Administrative Zone Risk Classification**: Evaluates groundwater draft vs. natural recharge across Tiruppur's 6 administrative FIRKAs (*Avinashi, Tiruppur North, Tiruppur South, Palladam, Kangeyam, Dharapuram*).
-- **Dynamic Risk Categorization**: Maps groundwater stress levels into **Safe**, **Semi-Critical**, **Critical**, and **Over-Exploited** categories based on Central Ground Water Board (CGWB) methodology.
-- **Interactive GeoJSON GIS Map**: Integrated Leaflet map visualization rendering real Firka boundaries and hydrological monitoring wells.
+The interface distinguishes the origin of an output from the inputs used to produce it. The labels below describe data types, not quality guarantees.
 
-### 4. 👥 Multi-Tenant Role-Based Access Control (RBAC)
-- **5 Dedicated Workspaces**: Custom workflows tailored specifically for Admin, Regulator, Industry Unit, Groundwater Officer, and Citizen roles.
-- **Democratized Civic Reporting**: Public portal allowing citizens to lodge geo-referenced pollution reports with real-time status tracking.
+| Label | Meaning in this project | Examples and limits |
+| --- | --- | --- |
+| **Open data / mapped** | Public or community-maintained spatial information | OpenFreeMap / OpenStreetMap vector data and mapped geometry; coverage and positional accuracy vary by source. |
+| **Historical / registry** | Published assessment or registry metadata | FIRKA assessment baselines and station locations. Station metadata does not mean live readings; individual groundwater registry sample origins may be unverified. |
+| **Derived** | Calculation or transformation of available inputs | GIS processing, ratios, scenario deltas, and sampled terrain-grid values. Derived values inherit input limitations. |
+| **Estimated** | Approximate parameter rather than a surveyed measurement | Some building display heights and static flood-sector parameters. |
+| **Modelled** | Result generated by a method using stated assumptions | Flood screening, scenario comparisons, and heuristic pollution pathways. They are not observed outcomes or independently validated forecasts. |
+| **Simulated** | Synthetic demonstration input or scenario | Demo facility/station values and hypothetical stress multipliers. They must not be interpreted as field observations. |
+| **Unavailable** | Evidence or measurement not established | Missing source values, timestamps, validation, calibration, or observation records remain unavailable. |
 
----
+<details>
+<summary><strong>Important source notes</strong></summary>
 
-## 👥 Demo Accounts Matrix
+- **Copernicus GLO-30:** the source is a Digital Surface Model (DSM), not a surveyed bare-earth terrain model. It can include buildings and vegetation. The runtime grid is resampled for practical browser use; resampling does not create finer source resolution. See [DEM acquisition and validation](docs/DEM_ACQUISITION_AND_VALIDATION.md).
+- **Flood:** the current screening uses six sector points and estimated static parameters. It does not solve 2D shallow-water equations and does not provide an inundation boundary or validated hydraulic forecast.
+- **Pollution trace:** paths use mapped geometry and synthetic flow assumptions. A displayed connection does not establish a real drain, discharge, pollutant plume, or causal source.
+- **Groundwater:** FIRKA assessment values and unverified registry samples are separate. Completeness is not calibrated model confidence, and registry values are not promoted to timestamped, station-verified live measurements.
+- **TNPCB:** station coordinates/metadata do not imply live TNPCB observations. Demo station values are labeled simulated.
+- **TNGIS roads:** the regional extract is kept outside public assets because redistribution permission is undocumented. The local development access flag is an access gate, not a license to publish or redistribute the file.
+- **DPP:** a passport organizes records and provenance; it does not itself establish compliance, certification, or stewardship.
 
-Test the application instantly using pre-configured role credentials (Password: `SmartTiruppur2026!`):
+See [Data Provenance](docs/research/data-provenance.md), [Digital Twin Coordinates](docs/DIGITAL_TWIN_COORDINATES.md), and the [validation matrix](docs/research/validation-matrix.md) for more detail.
 
-| Role | Email Address | Assigned Workspace | Primary Capability |
-| :--- | :--- | :--- | :--- |
-| **👑 Admin** | `admin@smarttiruppur.local` | `/admin` | Full system control, user management, global telemetry |
-| **🛡️ Regulator** | `regulator@smarttiruppur.local` | `/regulator` | Real-time incident alerts, investigation logging, enforcement |
-| **🏭 Industry** | `industry@smarttiruppur.local` | `/industry` | Facility monitoring (`unit_007`), compliance self-audits, DPP batch issuance |
-| **🌐 GW Officer** | `groundwater@smarttiruppur.local` | `/groundwater` | FIRKA groundwater extraction assessments & scenario modeling |
-| **👤 Citizen** | `citizen@smarttiruppur.local` | `/citizen` | Public water quality view, pollution reporting, DPP QR verification |
+</details>
 
----
+## Security and access layers
 
-## 📁 Repository Structure & Service Mesh
+Security is applied at several boundaries. These controls reduce risk but do not amount to a completed independent security certification.
 
-```
-dashboard/
-├── app/                        # Next.js 14 App Router
-│   ├── admin/                  # Admin workspace & user management
-│   ├── regulator/              # Regulator workbench & incident management
-│   ├── industry/               # Industry facility portal & unit detail
-│   ├── groundwater/            # CGWB FIRKA assessment & dynamic risk tool
-│   ├── citizen/                # Public overview & civic reporting
-│   ├── map/                    # Interactive Leaflet GIS city map
-│   ├── verify/                 # Public DPP QR verification portal
-│   ├── login/                  # Full-viewport role-based authentication portal
-│   └── api/                    # Next.js Serverless API routes
-├── components/                 # Reusable UI components & AuthProvider
-├── lib/                        # Prisma DB client, auth logic, & API adapters
-├── prisma/                     # PostgreSQL schema & migration files
-├── public/                     # Static assets, GeoJSON maps, & backdrop graphics
-├── contracts/                  # Shared API specs between microservices
-├── ledger/                     # FastAPI SHA-256 Green Ledger microservice
-├── inference/                  # FastAPI Bayesian source attribution microservice
-└── simulator/                  # Physics-aware water network simulator
-```
+| Layer | Implemented controls |
+| --- | --- |
+| Identity and sessions | Password verification uses bcrypt; signed HS256 session tokens use `JWT_SECRET` and an HttpOnly, SameSite=Lax cookie (Secure in production). Production rejects missing, placeholder, or shorter-than-32-character JWT secrets. Account activity and token-version checks support session invalidation. |
+| Role and record access | Roles include `ADMIN`, `REGULATOR`, `INDUSTRY`, `GROUNDWATER_OFFICER`, and `CITIZEN`. Page middleware checks roles and industry-unit scope; server pages and API handlers also enforce their own authorization where required. |
+| Request handling | Security helpers provide same-origin checks for protected requests, bounded JSON parsing, input validation, redacted errors, and controlled response handling. API routes must apply the checks appropriate to their operation. |
+| Abuse controls | Shared PostgreSQL-backed fixed-window rate limits use HMAC-SHA256 keyed identifiers. `RATE_LIMIT_KEY_SECRET` is separate from the JWT secret. Production or configured-PostgreSQL operation fails closed when required rate-limit configuration or storage is unavailable. |
+| Upstream requests | Production upstream URLs require HTTPS and reject credentials, unsafe URL components, and disallowed local/private/metadata targets. DNS preflight and optional explicit host allowlists are available. These checks do not replace network egress controls. |
+| Browser protections | `next.config.mjs` configures CSP, frame denial, MIME sniffing protection, referrer and permissions policies; production adds HSTS. CSP currently allows inline/eval script sources needed by the app, so it is not a strict nonce-only policy. |
+| Restricted datasets | TNGIS regional road data is not a public asset. Its route is denied outside explicitly authorized local development, and the opt-in does not grant redistribution rights. |
+| Initial administrator | Production does not seed default accounts. Use the documented bootstrap command; it rejects known demo/default passwords and does not print credentials. |
 
----
+<details>
+<summary><strong>Production configuration checklist</strong></summary>
 
-## ⚡ Quick Start & Local Setup
+- Store secrets in the deployment secret manager; do not commit `.env` files or paste secret values into issues or logs.
+- Set independent random values for `JWT_SECRET` and `RATE_LIMIT_KEY_SECRET` (each at least 32 characters; the rate-limit key also has an entropy check). See [Rate Limiting Operations](docs/RATE_LIMITING.md).
+- Configure `DATABASE_URL` for the intended PostgreSQL environment and apply reviewed Prisma migrations through the deployment process.
+- Configure upstream URLs and, in production, explicit host allowlists where supported: `LEDGER_INTERNAL_URL` / `LEDGER_ALLOWED_HOSTS`, `GROUNDWATER_INTERNAL_URL` / `GROUNDWATER_ALLOWED_HOSTS`, and `INFERENCE_INTERNAL_URL` / `INFERENCE_ALLOWED_HOSTS`. Keep service tokens server-side (`LEDGER_INTERNAL_TOKEN`, `GROUNDWATER_INTERNAL_TOKEN`).
+- On a non-Vercel reverse proxy, set `TRUST_PROXY_HEADERS=1` only if the trusted proxy overwrites forwarded client-IP headers. Never trust arbitrary client-supplied forwarding headers.
+- Create the first administrator with [`docs/ADMIN_BOOTSTRAP.md`](docs/ADMIN_BOOTSTRAP.md). Do not use sample or shared production passwords.
+- Keep TNGIS local access disabled except for an authorized development session. Never treat local access as publication permission.
+
+</details>
+
+### Security reporting
+
+Do not post credentials, session tokens, database URLs, personal data, or exploit details in public issues. Use the repository’s private vulnerability reporting option if enabled; otherwise contact the maintainers privately with a concise reproduction. Rotate any secret that may have been exposed.
+
+## Explore the application
+
+After starting the app locally, open:
+
+| Route | View |
+| --- | --- |
+| `/terrain-map-prototype` | MapLibre environmental investigation prototype |
+| `/terrain` | Three.js terrain visualization |
+| `/flood-analysis` | Flood screening and scenario analysis |
+| `/groundwater` | Groundwater FIRKA workspace |
+| `/scenarios` | Scenario comparisons |
+| `/verify` | Public DPP verification view |
+| `/about` | Project overview and scientific framing |
+
+Protected workspaces require an account with an appropriate role. The repository does not provide shared production demo credentials.
+
+## Run locally
 
 ### Prerequisites
-- **Node.js**: `v18.x` or `v20.x`
-- **Python**: `3.10+` (for local backend microservices)
-- **PostgreSQL**: Neon Cloud database URL configured in `.env.local`
 
-### 1. Clone & Install Dependencies
+- Node.js 20 LTS recommended (Next.js 15 requires Node.js 18.18 or newer).
+- npm and a PostgreSQL database for persisted workflows.
+- Git.
+
+### 1. Install
+
 ```bash
 git clone https://github.com/THISHA-SAMPATH/smart-tiruppur.git
 cd smart-tiruppur
-npm install
+npm ci
 ```
 
-### 2. Environment Configuration
-Create a `.env.local` file in the project root:
-```env
-DATABASE_URL="postgresql://user:password@ep-sample-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require"
-JWT_SECRET="your-secure-jwt-secret-key"
-RATE_LIMIT_KEY_SECRET="your-dedicated-rate-limit-hmac-secret"
-NEXT_PUBLIC_LEDGER_BASE_URL="http://localhost:8000"
-NEXT_PUBLIC_INFERENCE_BASE_URL="http://localhost:8001"
-```
-Generate independent `>= 32`-character random secrets for `JWT_SECRET` and `RATE_LIMIT_KEY_SECRET` (for example with `openssl rand -hex 32` or `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`). See [docs/RATE_LIMITING.md](docs/RATE_LIMITING.md) for rate-limiting secret requirements and key-rotation guidance.
+### 2. Configure local environment
 
-### 3. Database Initialization
+Create `.env.local` (never commit it) and provide your development database and independent secrets:
+
+```dotenv
+DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require"
+JWT_SECRET="<independent-random-secret-at-least-32-characters>"
+RATE_LIMIT_KEY_SECRET="<different-random-secret-at-least-32-characters>"
+```
+
+Generate secrets locally; run the command twice and use different outputs:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+Set server-side upstream URL/token variables only for services you have configured. Do not place private service tokens in `NEXT_PUBLIC_*` variables. See the [rate-limit](docs/RATE_LIMITING.md) and [admin bootstrap](docs/ADMIN_BOOTSTRAP.md) guides.
+
+### 3. Prepare the database and start
+
+Use a dedicated development database, not production:
+
 ```bash
 npx prisma generate
 npx prisma migrate deploy
-npm run admin:bootstrap
-```
-See [docs/ADMIN_BOOTSTRAP.md](docs/ADMIN_BOOTSTRAP.md) for interactive and CI/environment-variable usage when provisioning the initial `ADMIN` account in production.
-
-### 4. Running Microservices Locally
-
-```bash
-# Terminal 1 — Green Ledger (Vamika)
-cd ledger
-pip install -r requirements.txt
-python seed.py
-uvicorn app.main:app --reload --port 8000
-
-# Terminal 2 — Inference Engine (Haripriya)
-cd ../inference
-pip install -r requirements.txt
-uvicorn api.main:app --reload --port 8001
-
-# Terminal 3 — Dashboard (Thisha)
-cd ../dashboard
 npm run dev
 ```
 
-Open **`http://localhost:3000`** in your browser.
+Open `http://localhost:3000`. The bootstrap guide explains how to provision an initial admin if needed. Do not expect shared default accounts.
 
----
+### 4. Checks
 
-## 🧪 Scientific & Engineering Rigor
+```bash
+npx tsc --noEmit --incremental false
+npm test
+```
 
-### What We Deliberately Built
-- **Defensible Scientific Core**: Prioritizes statistical confidence and false-accusation mitigation over simple threshold alarms.
-- **Tamper-Evident Audit Chain**: Cryptographic proof of provenance for every sensor observation and regulatory intervention.
-- **Production-Grade Cloud Persistence**: Fully migrated to Neon PostgreSQL with strict relational foreign keys and indices.
+`npm test` runs the offline suite. `npm run test:postgres` and `npm run test:e2e` have database safety requirements; use only a dedicated test database after verifying its identity and following the existing guards. Do not point tests at production.
 
-### What We Deliberately Avoided
-- ❌ No fake live COD/BOD hardware requirements.
-- ❌ No heavy blockchain gas fees (lightweight, high-performance SHA-256 hash-chaining).
-- ❌ No scope-creep feature padding — focused strictly on a reliable, demo-ready civic intelligence platform.
+## Repository map
 
----
+```text
+app/                  Next.js pages and API route handlers
+components/           Shared UI, maps, terrain and provenance components
+lib/                  Authentication, APIs, domain services, GIS and provenance
+prisma/               PostgreSQL schema and migrations
+public/geo/           Public, reviewed GIS assets
+data/restricted/      Restricted local-only datasets
+docs/                 Security, data, operations and research documentation
+tests/                Offline and guarded integration regression suites
+e2e/                  Guarded Playwright configuration and helpers
+```
 
-## 👥 Team & Ownership Matrix
+<details>
+<summary><strong>Core technologies</strong></summary>
 
-| Module | Technical Owner | Primary Responsibilities |
-| :--- | :--- | :--- |
-| **Simulator + Inference Core** | **Haripriya** | Water-network simulator, physics-aware source attribution, reliability & abstention modeling |
-| **Green Ledger + DPP Engine** | **Vamika** | SHA-256 hash-chained audit log, DPP record generator, public QR verification backend |
-| **Integration Dashboard** | **Thisha** | Multi-tenant Next.js application, Leaflet GIS integration, RBAC auth, PostgreSQL database architecture |
+- **Next.js App Router / React / TypeScript** — pages, API routes, and typed domain code.
+- **Prisma / PostgreSQL** — application persistence.
+- **MapLibre GL JS** — interactive vector map.
+- **Three.js** — terrain and 3D rendering.
+- **Canonical provenance model** — separates output classification, input basis, measurement availability, source metadata, methodology, and uncertainty.
+- **External service proxies** — guarded server-to-server integration for configured inference, groundwater, and ledger services.
 
----
+</details>
 
-## 🛠️ My Role — Integration Dashboard (Thisha Sampath)
+## Contributing and project status
 
-### Core Development
-- **Designed & Built Full Integration Dashboard**: Developed the regulator workbench, unit detail screens, citizen portal, groundwater FIRKA risk modeling tools, and buyer/DPP verification views using Next.js 14 App Router, TypeScript, and Prisma ORM.
-- **Visual Design System**: Established the dashboard's visual design system, including typography, curated color tokens, and layout structure, used consistently across all screens.
-
-### Cross-Service Integration & Schema Adaptation
-- **Inference Service Contract Reconciliation**: Identified that the inference service's actual API diverged from the team's agreed-upon contract (differing endpoints, response structures, unit-ID formatting `U007` vs. `unit_007`, and decision-value casing).
-- **Architected Adapter Layer (`lib/adapter.ts`)**: Implemented a transformation adapter to translate the inference service's real output into the shape expected by the rest of the application, allowing integration to proceed without blocking on upstream changes.
-- **Ledger Schema Alignment**: Identified and resolved a second schema mismatch where the ledger service's `GET /ledger/events` endpoint returned a simplified stored-record format rather than the full expected event shape; implemented a dedicated mapping function (`mapLedgerEntryToContractEvent`) to normalize data across the stack.
-
-### Reliability & Resilience
-- **Offline & Fallback Data Caching**: Implemented client-side data fetching with `localStorage`-backed caching, enabling the dashboard to gracefully fall back to last-known data with a visible status indicator when a backend service becomes unreachable, rather than failing outright.
-- **Defensive Production Hardening**: Hardened all data rendering against inconsistent API responses using defensive access patterns (`optional chaining` and fallback values), preventing runtime crashes caused by unexpected `undefined` fields in production.
-
-### Deployment & Production Debugging
-- **Vercel & Render Multi-Cloud Deployment**: Deployed the dashboard to Vercel and coordinated integration across microservices deployed on Render and Neon PostgreSQL.
-- **Cross-Origin Resource Sharing (CORS) Fix**: Diagnosed and resolved a missing CORS configuration in the inference service that was blocking cross-origin requests in production.
-- **Environment & Routing Sanitization**: Identified and corrected multiple environment-variable misconfigurations, including a malformed base URL (trailing slash causing path errors) and a variable incorrectly pointing to a source repository URL instead of the live deployed endpoint.
-- **Payload & Endpoint Diagnostics**: Diagnosed a 422 error resulting from an empty request body sent to an endpoint requiring a JSON payload, and corrected the request formatting.
-- **QR Code Resolution Utility (`resolveLedgerUrl`)**: Diagnosed and fixed a broken QR code image caused by the ledger service returning a relative URL that resolved incorrectly against the dashboard's domain; implemented a URL-resolution utility to handle relative paths dynamically.
-- **State Persistence Strategy**: Identified a data-persistence issue where the deployed ledger's SQLite database reset on service restart due to platform storage limitations, proposing an auto-seed-on-startup solution.
-
-### Independent Microservice Development
-- **Groundwater Risk Assessment Engine**: Designed and built a standalone groundwater-risk assessment microservice (FastAPI) implementing an uncertainty-aware classification model with a statistically grounded abstention mechanism, developed and deployed independently with no dependency on other team members' codebases.
-
-### Technical Documentation
-- **Integration Architecture Docs**: Authored the integration dashboard's technical documentation covering setup instructions, service configuration, and the adapter layer's design rationale.
-- **Executive README**: Authored the project's top-level README, including system architecture overview, Mermaid dataflows, team ownership breakdown, and local development setup.
-
----
+This is an active research and decision-support prototype. Before adding a new layer or output, preserve source attribution, distinguish measurements from mapped metadata and model outputs, and show missing data as unavailable instead of inventing a value. See [contribution guidance](docs/research/methodology.md) and the [research documentation](docs/research/).
 
 <div align="center">
 
-### NoyyalSense — Building Sustainable Civic Infrastructure for Smart Tiruppur 🌊
-
-Developed for high-impact environmental monitoring and transparent supply chain accountability.
+**Built for transparent environmental exploration in Tiruppur.**
+*Mapped data, estimates, simulations, and observations should remain clearly distinguishable.*
 
 </div>
-
