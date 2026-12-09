@@ -16,6 +16,7 @@ import {
   logServerError,
   requireApiAuth,
 } from "@/lib/api-security";
+import { parseStrictIsoTimestamp } from "@/lib/provenance/timestamps";
 
 export const dynamic = "force-dynamic";
 
@@ -49,11 +50,11 @@ export async function GET(request: NextRequest) {
     const rawObservedAt = searchParams.get("observedAt");
     let observedAt: string | null = null;
     if (rawObservedAt !== null && rawObservedAt.trim() !== "") {
-      const parsedMs = Date.parse(rawObservedAt);
-      if (!Number.isFinite(parsedMs)) {
+      const parsed = parseStrictIsoTimestamp(rawObservedAt);
+      if (!parsed) {
         return NextResponse.json({ error: "observedAt must be a valid ISO timestamp." }, { status: 400 });
       }
-      observedAt = new Date(parsedMs).toISOString();
+      observedAt = parsed.normalizedIso;
     }
 
     const rawStationsJson = JSON.parse(

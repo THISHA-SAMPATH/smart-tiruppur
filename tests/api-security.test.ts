@@ -830,6 +830,37 @@ describe("Phase 0B.3 API Authentication, Authorization & Input Security", () => 
       ).status,
       404,
     );
+    for (const invalidTimestamp of [
+      "2026-02-31T12:00:00Z",
+      "2026-13-01T00:00:00Z",
+      "2026-01-01T24:00:00Z",
+      "2026-01-01T12:00:00+14:01",
+    ]) {
+      assert.equal(
+        (
+          await attributionRoute.GET(
+            makeNextRequest(
+              `/api/attribution?stationId=S_A&observedAt=${encodeURIComponent(invalidTimestamp)}`,
+              { token: regToken },
+            ),
+          )
+        ).status,
+        400,
+        `attribution must reject ${invalidTimestamp}`,
+      );
+      assert.equal(
+        (
+          await predictionsRoute.GET(
+            makeNextRequest(
+              `/api/predictions?observedAt=${encodeURIComponent(invalidTimestamp)}`,
+              { token: regToken },
+            ),
+          )
+        ).status,
+        400,
+        `predictions must reject ${invalidTimestamp}`,
+      );
+    }
     assert.equal(
       (
         await steriRoute.POST(

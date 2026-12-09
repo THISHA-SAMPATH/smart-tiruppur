@@ -9,6 +9,7 @@ import type {
   MeasurementAvailability,
   UncertaintyBasis,
 } from "./types";
+import { isValidStrictIsoTimestamp } from "./timestamps";
 
 export const CANONICAL_OUTPUT_PROVENANCE_VALUES: readonly CanonicalOutputProvenance[] = [
   "MEASURED",
@@ -119,33 +120,10 @@ function cleanOptionalString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-const ISO_TIMESTAMP_PATTERN =
-  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?$/i;
-
 function cleanOptionalTimestamp(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  const match = ISO_TIMESTAMP_PATTERN.exec(trimmed);
-  if (!match) return null;
-
-  const [, yearText, monthText, dayText, hourText, minuteText, secondText] = match;
-  const year = Number(yearText);
-  const month = Number(monthText);
-  const day = Number(dayText);
-  const hour = hourText === undefined ? 0 : Number(hourText);
-  const minute = minuteText === undefined ? 0 : Number(minuteText);
-  const second = secondText === undefined ? 0 : Number(secondText);
-  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-
-  if (
-    month < 1 || month > 12 || day < 1 || day > daysInMonth[month - 1] ||
-    hour > 23 || minute > 59 || second > 59 || !Number.isFinite(Date.parse(trimmed))
-  ) {
-    return null;
-  }
-
-  return trimmed;
+  return isValidStrictIsoTimestamp(trimmed) ? trimmed : null;
 }
 
 function cleanStringArray(values: unknown): string[] {

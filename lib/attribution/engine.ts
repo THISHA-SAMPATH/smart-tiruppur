@@ -2,6 +2,7 @@ import { INDUSTRIAL_OUTFALLS, INDUSTRIAL_UNITS_GEO } from "@/lib/digital-twin/in
 import { ENVIRONMENTAL_SENSOR_REGISTRY } from "@/lib/digital-twin/sensors";
 import type { CanonicalOutputProvenance, CanonicalProvenance } from "@/lib/provenance/types";
 import { buildCanonicalProvenance, normalizeOutputProvenance } from "@/lib/provenance/adapters";
+import { parseStrictIsoTimestamp } from "@/lib/provenance/timestamps";
 
 export type RiverPoint = [number, number]; // longitude, latitude
 export type AttributionProvenance = CanonicalOutputProvenance;
@@ -115,9 +116,8 @@ function nearest(point: RiverPoint, segments: RiverSegment[]) {
 }
 
 function parseOptionalTimestampMs(value?: string | null): number | null {
-  if (!value || typeof value !== "string" || !value.trim()) return null;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
+  if (!value) return null;
+  return parseStrictIsoTimestamp(value)?.epochMs ?? null;
 }
 
 /**
