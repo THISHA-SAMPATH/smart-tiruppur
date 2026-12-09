@@ -1,0 +1,118 @@
+﻿import assert from "node:assert/strict";
+import Module from "node:module";
+import path from "node:path";
+import test, { before } from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { GroundwaterAssessment } from "../lib/types";
+
+let getFallbackGroundwaterAssessment: typeof import("../lib/groundwater/firka-registry").getFallbackGroundwaterAssessment;
+let calculateGroundwaterDataCompleteness: typeof import("../lib/groundwater/firka-registry").calculateGroundwaterDataCompleteness;
+let validateGroundwaterAssessment: typeof import("../lib/groundwater-proxy").validateGroundwaterAssessment;
+let GroundwaterPanel: typeof import("../components/GroundwaterPanel").default;
+
+before(async () => {
+  const buildRoot = path.resolve(__dirname, "..");
+  const moduleInternals = Module as unknown as {
+    _resolveFilename: (
+      request: string,
+      parent: NodeModule | undefined,
+      isMain: boolean,
+      options?: unknown,
+    ) => string;
+  };
+  const originalResolve = moduleInternals._resolveFilename;
+  moduleInternals._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith("@/")) {
+      return originalResolve.call(this, path.join(buildRoot, request.slice(2)), parent, isMain, options);
+    }
+    return originalResolve.call(this, request, parent, isMain, options);
+  };
+
+  ({
+    getFallbackGroundwaterAssessment,
+    calculateGroundwaterDataCompleteness,
+  } = await import("../lib/groundwater/firka-registry"));
+  ({ validateGroundwaterAssessment } = await import("../lib/groundwater-proxy"));
+  GroundwaterPanel = (await import("../components/GroundwaterPanel")).default;
+});
+
+function renderPanel(assessment: GroundwaterAssessment | null): string {
+  return renderToStaticMarkup(
+    React.createElement(GroundwaterPanel, {
+      zones: [],
+      assessment,
+      selectedZoneId: "tiruppur_south",
+      multiplier: 1,
+      loading: false,
+      onZoneChange: () => {},
+      onScenarioChange: () => {},
+    }),
+  );
+}
+
+test("Groundwater fallback reports completeness separately from confidence and labels registry entries honestly", () => {
+  assert.equal(calculateGroundwaterDataCompleteness(3, 4), 0.75);
+  assert.equal(calculateGroundwaterDataCompleteness(0, 0), null);
+  assert.equal(calculateGroundwaterDataCompleteness(5, 4), null);
+
+  const fallback = getFallbackGroundwaterAssessment("tiruppur_south");
+  assert.equal(fallback.simulation.confidence, null);
+  assert.equal(fallback.simulation.data_completeness, 0.75);
+  assert.equal(fallback.canonicalProvenance?.uncertainty.confidence, null);
+  assert.equal(fallback.canonicalProvenance?.timestamp, null);
+  assert.equal(fallback.canonicalProvenance?.measurementAvailability, "UNAVAILABLE");
+  assert.equal(fallback.provenance?.has_station_provenance, false);
+  assert.equal(fallback.provenance?.has_live_observation_timestamps, false);
+
+  const html = renderPanel(fallback);
+  assert.match(html, /Data Completeness[\s\S]*?75%/);
+  assert.match(html, /Calibrated Model Confidence[\s\S]*?Not established/);
+  assert.equal(/Model Confidence[\s\S]{0,100}75(?:\.0)?%/.test(html), false);
+  assert.match(html, /Groundwater Registry Reference Values/);
+  assert.match(html, /source of individual entries is not established/i);
+  assert.match(html, /station identities and timestamps are unavailable/i);
+  assert.match(html, /not timestamped, station-verified live observations/i);
+  assert.match(html, /Registry entry #1/);
+  assert.equal(html.includes("origin/time unverified"), true);
+  assert.equal(/Telemetry Valid|Station #1|\bOffline\b|recorded across local observation piezometer wells/i.test(html), false);
+});
+
+test("Groundwater UI does not display an upstream confidence absent canonical calibration support", () => {
+  const assessment = validateGroundwaterAssessment(
+    {
+      zone_id: "tiruppur_south",
+      name: "Tiruppur South",
+      assessment_year: 2024,
+      num_piezometers: 4,
+      provenance: { source: "external_groundwater_service" },
+      cgwb_baseline: {
+        annual_extractable_resource_ham: 2985.45,
+        total_extraction_ham: 3355.65,
+        stage_percent: 112.4,
+        category: "Over Exploited",
+      },
+      simulation: {
+        status: "assessed",
+        estimated_extraction_ham: 4026.78,
+        resource_ham: 2985.45,
+        estimated_stage_percent: 134.9,
+        confidence: 0.91,
+        risk: "Over Exploited",
+        observations: [14.2, 15.1, null, 16.0],
+        valid_observations: 3,
+        total_observations: 4,
+      },
+    },
+    "tiruppur_south",
+  );
+  assert.ok(assessment);
+  assert.equal(assessment.simulation.confidence, 0.91); // Backward-compatible upstream field.
+  assert.equal(assessment.simulation.data_completeness, 0.75);
+  assert.equal(assessment.canonicalProvenance?.uncertainty.confidence, null);
+
+  const html = renderPanel(assessment);
+  assert.match(html, /Data Completeness[\s\S]*?75%/);
+  assert.match(html, /Calibrated Model Confidence[\s\S]*?Not established/);
+  assert.equal(/Calibrated Model Confidence[\s\S]{0,150}91\.0%/.test(html), false);
+});
