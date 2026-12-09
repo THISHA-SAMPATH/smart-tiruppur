@@ -1,5 +1,6 @@
 import type { DppResponse, LedgerUnit } from "@/lib/types";
 import QrCodeDisplay from "@/components/QrCodeDisplay";
+import DppComplianceSummary from "@/components/DppComplianceSummary";
 
 export interface DppDetailsLabels {
   exportPdfBtn: string;
@@ -145,9 +146,11 @@ export default function DppDetailsPanel({
             <h2 style={{ fontSize: "22px", fontWeight: 800, margin: "2px 0 6px 0", color: "var(--ink)" }}>
               {selected.name}
             </h2>
-            <p className="small muted" style={{ margin: 0, fontSize: "12.5px" }}>
-              {dpp.compliance_summary}
-            </p>
+            <DppComplianceSummary
+              dpp={dpp}
+              stale={isFallbackDpp}
+              style={{ margin: 0, fontSize: "12.5px" }}
+            />
           </div>
 
           <button

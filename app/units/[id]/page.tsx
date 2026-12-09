@@ -11,6 +11,7 @@ import { useAuth } from "@/components/AuthProvider";
 import QrCodeDisplay from "@/components/QrCodeDisplay";
 import UnitComplianceStatus from "@/components/UnitComplianceStatus";
 import UnitProfileSectionHeading from "@/components/UnitProfileSectionHeading";
+import DppComplianceSummary from "@/components/DppComplianceSummary";
 
 export default function UnitDetailPage() {
   const params = useParams<{ id: string }>();
@@ -99,6 +100,7 @@ export default function UnitDetailPage() {
             <UnitComplianceStatus
               status={unit?.compliance_status}
               loading={!unit && !unitMeta.error}
+              stale={unitMeta.stale}
             />
           </div>
 
@@ -175,7 +177,7 @@ export default function UnitDetailPage() {
               <p className="small muted" style={{ margin: 0, fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.5px" }}>
                 Compliance Rating
               </p>
-              <UnitComplianceStatus status={unit.compliance_status} variant="rating" />
+              <UnitComplianceStatus status={unit.compliance_status} stale={unitMeta.stale} variant="rating" />
             </div>
 
             <div style={{ background: "var(--paper)", padding: "14px 16px", borderRadius: "var(--radius-sm)", border: "1px solid var(--hairline)" }}>
@@ -283,9 +285,7 @@ export default function UnitDetailPage() {
                   <span className="mono small muted">{dpp.verification_id}</span>
                 </div>
 
-                <p style={{ margin: "0 0 10px 0", fontSize: "14.5px", color: "var(--ink)", lineHeight: 1.5 }}>
-                  {dpp.compliance_summary ?? "No compliance summary available."}
-                </p>
+                <DppComplianceSummary dpp={dpp} stale={dppMeta.stale} />
 
                 <div
                   style={{

@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 interface UnitComplianceStatusProps {
   status: string | null | undefined;
   loading?: boolean;
+  stale?: boolean;
   variant?: "badge" | "rating";
 }
 
@@ -18,9 +19,10 @@ export function getComplianceState(status: string | null | undefined) {
 export default function UnitComplianceStatus({
   status,
   loading = false,
+  stale = false,
   variant = "badge",
 }: UnitComplianceStatusProps) {
-  const state = getComplianceState(status);
+  const state = stale ? "unavailable" : getComplianceState(status);
   const label = loading
     ? "Loading status…"
     : state === "unavailable"

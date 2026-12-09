@@ -7,7 +7,7 @@ export const FALLBACK_UNITS: LedgerUnit[] = [
     cetp_zld_status: "Operational",
     reuse_percentage: 96.5,
     renewable_energy_percentage: 82.0,
-    compliance_status: "Compliant",
+    compliance_status: "Unavailable",
     certifications: ["GOTS 6.0", "OEKO-TEX Standard 100", "ZDHC Level 3"],
   },
   {
@@ -16,7 +16,7 @@ export const FALLBACK_UNITS: LedgerUnit[] = [
     cetp_zld_status: "Operational",
     reuse_percentage: 94.2,
     renewable_energy_percentage: 76.5,
-    compliance_status: "Compliant",
+    compliance_status: "Unavailable",
     certifications: ["ISO 14001", "GOTS Certified", "ZDHC Level 2"],
   },
   {
@@ -25,7 +25,7 @@ export const FALLBACK_UNITS: LedgerUnit[] = [
     cetp_zld_status: "Operational",
     reuse_percentage: 95.8,
     renewable_energy_percentage: 88.0,
-    compliance_status: "Compliant",
+    compliance_status: "Unavailable",
     certifications: ["EU REACH Compliant", "OEKO-TEX", "GOTS 6.0"],
   },
   {
@@ -34,7 +34,7 @@ export const FALLBACK_UNITS: LedgerUnit[] = [
     cetp_zld_status: "Operational",
     reuse_percentage: 91.0,
     renewable_energy_percentage: 68.0,
-    compliance_status: "Compliant",
+    compliance_status: "Unavailable",
     certifications: ["ZDHC Level 2", "BlueSign Approved"],
   },
   {
@@ -43,7 +43,7 @@ export const FALLBACK_UNITS: LedgerUnit[] = [
     cetp_zld_status: "Operational",
     reuse_percentage: 97.1,
     renewable_energy_percentage: 91.5,
-    compliance_status: "Compliant",
+    compliance_status: "Unavailable",
     certifications: ["GOTS 6.0", "OEKO-TEX Made in Green", "ZDHC Level 3"],
   },
   {
@@ -52,7 +52,7 @@ export const FALLBACK_UNITS: LedgerUnit[] = [
     cetp_zld_status: "Operational",
     reuse_percentage: 93.6,
     renewable_energy_percentage: 74.0,
-    compliance_status: "Compliant",
+    compliance_status: "Unavailable",
     certifications: ["ISO 14001", "GOTS 6.0"],
   },
 ];
@@ -67,7 +67,7 @@ export function getFallbackUnitDpp(unitId: string): DppResponse {
   return {
     unit_id: unit.unit_id,
     unit_profile: unit,
-    compliance_summary: `CETP / ZLD: ${unit.cetp_zld_status}. Compliance: ${unit.compliance_status}. Certifications: ${unit.certifications.join(", ")}.`,
+    compliance_summary: "Compliance status unavailable in this offline preview.",
     reuse_and_energy: {
       reuse_percentage: unit.reuse_percentage,
       renewable_energy_percentage: unit.renewable_energy_percentage,

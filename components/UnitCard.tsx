@@ -1,14 +1,8 @@
 import Link from "next/link";
 import type { LedgerUnit } from "@/lib/types";
+import UnitComplianceStatus from "./UnitComplianceStatus";
 
-export default function UnitCard({ unit }: { unit: LedgerUnit }) {
-  const isCompliant =
-    unit.compliance_status?.toLowerCase().includes("compliant") ?? true;
-  const isActionPending =
-    unit.compliance_status?.toLowerCase().includes("action") ||
-    unit.compliance_status?.toLowerCase().includes("review") ||
-    unit.compliance_status?.toLowerCase().includes("flagged");
-
+export default function UnitCard({ unit, stale = false }: { unit: LedgerUnit; stale?: boolean }) {
   return (
     <Link
       href={`/units/${unit.unit_id}`}
@@ -65,47 +59,7 @@ export default function UnitCard({ unit }: { unit: LedgerUnit }) {
               {unit.unit_id}
             </span>
 
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "5px",
-                fontSize: "11px",
-                fontWeight: 700,
-                padding: "3px 8px",
-                borderRadius: "999px",
-                background: isCompliant
-                  ? "rgba(16, 185, 129, 0.12)"
-                  : isActionPending
-                  ? "rgba(245, 158, 11, 0.12)"
-                  : "rgba(239, 68, 68, 0.12)",
-                color: isCompliant
-                  ? "#059669"
-                  : isActionPending
-                  ? "#d97706"
-                  : "#dc2626",
-                border: isCompliant
-                  ? "1px solid rgba(16, 185, 129, 0.3)"
-                  : isActionPending
-                  ? "1px solid rgba(245, 158, 11, 0.3)"
-                  : "1px solid rgba(239, 68, 68, 0.3)",
-                flexShrink: 0,
-              }}
-            >
-              <span
-                style={{
-                  width: "6px",
-                  height: "6px",
-                  borderRadius: "50%",
-                  background: isCompliant
-                    ? "#10b981"
-                    : isActionPending
-                    ? "#f59e0b"
-                    : "#ef4444",
-                }}
-              />
-              {unit.compliance_status || (isCompliant ? "Compliant" : "Review")}
-            </span>
+            <UnitComplianceStatus status={unit.compliance_status} stale={stale} />
           </div>
 
           {/* Facility Name with fixed min-height for uniform row alignment across grid */}

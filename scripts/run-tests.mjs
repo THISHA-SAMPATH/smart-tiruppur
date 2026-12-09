@@ -10,6 +10,7 @@ const tmpBuildDir = fs.mkdtempSync(path.join(os.tmpdir(), "smart-tiruppur-tests-
 const OFFLINE_SUITES = [
   "tests/about-scientific-claims.test.ts",
   "tests/unit-page-integrity.test.ts",
+  "tests/unit-compliance-provenance.test.ts",
   "tests/operational-provenance-claims.test.ts",
   "tests/gateway-session-security.test.ts",
   "tests/api-security.test.ts",
