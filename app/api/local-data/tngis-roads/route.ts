@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
+import { isAuthorizedLocalTngisRoadAccess } from "../../../../lib/local-data/tngis-roads-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,13 +12,6 @@ const TNGIS_ROADS_FILE = path.join(
   "restricted",
   "tiruppur-roads.tngis.geojson",
 );
-
-export function isAuthorizedLocalTngisRoadAccess(
-  nodeEnv: string | undefined,
-  localAuthorization: string | undefined,
-): boolean {
-  return nodeEnv === "development" && localAuthorization === "true";
-}
 
 /**
  * The source extract has no documented public redistribution permission.

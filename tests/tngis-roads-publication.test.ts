@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { GET, isAuthorizedLocalTngisRoadAccess } from "../app/api/local-data/tngis-roads/route";
+import { GET } from "../app/api/local-data/tngis-roads/route";
+import { isAuthorizedLocalTngisRoadAccess } from "../lib/local-data/tngis-roads-access";
 
 test("regional TNGIS roads are denied unless explicitly authorized in local development", async () => {
   assert.equal(
