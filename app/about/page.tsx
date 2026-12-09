@@ -53,7 +53,7 @@ export default function AboutPage() {
               margin: "0 0 32px",
             }}
           >
-            NoyyalSense combines physics-aware river telemetry, cryptographic compliance ledgers, and CGWB groundwater risk modeling to transform South India&rsquo;s textile capital into a global benchmark for sustainable industrial ecosystems.
+            NoyyalSense brings together river sensor data, tamper-evident records, and CGWB-based groundwater assessments to support environmental monitoring and decision-making in Tiruppur&rsquo;s textile sector.
           </p>
         </div>
 
@@ -71,7 +71,7 @@ export default function AboutPage() {
         >
           <div style={{ padding: "24px", borderRight: "1px solid #d8d0bc" }}>
             <strong style={{ font: "500 36px 'Fraunces', serif", color: "#1f2a24", display: "block" }}>$4B+</strong>
-            <span style={{ fontSize: "13px", color: "#4b5850" }}>Annual Textile Exports Protected</span>
+            <span style={{ fontSize: "13px", color: "#4b5850" }}>Textile export economy context</span>
           </div>
           <div style={{ padding: "24px", borderRight: "1px solid #d8d0bc" }}>
             <strong style={{ font: "500 36px 'Fraunces', serif", color: "#3e6b63", display: "block" }}>6 FIRKAs</strong>
@@ -82,8 +82,8 @@ export default function AboutPage() {
             <span style={{ fontSize: "13px", color: "#4b5850" }}>Tamper-Evident Green Ledger</span>
           </div>
           <div style={{ padding: "24px" }}>
-            <strong style={{ font: "500 36px 'Fraunces', serif", color: "#9c3b22", display: "block" }}>100% DPP</strong>
-            <span style={{ fontSize: "13px", color: "#4b5850" }}>Verifiable Product Passports</span>
+            <strong style={{ font: "500 36px 'Fraunces', serif", color: "#9c3b22", display: "block" }}>DPP</strong>
+            <span style={{ fontSize: "13px", color: "#4b5850" }}>Environmental records and provenance</span>
           </div>
         </div>
       </section>
@@ -114,7 +114,7 @@ export default function AboutPage() {
                 Known worldwide as the <strong>Dollar City</strong>, Tiruppur produces over 90% of India&rsquo;s cotton knitwear exports. However, rapid growth along the Noyyal River basin created severe stress on local water resources, leading to strict Zero Liquid Discharge (ZLD) mandates and Central Ground Water Board (CGWB) extraction monitoring.
               </p>
               <p style={{ fontSize: "15px", lineHeight: 1.7, color: "#4b5850", marginBottom: "0" }}>
-                NoyyalSense bridges the gap between regulatory enforcement and industrial competitiveness. By deploying Bayesian uncertainty models, regulators gain high-confidence evidence without false accusations, while compliant textile facilities issue verifiable <strong>Digital Product Passports (DPP)</strong> that prove environmental stewardship to international apparel brands.
+                NoyyalSense supports environmental risk assessment by bringing together sensor observations, modeled analysis, and traceable records. Inference outputs can help guide investigation; confidence and evidence availability depend on input quality and validation. <strong>Digital Product Passports (DPP)</strong> organize environmental records and their provenance for review, but do not independently establish compliance or prove environmental stewardship.
               </p>
             </div>
 
@@ -132,13 +132,13 @@ export default function AboutPage() {
               </h3>
               <ul style={{ paddingLeft: "20px", margin: 0, fontSize: "14.5px", lineHeight: 1.8 }}>
                 <li style={{ marginBottom: "10px" }}>
-                  <strong>Global Buyer Confidence:</strong> International buyers verify fabric environmental compliance via public QR codes.
+                  <strong>Environmental Record Access:</strong> Public QR codes let buyers review available product records and their verification status.
                 </li>
                 <li style={{ marginBottom: "10px" }}>
-                  <strong>Fair Regulatory Action:</strong> Bayesian models distinguish baseline noise from real discharge events, eliminating false penalties.
+                  <strong>Decision Support:</strong> Inference compares sensor patterns with modeled baselines to help prioritize investigation. Results are assessments, not proof of a discharge or a basis for automatic penalties.
                 </li>
                 <li style={{ marginBottom: "10px" }}>
-                  <strong>Groundwater Table Protection:</strong> Real-time FIRKA zone risk modeling balances industrial extraction with artificial recharge.
+                  <strong>Groundwater Assessment:</strong> FIRKA-level assessments compare reported extraction and recharge information to describe groundwater stress; they do not represent live well telemetry.
                 </li>
                 <li>
                   <strong>Democratized Citizen Action:</strong> Enables public pollution reporting with transparent status tracking.
@@ -195,7 +195,7 @@ export default function AboutPage() {
               1. Physics-Aware Sensor Telemetry
             </h3>
             <p style={{ fontSize: "14px", lineHeight: 1.65, color: "#4b5850", margin: 0 }}>
-              Monitors pH, Electrical Conductivity (EC), Turbidity, and Flow across Noyyal reaches. Evaluates posterior probability distributions to categorize events into <strong>Investigate</strong>, <strong>Normal</strong>, or <strong>Abstain</strong>.
+              Supports analysis of pH, Electrical Conductivity (EC), Turbidity, and Flow where sensor observations are available. Inference evaluates input patterns and categorizes outputs as <strong>Investigate</strong>, <strong>Normal</strong>, or <strong>Abstain</strong>; modeled assessments are distinct from measured observations.
             </p>
           </div>
 
@@ -227,7 +227,7 @@ export default function AboutPage() {
               2. Cryptographic Green Ledger
             </h3>
             <p style={{ fontSize: "14px", lineHeight: 1.65, color: "#4b5850", margin: 0 }}>
-              Writes sensor logs, Bayesian attributions, and regulatory actions into an immutable SHA-256 hash chain. Powers public Digital Product Passports (DPP) with instant QR code verification.
+              Records submitted sensor logs, inference outputs, and regulatory actions in a tamper-evident SHA-256 hash chain. Public Digital Product Passports (DPP) provide access to available records and passport verification status; the records do not independently certify environmental compliance.
             </p>
           </div>
 
@@ -259,7 +259,7 @@ export default function AboutPage() {
               3. CGWB FIRKA Groundwater Modeling
             </h3>
             <p style={{ fontSize: "14px", lineHeight: 1.65, color: "#4b5850", margin: 0 }}>
-              Calculates annual recharge vs. draft across Tiruppur&rsquo;s 6 administrative FIRKAs. Categorizes groundwater stress levels into Safe, Semi-Critical, Critical, and Over-Exploited.
+              Summarizes annual recharge and extraction information for Tiruppur&rsquo;s 6 administrative FIRKAs. Categorizes groundwater stress levels into Safe, Semi-Critical, Critical, and Over-Exploited using the available assessment data.
             </p>
           </div>
 
@@ -337,7 +337,7 @@ export default function AboutPage() {
               Standalone Physics River & Sensor CLI Simulator
             </h2>
             <p style={{ fontSize: "15px", lineHeight: 1.65, color: "#4b5850", marginBottom: "20px" }}>
-              Demonstrate 1D Advection-Dispersion mass transport physics, downstream chemical plume arrival times, and real-time Bayesian probability calculations directly in the terminal for academic evaluation.
+              Demonstrate 1D Advection-Dispersion mass transport physics, downstream chemical plume arrival times, and Bayesian probability calculations using simulated inputs in a terminal exercise for academic evaluation. These outputs are illustrative, not measured plume observations.
             </p>
 
             <div
@@ -393,7 +393,7 @@ export default function AboutPage() {
             Ready to Explore Smart Tiruppur?
           </h2>
           <p style={{ fontSize: "15px", color: "#a3b0a8", marginBottom: "28px" }}>
-            Access role-based workspaces or explore live GIS maps and verified compliance ledgers.
+            Access role-based workspaces, explore GIS maps, and review ledger integrity and verification status.
           </p>
 
           <div style={{ display: "flex", justifyContent: "center", gap: "14px", flexWrap: "wrap" }}>
