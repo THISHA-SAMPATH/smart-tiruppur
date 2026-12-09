@@ -22,6 +22,7 @@ const OFFLINE_SUITES = [
   "tests/external-proxy-security.test.ts",
   "tests/digital-twin-projection.test.ts",
   "tests/dem-acquisition-validation.test.ts",
+  "tests/firka-boundary-generator-safety.test.ts",
   "tests/dem-renderer-integration.test.ts",
   "tests/renderer-lifecycle.test.ts",
   "tests/roads-batching.test.ts",
