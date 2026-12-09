@@ -29,6 +29,11 @@ import {
 } from "../lib/digital-twin/sensors";
 import { buildVegetationLayer } from "../lib/digital-twin/vegetation";
 import { FALLBACK_UNITS } from "../lib/ledger/fallback-units";
+import {
+  buildIndustrialAreaPopupContent,
+  getIndustrialAreaDisplayMetadata,
+} from "../lib/digital-twin/industrial-area-display";
+import { osmToGeoJSON } from "../scripts/fetch-industrial-areas.js";
 import type { LayerBuilderContext, TerrainGrid } from "../lib/digital-twin/types";
 
 function readRepoFile(relPath: string): string {
@@ -176,6 +181,48 @@ test("Phase 3A.3E.2: Synthetic datasets resolve ID collisions, fix industrial Ge
   assert.equal(inspectorSrc.includes('|| "Dyeing"'), false);
   assert.equal(inspectorSrc.includes('|| "COMPLIANT"'), false);
   assert.match(inspectorSrc, /isSimulatedFacilityId/);
+});
+
+test("industrial-area rendering and acquisition preserve source provenance and never invent fallback boundaries", () => {
+  const mapPage = readRepoFile("components/TiruppurMap.tsx");
+  assert.match(mapPage, /Industrial Areas — simulated demo polygons \(not authoritative\)/);
+
+  const collection = readRepoJson("public/geo/tiruppur-industrial-areas.geojson");
+  const metadata = getIndustrialAreaDisplayMetadata(collection.features[0], collection);
+  const popup = buildIndustrialAreaPopupContent(metadata);
+
+  assert.equal(metadata.sourceType, "SIMULATED_DEMONSTRATION");
+  assert.match(popup, /Data class:<\/strong> SIMULATED_DEMONSTRATION/);
+  assert.match(popup, /Source: Simulated Demonstration Polygons/);
+  assert.match(popup, /not surveyed boundaries|not an authoritative industrial boundary/i);
+  assert.doesNotMatch(popup, /Source: OpenStreetMap|OSM Feature/);
+
+  const osm = osmToGeoJSON({
+    elements: [
+      { type: "node", id: 1, lon: 77.3, lat: 11.1 },
+      { type: "node", id: 2, lon: 77.31, lat: 11.1 },
+      { type: "node", id: 3, lon: 77.31, lat: 11.11 },
+      { type: "node", id: 4, lon: 77.3, lat: 11.1 },
+      { type: "way", id: 123, nodes: [1, 2, 3, 4], tags: { landuse: "industrial" } },
+      { type: "way", id: 124, nodes: [1, 2, 3], tags: { landuse: "industrial" } },
+    ],
+  });
+
+  assert.equal(osm.features.length, 1, "unclosed ways must not be turned into polygons");
+  assert.equal(osm.features[0].id, "way/123");
+  assert.equal(osm.features[0].properties.osm_id, 123);
+  assert.equal(osm.sourceType, "OPEN_DATA");
+  assert.equal(osm.license, "Open Database License (ODbL) 1.0");
+  assert.equal(osm.features[0].properties.industrial_type, null);
+  const osmPopup = buildIndustrialAreaPopupContent(
+    getIndustrialAreaDisplayMetadata(osm.features[0], osm),
+  );
+  assert.match(osmPopup, /OpenStreetMap contributors/);
+  assert.match(osmPopup, /Open Database License \(ODbL\) 1\.0/);
+  assert.match(osmPopup, /openstreetmap\.org\/copyright/);
+
+  const empty = osmToGeoJSON({ elements: [] });
+  assert.equal(empty.features.length, 0, "empty acquisition must not synthesize industrial geometry");
 });
 
 test("Phase 3A.3E.2: Industrial, infrastructure, vegetation, and stations ground to Copernicus DEM and skip NoData/out-of-bounds", () => {

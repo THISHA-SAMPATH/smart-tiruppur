@@ -3,6 +3,10 @@
 import { useEffect, useState } from "react";
 import { GeoJSON } from "react-leaflet";
 import type { FeatureCollection } from "geojson";
+import {
+  buildIndustrialAreaPopupContent,
+  getIndustrialAreaDisplayMetadata,
+} from "@/lib/digital-twin/industrial-area-display";
 
 export default function IndustrialAreasLayer() {
   const [geoData, setGeoData] = useState<FeatureCollection | null>(null);
@@ -27,10 +31,7 @@ export default function IndustrialAreasLayer() {
   };
 
   const onEachFeature = (feature: any, layer: any) => {
-    const name = feature.properties?.name || "Tiruppur Industrial Area";
-    const location = feature.properties?.location || "Tiruppur, Tamil Nadu";
-    const landuse = feature.properties?.landuse || "industrial";
-    const industrialType = feature.properties?.industrial_type || "textile_processing";
+    const metadata = getIndustrialAreaDisplayMetadata(feature, geoData);
 
     layer.on({
       mouseover: (e: any) => {
@@ -47,24 +48,12 @@ export default function IndustrialAreasLayer() {
       },
     });
 
-    layer.bindTooltip(`${name} · ${location}`, {
+    layer.bindTooltip(`${metadata.name} · ${metadata.location}`, {
       sticky: true,
       className: "industrial-area-tooltip",
     });
 
-    layer.bindPopup(`
-      <div style="font-family: 'IBM Plex Sans', sans-serif; padding: 4px; min-width: 180px;">
-        <h4 style="margin: 0 0 6px; font-family: 'Fraunces', serif; color: #78350f; font-size: 15px;">${name}</h4>
-        <div style="font-size: 12px; line-height: 1.5; color: #4b5850;">
-          <div><strong>Location:</strong> ${location}</div>
-          <div><strong>OSM Feature:</strong> landuse=${landuse}</div>
-          <div><strong>Type:</strong> ${industrialType}</div>
-        </div>
-        <div style="font-size: 11px; color: #6b7280; margin-top: 8px; border-top: 1px solid #e5e7eb; padding-top: 4px;">
-          Source: OpenStreetMap
-        </div>
-      </div>
-    `);
+    layer.bindPopup(buildIndustrialAreaPopupContent(metadata));
   };
 
   return <GeoJSON data={geoData} style={defaultStyle} onEachFeature={onEachFeature} />;
