@@ -174,54 +174,19 @@ To ensure scientific integrity and visual consistency, all figures should be cap
 
 ### Figure 8: System Architecture and Scientific Data Lineage Diagram
 
-* **Type:** Vector architectural diagram / schematic.
-* **Structure:** High-level representation of data ingestion, spatial calculation engines, state management, and MapLibre rendering components.
-* **Diagram Definition (Mermaid):**
-```mermaid
-graph TD
-    subgraph Data Sources & Registries
-        D1[OpenFreeMap Liberty / OSM<br>Vector Basemap & Buildings]
-        D2[OSM River GeoJSON<br>Noyyal LineString 220KB]
-        D3[TNPCB Official NWMP<br>3 Station Coordinates]
-        D4[CGWB Dynamic Assessment 2024<br>33 Firka Baseline Ham]
-        D5[Synthetic Facilities & Telemetry<br>12 Units & Demo Readings]
-    end
-
-    subgraph Analytical Engines
-        E1[Trace Pollution Snapping Engine<br>Polyline Geodesic Snapping]
-        E2[Terrain Flood Risk Pipeline<br>Multi-Criteria Elevation Scoring]
-        E3[Groundwater Service Client<br>Parametric Extraction Multipliers]
-        E4[STERI Sensitivity Engine<br>Multi-Criteria Weighted Index]
-    end
-
-    subgraph User Experience Layer
-        U1[MapLibre GL JS WebGL Engine<br>2D/3D Extrusions & Vector Layers]
-        U2[Interactive Entity Markers<br>DOM Popups & Status Badges]
-        U3[Scenario Comparison Module<br>Side-by-Side Analysis & Deltas]
-    end
-
-    D1 --> U1
-    D2 --> U1
-    D2 --> E1
-    D3 --> E1
-    D4 --> E3
-    D5 --> E1
-    E1 --> U1
-    E2 --> U1
-    E2 --> U3
-    E3 --> U1
-    E3 --> U3
-    E4 --> U3
-    U1 --> U2
-```
+* **Type:** Publication-quality vector architecture schematic with PNG preview.
+* **Files:** [`fig-08-system-architecture.svg`](figures/fig-08-system-architecture.svg) (scalable source) and [`fig-08-system-architecture.png`](figures/fig-08-system-architecture.png) (2400 x 1560 preview).
+* **Architecture represented:** OpenFreeMap/OSM mapped sources, Copernicus GLO-30 DSM grid, CGWB FIRKA baseline, TNPCB station metadata, client GIS preparation, flood/groundwater/trace/STERI calculation paths, Next.js pages and protected API routes, Prisma/PostgreSQL operational records, and MapLibre/Three.js views.
+* **Provenance distinctions:** Mapped/open data, derived GIS, modelled calculations, explicit synthetic/demo inputs, and unavailable/unvalidated information use separate labels and colors. TNPCB station coordinates are metadata only; live readings are unavailable. Synthetic facility/outfall archetypes are not shown as observed infrastructure.
 * **Publication Caption:**
-  > **Figure 8. System architecture and data lineage of the Smart Tiruppur Environmental Digital Twin.** Schematic illustrating the separation between authoritative open GIS layers (OpenFreeMap, OpenStreetMap), official government environmental registries (TNPCB stations, CGWB 2024 groundwater statistics), and simulated demonstration datasets. Analytical calculation engines (Trace Pollution, Flood Exposure, Groundwater Assessment, and STERI Sensitivity) feed into a unified client-side MapLibre GL JS visualization engine and the Scenario Comparison decision-support interface.
+  > **Figure 8. Implementation-grounded architecture and data lineage of the Smart Tiruppur digital twin.** OpenFreeMap vector tiles supply the `/terrain-map-prototype` basemap; OSM-derived GeoJSON and the validated Copernicus GLO-30 DSM grid feed client GIS processing and `/terrain` rendering. CGWB 2024 FIRKA statistics provide an administrative groundwater baseline, while TNPCB/CPCB NWMP records provide station coordinates and metadata only. Flood indicators use fixed estimated sector profiles and rainfall scenarios, not the raster DEM; groundwater scenarios, pollution-trace heuristics, and STERI sensitivity outputs are decision-support calculations. Explicitly simulated demo inputs remain distinct from mapped data. Protected Next.js API routes apply access controls and service validation; Prisma/PostgreSQL stores identity and operational workflow records, not environmental telemetry. The diagram does not imply live monitoring, field validation, physical drain connectivity, or calibrated hydraulic predictions.
+* **Disclosed Limitations:** The figure documents repository code paths and is not a deployed-system topology or empirical validation result. Regional TNGIS road geometry is local-only while redistribution permission is undocumented. No live TNPCB readings or field-verified facility/outfall inventory are represented.
 
 ---
 
 ## 3. Practical Figure-Capture Checklist
 
-> **Phase 3A.7 capture record (2026-12-09):** No screenshots or visual media were captured. The existing `.next` production build predates the source changes, and starting `next dev` would modify generated assets that this phase is required to preserve. No current-source app server was available, so the planned figures were not visually inspected. All figure assets remain `PLANNED / NOT CAPTURED`; captions describe intended, provenance-correct states and are not evidence that those states were rendered.
+> **Phase 3A.7 capture record (2026-12-09):** FIG-08 is a static architecture diagram; its SVG and PNG were rendered and visually inspected. No application/browser screenshots were captured because the current source was not served in a browser. FIG-08 is the only completed research figure in this record; FIG-01 through FIG-07 and FIG-09 remain `PLANNED / NOT CAPTURED`.
 
 ### 3.1 Figure Reproduction Matrix
 
@@ -234,5 +199,5 @@ graph TD
 | **FIG-05**<br>Multi-Sector Flood Accumulation | `/terrain-map-prototype` | Flood Exposure active; select `HEAVY_RAIN` scenario (150 mm/day) | **Layers:** 6 circular sector risk badges, flood analysis card.<br>**Camera:** Center `[77.3480, 11.1100]`, Zoom `13.2`, Pitch `20.0°`, Bearing `0.0°`. | Sector risk classification badges (`LOW` to `CRITICAL`), peak accumulation ($1.45\text{ m}$ at Kasipalayam). | Point-based scalar screening indicators across 6 nominal profiles; does not represent 2D inundation polygons or building depths. | `PLANNED / NOT CAPTURED` |
 | **FIG-06**<br>CGWB 2024 Firka Groundwater Stress | `/terrain-map-prototype` | Groundwater Assessment active; select `Tiruppur South` Firka | **Layers:** 33 Firka centroid badges, Groundwater detail panel.<br>**Camera:** Center `[77.3600, 11.0900]`, Zoom `11.8`, Pitch `0.0°`, Bearing `0.0°`. | CGWB extraction stage scale, Firka metrics ($2,985.45\text{ ham}$ resource, $3,355.65\text{ ham}$ draft, $112.4\%$ stage, Over-Exploited). | Mapped markers represent administrative Firka centroids; not borehole coordinates, aquifer surfaces, or live telemetry. | `PLANNED / NOT CAPTURED` |
 | **FIG-07**<br>Side-by-Side Scenario Comparison | `/terrain-map-prototype` | Open **⚖️ Compare Scenarios**; select Flood domain; Baseline `BASELINE` vs. Alternative `HEAVY_RAIN` | **Layers:** Expanded 420px panel with side-by-side comparison table, delta indicators, map sync active.<br>**Camera:** Center `[77.3411, 11.1085]`, Zoom `13.0`, Pitch `15.0°`, Bearing `0.0°`. | Metric rows, baseline vs. alternative columns, absolute delta ($\Delta$), percentage change ($\%\Delta$), interpretation text. | Evaluates supported model outputs only; zero baselines handled as "N/A (base 0)"; does not conflate disparate physical units. | `PLANNED / NOT CAPTURED` |
-| **FIG-08**<br>System Architecture & Lineage | Schematic Diagram | Generated vector diagram / Mermaid graph | **Layers:** Architectural components: GIS Open Data, Official Registries, Simulated Feeds, Analytical Engines, Presentation Layer. | Lineage categorization keys (Open Data, Official Baseline, Modelled, Simulated). | Distinguishes software architecture and data provenance from empirical field validation. | `PLANNED / NOT CAPTURED` |
+| **FIG-08**<br>System Architecture & Data Lineage | Architecture schematic | Static repository-grounded diagram; no running-app capture | **Layers:** OpenFreeMap/OSM; Copernicus DSM; CGWB FIRKA; TNPCB station metadata; GIS/provenance processing; analytical modules; Next.js APIs; Prisma/PostgreSQL; MapLibre and Three.js. | Provenance key distinguishes mapped/open, derived, modelled, simulated and unavailable inputs/outputs. | TNPCB records are station metadata only; synthetic facilities/outfalls are not observed infrastructure; no live monitoring or field validation is claimed. | `CAPTURED / INSPECTED (2026-12-09)` |
 | **FIG-09**<br>3D Terrain Explorer & Canvas Figure | `/terrain` | Role: Regulator View; Lighting preset: Noon; select a mapped feature | **Layers:** Three.js terrain mesh interpolated from the Copernicus GLO-30 DSM (not photogrammetry or a bare-earth DTM); mapped OSM building footprints with OSM-tagged or estimated display heights; mapped river centerline and roads; TNPCB station markers containing station metadata only. Any enabled facility, sensor-reading, or transport demonstrations must remain labelled simulated. <br>**Action:** Click **`Figure`** toolbar button. | Burned-in header: *"TIRUPPUR ENVIRONMENTAL DIGITAL TWIN [SIMULATED DEMO INPUTS]"* and active-layer provenance labels. | The canvas export is a visualization, not a survey or field-validation result. DSM elevations include surface features; estimated building heights are not surveyed. The figure remains `PLANNED / NOT CAPTURED` until captured and reviewed. | `PLANNED / NOT CAPTURED` |
