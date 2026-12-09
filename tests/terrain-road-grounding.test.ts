@@ -15,7 +15,6 @@ import {
   buildTerrainLayer,
   createTerrainSurfaceSampler,
   TERRAIN_PLANE_DEPTH,
-  TERRAIN_PLANE_SEGMENTS,
   TERRAIN_PLANE_WIDTH,
 } from "../lib/digital-twin/terrain";
 import { LayerBuilderContext, TerrainGrid } from "../lib/digital-twin/types";
@@ -117,17 +116,20 @@ describe("Phase 3A.4.2B.1: Rendered Terrain Surface Sampler, Road & Bridge Groun
 
     const sampler = createTerrainSurfaceSampler(grid);
     const raycaster = new THREE.Raycaster();
-    const stepX = TERRAIN_PLANE_WIDTH / TERRAIN_PLANE_SEGMENTS;
-    const stepZ = TERRAIN_PLANE_DEPTH / TERRAIN_PLANE_SEGMENTS;
+    const stepX = TERRAIN_PLANE_WIDTH / sampler.segmentsX;
+    const stepZ = TERRAIN_PLANE_DEPTH / sampler.segmentsZ;
 
     // Probe interior points in both triangle halves across scattered cells
     const sampleCells = [
-      [15, 18],
-      [42, 57],
-      [60, 60],
-      [88, 33],
-      [112, 105],
-    ];
+      [0.12, 0.15],
+      [0.35, 0.48],
+      [0.5, 0.5],
+      [0.73, 0.28],
+      [0.88, 0.86],
+    ].map(([fx, fz]) => [
+      Math.min(sampler.segmentsX - 1, Math.floor(sampler.segmentsX * fx)),
+      Math.min(sampler.segmentsZ - 1, Math.floor(sampler.segmentsZ * fz)),
+    ]);
 
     for (const [ix, iz] of sampleCells) {
       // Lower-left triangle (ia, ib, id): u + v <= 1
