@@ -41,8 +41,14 @@ function normalizeDecision(raw: "INVESTIGATE" | "ABSTAIN"): Decision {
   return raw === "INVESTIGATE" ? "investigate" : "abstain";
 }
 
+function validProbability(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
+    ? value
+    : null;
+}
+
 function estimateSeverity(
-  confidence: number | undefined,
+  confidence: number | null | undefined,
   decision: Decision,
 ): ContractEvent["estimated_release_severity"] {
   if (decision !== "investigate" || confidence == null) return null;
@@ -75,33 +81,49 @@ export function adaptHariEvent(raw: HariSimulateEventResponse): ContractEvent {
         unit,
         probability,
       }));
-  const topCandidates: TopCandidate[] = posterior.map((c) => ({
-    unit_id: toLedgerUnitId(c.unit),
-    probability: c.probability,
-  }));
+  const topCandidates: TopCandidate[] = posterior.flatMap((candidate) => {
+    const probability = validProbability(candidate.probability);
+    return typeof candidate.unit === "string" && candidate.unit.trim() && probability !== null
+      ? [{ unit_id: toLedgerUnitId(candidate.unit), probability }]
+      : [];
+  });
 
   const mostLikelySource =
     decision === "investigate" && raw.decision.unit
       ? toLedgerUnitId(raw.decision.unit)
       : (topCandidates[0]?.unit_id ?? null);
 
-  const confidence =
-    raw.decision.confidence ?? topCandidates[0]?.probability ?? 0;
+  const suppliedConfidence = raw.decision.confidence;
+  const confidence = validProbability(suppliedConfidence);
+  const topPosteriorProbability = topCandidates[0]?.probability ?? null;
 
-  const missingCount = raw.sensor_health?.missing_count ?? 0;
-  const driftDetected = raw.sensor_health?.drift_detected ?? false;
+  const rawMissingCount = raw.sensor_health?.missing_count;
+  const rawDriftDetected = raw.sensor_health?.drift_detected;
+  const sensorHealthComplete =
+    typeof rawMissingCount === "number" &&
+    Number.isInteger(rawMissingCount) &&
+    rawMissingCount >= 0 &&
+    rawMissingCount <= 1000 &&
+    typeof rawDriftDetected === "boolean";
+  const missingCount =
+    typeof rawMissingCount === "number" &&
+    Number.isInteger(rawMissingCount) &&
+    rawMissingCount >= 0 &&
+    rawMissingCount <= 1000
+      ? rawMissingCount
+      : null;
+  const driftDetected = typeof rawDriftDetected === "boolean" ? rawDriftDetected : null;
 
-  const gap =
-    topCandidates.length >= 2
-      ? topCandidates[0].probability - topCandidates[1].probability
-      : 1;
+  const gap = topCandidates.length >= 2
+    ? topCandidates[0].probability - topCandidates[1].probability
+    : null;
   const evidenceSufficiency: ContractEvent["evidence_sufficiency"] =
-    decision === "abstain" ||
-    confidence < 0.55 ||
-    gap < 0.15 ||
-    missingCount > 1
+    decision === "abstain" || confidence !== null && confidence < 0.55 || gap !== null && gap < 0.15 ||
+    (missingCount !== null && missingCount > 0) || driftDetected === true
       ? "insufficient"
-      : "adequate";
+      : confidence !== null && sensorHealthComplete && gap !== null
+        ? "adequate"
+        : "unknown";
 
   return {
     event_id: raw.event_id,
@@ -111,8 +133,8 @@ export function adaptHariEvent(raw: HariSimulateEventResponse): ContractEvent {
     most_likely_source: mostLikelySource,
     source_probability:
       decision === "investigate"
-        ? confidence
-        : (topCandidates[0]?.probability ?? null),
+        ? (validProbability(suppliedConfidence) ?? topPosteriorProbability)
+        : topPosteriorProbability,
     top_candidates: topCandidates,
     estimated_release_severity: estimateSeverity(confidence, decision),
     confidence,
@@ -145,10 +167,7 @@ export function mapLedgerEntryToContractEvent(
       ? rawDecision
       : "abstain";
 
-  const confidence =
-    typeof entry.confidence === "number" && Number.isFinite(entry.confidence)
-      ? Math.min(1, Math.max(0, entry.confidence))
-      : 0;
+  const confidence = validProbability(entry.confidence);
 
   return {
     event_id: entry.event_id,
@@ -161,10 +180,12 @@ export function mapLedgerEntryToContractEvent(
     estimated_release_severity: null,
     confidence,
     evidence_sufficiency:
-      decision === "abstain" ? "insufficient" : "adequate",
+      decision === "abstain" || (confidence !== null && confidence < 0.55)
+        ? "insufficient"
+        : "unknown",
     sensor_conditions: {
-      missing_sensor_count: 0,
-      drift_detected: false,
+      missing_sensor_count: null,
+      drift_detected: null,
     },
     explanation:
       decision === "investigate"

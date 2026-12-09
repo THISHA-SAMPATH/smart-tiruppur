@@ -49,13 +49,29 @@ const VALID_GROUNDWATER_RISKS = new Set<GroundwaterRisk>([
   "Over Exploited",
 ]);
 
-const EXTERNAL_GROUNDWATER_PROVENANCE: GroundwaterProvenance = {
-  source: "external_groundwater_service",
-  has_live_observation_timestamps: false,
-  has_station_provenance: false,
-  limitation:
-    "Upstream groundwater service supplies CGWB 2024 baseline and modelled extraction stress outputs without per-reading sensor timestamps or piezometer station identifiers.",
-};
+const GROUNDWATER_PROVENANCE_LIMITATION =
+  "The groundwater response schema carries no per-reading sensor timestamps or piezometer station identifiers; source identity and validation are not established unless supplied by the upstream provenance metadata.";
+
+function sanitizeJsonMetadata(value: unknown, depth = 0): unknown {
+  if (value === null || typeof value === "boolean") return value;
+  if (typeof value === "string") return value.length <= 2048 ? value : undefined;
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (depth >= 4) return undefined;
+  if (Array.isArray(value)) {
+    return value.slice(0, 100).flatMap((item) => {
+      const safe = sanitizeJsonMetadata(item, depth + 1);
+      return safe === undefined ? [] : [safe];
+    });
+  }
+  if (!isPlainRecord(value)) return undefined;
+  const clean: Record<string, unknown> = Object.create(null);
+  for (const [key, item] of Object.entries(value).slice(0, 100)) {
+    if (key.length === 0 || key.length > 128 || key === "__proto__") continue;
+    const safe = sanitizeJsonMetadata(item, depth + 1);
+    if (safe !== undefined) clean[key] = safe;
+  }
+  return clean;
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -78,12 +94,56 @@ function asFiniteNumber(value: unknown): number | null {
 }
 
 function hasKnownUpstreamProvenance(raw: Record<string, unknown>): boolean {
-  if (raw.provenance === undefined) return false;
   if (!isPlainRecord(raw.provenance)) return false;
   return (
     raw.provenance.source === "external_groundwater_service" ||
     raw.provenance.source === "local_cgwb_baseline"
   );
+}
+
+function validateGroundwaterProvenance(raw: unknown): GroundwaterProvenance {
+  const safeRecord = isPlainRecord(raw)
+    ? (sanitizeJsonMetadata(raw) as Record<string, unknown> | undefined) ?? {}
+    : {};
+  const upstreamMetadata: Record<string, unknown> = Object.create(null);
+  for (const [key, value] of Object.entries(safeRecord)) {
+    if (key !== "source") {
+      upstreamMetadata[key] = value;
+    }
+  }
+  return {
+    source: asNonEmptyString(safeRecord.source, 128),
+    // The validated proxy schema has neither per-reading timestamps nor station ids.
+    has_live_observation_timestamps: false,
+    has_station_provenance: false,
+    limitation: GROUNDWATER_PROVENANCE_LIMITATION,
+    ...(Object.keys(upstreamMetadata).length > 0 ? { upstream_metadata: upstreamMetadata } : {}),
+  };
+}
+
+function aggregateGroundwaterProvenance(
+  assessments: Record<string, GroundwaterAssessment>,
+): GroundwaterProvenance {
+  const provenances = Object.values(assessments).flatMap((assessment) =>
+    assessment.provenance ? [assessment.provenance] : [],
+  );
+  if (provenances.length === 0) {
+    return {
+      source: null,
+      has_live_observation_timestamps: null,
+      has_station_provenance: null,
+      limitation: GROUNDWATER_PROVENANCE_LIMITATION,
+    };
+  }
+  const first = provenances[0];
+  if (provenances.every((item) => JSON.stringify(item) === JSON.stringify(first))) return first;
+  return {
+    source: null,
+    has_live_observation_timestamps: false,
+    has_station_provenance: false,
+    limitation: GROUNDWATER_PROVENANCE_LIMITATION,
+    upstream_metadata: { sources: provenances },
+  };
 }
 
 function buildZoneCanonicalProvenance(knownSource: boolean): CanonicalProvenance {
@@ -96,7 +156,7 @@ function buildZoneCanonicalProvenance(knownSource: boolean): CanonicalProvenance
           {
             name: "Upstream groundwater zone metadata",
             hasTelemetryReadings: false,
-            caveats: [EXTERNAL_GROUNDWATER_PROVENANCE.limitation],
+            caveats: [GROUNDWATER_PROVENANCE_LIMITATION],
           },
         ]
       : [],
@@ -115,7 +175,7 @@ function buildAssessmentCanonicalProvenance(knownSource: boolean): CanonicalProv
           {
             name: "CGWB 2024 FIRKA groundwater baseline and upstream assessment",
             hasTelemetryReadings: false,
-            caveats: [EXTERNAL_GROUNDWATER_PROVENANCE.limitation],
+            caveats: [GROUNDWATER_PROVENANCE_LIMITATION],
           },
         ]
       : [],
@@ -123,7 +183,7 @@ function buildAssessmentCanonicalProvenance(knownSource: boolean): CanonicalProv
       ? {
           name: "Upstream groundwater extraction stress assessment",
           isValidatedAgainstObservations: null,
-          limitations: [EXTERNAL_GROUNDWATER_PROVENANCE.limitation],
+          limitations: [GROUNDWATER_PROVENANCE_LIMITATION],
         }
       : null,
     uncertainty: { supported: false, basis: "UNAVAILABLE" },
@@ -200,6 +260,7 @@ export function validateGroundwaterZone(raw: unknown): GroundwaterZone | null {
     name,
     assessment_year,
     num_piezometers,
+    provenance: validateGroundwaterProvenance(raw.provenance),
     canonicalProvenance: buildZoneCanonicalProvenance(hasKnownUpstreamProvenance(raw)),
   };
 }
@@ -250,7 +311,9 @@ function validateGroundwaterSimulation(raw: unknown): GroundwaterSimulation | nu
   const estimated_extraction_ham = asFiniteNumber(raw.estimated_extraction_ham);
   const resource_ham = asFiniteNumber(raw.resource_ham);
   const estimated_stage_percent = asFiniteNumber(raw.estimated_stage_percent);
-  const confidence = asFiniteNumber(raw.confidence);
+  const confidence = raw.confidence === undefined || raw.confidence === null
+    ? null
+    : asFiniteNumber(raw.confidence);
   const risk = raw.risk;
   const valid_observations = asFiniteNumber(raw.valid_observations);
   const total_observations = asFiniteNumber(raw.total_observations);
@@ -262,9 +325,8 @@ function validateGroundwaterSimulation(raw: unknown): GroundwaterSimulation | nu
     resource_ham < 0 ||
     estimated_stage_percent === null ||
     estimated_stage_percent < 0 ||
-    confidence === null ||
-    confidence < 0 ||
-    confidence > 1 ||
+    (raw.confidence !== undefined && raw.confidence !== null && confidence === null) ||
+    (confidence !== null && (confidence < 0 || confidence > 1)) ||
     typeof risk !== "string" ||
     !VALID_GROUNDWATER_RISKS.has(risk as GroundwaterRisk) ||
     valid_observations === null ||
@@ -273,8 +335,10 @@ function validateGroundwaterSimulation(raw: unknown): GroundwaterSimulation | nu
     total_observations === null ||
     !Number.isInteger(total_observations) ||
     total_observations < 0 ||
+    total_observations > 200 ||
     !Array.isArray(raw.observations) ||
-    raw.observations.length > 200
+    raw.observations.length > 200 ||
+    raw.observations.length !== total_observations
   ) {
     return null;
   }
@@ -290,6 +354,9 @@ function validateGroundwaterSimulation(raw: unknown): GroundwaterSimulation | nu
     }
   }
 
+  const actual_valid_observations = observations.filter((obs) => obs !== null).length;
+  if (actual_valid_observations !== valid_observations) return null;
+
   return {
     status: "assessed",
     estimated_extraction_ham,
@@ -297,8 +364,8 @@ function validateGroundwaterSimulation(raw: unknown): GroundwaterSimulation | nu
     estimated_stage_percent,
     confidence,
     data_completeness: calculateGroundwaterDataCompleteness(
-      valid_observations,
-      total_observations,
+      actual_valid_observations,
+      observations.length,
     ),
     risk: risk as GroundwaterRisk,
     observations,
@@ -325,7 +392,7 @@ export function validateGroundwaterAssessment(
     ...baseZone,
     cgwb_baseline,
     simulation,
-    provenance: EXTERNAL_GROUNDWATER_PROVENANCE,
+    provenance: validateGroundwaterProvenance(raw.provenance),
     canonicalProvenance: buildAssessmentCanonicalProvenance(hasKnownUpstreamProvenance(raw)),
   };
 }
@@ -386,7 +453,12 @@ export async function proxyGroundwaterBatchAssessments(
       partialErrors: zoneIds.length,
       status: 503,
       error: "Upstream groundwater service is unavailable or misconfigured.",
-      provenance: EXTERNAL_GROUNDWATER_PROVENANCE,
+      provenance: {
+        source: null,
+        has_live_observation_timestamps: null,
+        has_station_provenance: null,
+        limitation: GROUNDWATER_PROVENANCE_LIMITATION,
+      },
     };
   }
 
@@ -421,7 +493,12 @@ export async function proxyGroundwaterBatchAssessments(
       partialErrors,
       status: lastErrorStatus,
       error: lastErrorMsg,
-      provenance: EXTERNAL_GROUNDWATER_PROVENANCE,
+      provenance: {
+        source: null,
+        has_live_observation_timestamps: null,
+        has_station_provenance: null,
+        limitation: GROUNDWATER_PROVENANCE_LIMITATION,
+      },
     };
   }
 
@@ -429,7 +506,7 @@ export async function proxyGroundwaterBatchAssessments(
     assessments,
     partialErrors,
     status: 200,
-    provenance: EXTERNAL_GROUNDWATER_PROVENANCE,
+    provenance: aggregateGroundwaterProvenance(assessments),
   };
 }
 

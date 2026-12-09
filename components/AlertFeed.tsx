@@ -95,16 +95,28 @@ function AlertCard({
                   >
                     {ev.most_likely_source}
                   </Link>{" "}
-                  · confidence {(ev.confidence * 100).toFixed(0)}%
+                  · confidence {ev.confidence === null ? "unavailable" : `${(ev.confidence * 100).toFixed(0)}%`}
                 </p>
               )}
-              {ev.sensor_conditions.missing_sensor_count > 0 ||
-              ev.sensor_conditions.drift_detected ? (
+              {ev.sensor_conditions.missing_sensor_count === null &&
+              ev.sensor_conditions.drift_detected === null ? (
                 <p className="small muted" style={{ marginTop: 4 }}>
-                  {ev.sensor_conditions.missing_sensor_count} sensor(s) missing
-                  {ev.sensor_conditions.drift_detected
+                  Sensor health unavailable
+                </p>
+              ) : (ev.sensor_conditions.missing_sensor_count !== null &&
+                  ev.sensor_conditions.missing_sensor_count > 0) ||
+                ev.sensor_conditions.drift_detected === true ||
+                ev.sensor_conditions.missing_sensor_count === null ||
+                ev.sensor_conditions.drift_detected === null ? (
+                <p className="small muted" style={{ marginTop: 4 }}>
+                  {ev.sensor_conditions.missing_sensor_count === null
+                    ? "Missing sensor count unavailable"
+                    : `${ev.sensor_conditions.missing_sensor_count} sensor(s) missing`}
+                  {ev.sensor_conditions.drift_detected === true
                     ? ", drift detected"
-                    : ""}
+                    : ev.sensor_conditions.drift_detected === null
+                      ? ", drift status unavailable"
+                      : ""}
                 </p>
               ) : null}
             </div>
