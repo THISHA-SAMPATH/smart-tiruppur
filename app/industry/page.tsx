@@ -3,6 +3,7 @@ import { requireServerPageAuth } from "@/lib/server-auth";
 import { fetchServerUnitBundle } from "@/lib/ledger-proxy";
 import { isValidUpstreamSafeId } from "@/lib/upstream-proxy";
 import StaleBanner, { ErrorBanner } from "@/components/StaleBanner";
+import DppEvidenceSummary from "@/components/DppEvidenceSummary";
 import ZldMembraneHealthCard from "@/components/ZldMembraneHealthCard";
 import WaterRecyclingRoiCard from "@/components/WaterRecyclingRoiCard";
 import QrCodeDisplay from "@/components/QrCodeDisplay";
@@ -154,11 +155,7 @@ export default async function IndustryDashboardPage() {
             <p style={{ margin: 0, fontSize: "15px" }}>
               {dpp.compliance_summary || "No compliance summary available."}
             </p>
-            <p className="small muted" style={{ marginTop: "8px" }}>
-              Environmental Evidence: <strong>{dpp.recent_environmental_evidence?.status || "Unavailable"}</strong>
-              {dpp.recent_environmental_evidence?.confidence != null &&
-                ` · Confidence ${(dpp.recent_environmental_evidence.confidence * 100).toFixed(0)}%`}
-            </p>
+            <DppEvidenceSummary dpp={dpp} />
             <div style={{ display: "flex", gap: "16px", marginTop: "16px", alignItems: "center" }}>
               {dpp.verification_id && (
                 <Link href={`/verify?verification_id=${encodeURIComponent(dpp.verification_id)}`} className="btn btn-ghost">

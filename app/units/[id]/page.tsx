@@ -6,6 +6,7 @@ import Link from "next/link";
 import { getUnit, getUnitDpp, getUnitLedger } from "@/lib/api";
 import type { DppResponse, LedgerUnit, UnitLedgerResponse } from "@/lib/types";
 import StaleBanner from "@/components/StaleBanner";
+import DppEvidenceSummary from "@/components/DppEvidenceSummary";
 import { useAuth } from "@/components/AuthProvider";
 import QrCodeDisplay from "@/components/QrCodeDisplay";
 
@@ -327,13 +328,7 @@ export default function UnitDetailPage() {
                     marginTop: "4px",
                   }}
                 >
-                  <span className="muted">Environmental Evidence: </span>
-                  <strong style={{ color: "var(--teal)" }}>
-                    {dpp.recent_environmental_evidence?.status ?? "Unavailable"}
-                  </strong>
-                  {dpp.recent_environmental_evidence?.confidence != null && (
-                    <span className="muted"> · Confidence {(dpp.recent_environmental_evidence.confidence * 100).toFixed(0)}%</span>
-                  )}
+                  <DppEvidenceSummary dpp={dpp} />
                 </div>
 
                 <div style={{ marginTop: "16px" }}>
