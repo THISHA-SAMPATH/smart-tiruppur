@@ -13,7 +13,13 @@ export default function EvidenceWorkspace() {
   useEffect(() => {
     void (async () => {
       const res = await getGlobalEvents();
-      if (res.data) setEvents([...res.data].sort((a, b) => b.timestamp.localeCompare(a.timestamp)));
+      if (res.data) {
+        setEvents(
+          [...res.data].sort((a, b) =>
+            (b.timestamp ?? "").localeCompare(a.timestamp ?? ""),
+          ),
+        );
+      }
       setMeta({ stale: res.stale, fetchedAt: res.fetchedAt, error: res.error });
     })();
   }, []);
