@@ -181,7 +181,7 @@ describe("Phase 3A.2B: Real Copernicus DEM GLO-30 Acquisition & TerrainGrid Vali
 
     // 3. Covers Tiruppur roads, industrial units, and monitoring stations
     const roadsGeo = JSON.parse(
-      fs.readFileSync(path.join(ROOT_DIR, "public", "geo", "tiruppur-roads.geojson"), "utf8"),
+      fs.readFileSync(path.join(ROOT_DIR, "data", "restricted", "tiruppur-roads.tngis.geojson"), "utf8"),
     );
     let minLat = 90;
     let maxLat = -90;
