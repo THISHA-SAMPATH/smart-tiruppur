@@ -8,6 +8,7 @@ const rootDir = process.cwd();
 const tmpBuildDir = fs.mkdtempSync(path.join(os.tmpdir(), "smart-tiruppur-tests-"));
 
 const OFFLINE_SUITES = [
+  "tests/about-scientific-claims.test.ts",
   "tests/gateway-session-security.test.ts",
   "tests/api-security.test.ts",
   "tests/dpp-verification.test.ts",
