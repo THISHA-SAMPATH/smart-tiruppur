@@ -22,11 +22,11 @@ export interface ContractEvent {
   source_probability: number | null;
   top_candidates: TopCandidate[];
   estimated_release_severity: "low" | "medium" | "high" | null;
-  confidence: number;
-  evidence_sufficiency: "adequate" | "insufficient";
+  confidence: number | null;
+  evidence_sufficiency: "adequate" | "insufficient" | "unknown";
   sensor_conditions: {
-    missing_sensor_count: number;
-    drift_detected: boolean;
+    missing_sensor_count: number | null;
+    drift_detected: boolean | null;
   };
   explanation: string;
   model_version: string;
@@ -55,7 +55,7 @@ export interface LedgerEntry {
   timestamp: string;
   unit_id: string;
   decision: string;
-  confidence: number;
+  confidence: number | null;
   model_version: string;
   regulator_action: string | null;
   previous_hash: string;
@@ -146,13 +146,13 @@ export interface HariPosteriorEntry {
 export interface HariDecision {
   decision: "INVESTIGATE" | "ABSTAIN";
   unit?: string; // present when decision is INVESTIGATE
-  confidence?: number;
+  confidence?: number | null;
   reason?: string; // present when decision is ABSTAIN
 }
 
 export interface HariSensorHealth {
-  missing_count: number;
-  drift_detected: boolean;
+  missing_count?: number | null;
+  drift_detected?: boolean | null;
   [sensorId: string]: unknown;
 }
 
@@ -161,7 +161,7 @@ export interface HariSimulateEventResponse {
   // The inference service has returned both an array and a unit-to-score map.
   posterior_top3: HariPosteriorEntry[] | Record<string, number>;
   decision: HariDecision;
-  sensor_health: HariSensorHealth;
+  sensor_health?: HariSensorHealth | null;
 }
 
 /** One timestamped measurement from Haripriya's GET /readings endpoint. */
@@ -194,6 +194,7 @@ export interface GroundwaterZone {
   assessment_year: number;
   num_piezometers: number;
   canonicalProvenance?: import("./provenance/types").CanonicalProvenance;
+  provenance?: GroundwaterProvenance;
 }
 
 export interface CgwbBaseline {
@@ -219,10 +220,12 @@ export interface GroundwaterSimulation {
 }
 
 export interface GroundwaterProvenance {
-  source: "external_groundwater_service" | "local_cgwb_baseline";
-  has_live_observation_timestamps: boolean;
-  has_station_provenance: boolean;
+  source: string | null;
+  has_live_observation_timestamps: boolean | null;
+  has_station_provenance: boolean | null;
   limitation: string;
+  /** Sanitized upstream claims retained as unverified metadata, never as canonical assertions. */
+  upstream_metadata?: Record<string, unknown>;
 }
 
 export interface GroundwaterAssessment extends GroundwaterZone {

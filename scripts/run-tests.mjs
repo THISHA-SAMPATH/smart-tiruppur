@@ -40,6 +40,7 @@ const OFFLINE_SUITES = [
   "tests/domain-api-canonical-provenance.test.ts",
   "tests/predictions-evidence-provenance.test.ts",
   "tests/groundwater-ui-provenance.test.ts",
+  "tests/inference-adapter-integrity.test.ts",
 ];
 
 const POSTGRES_SUITES = ["tests/postgres-integration.test.ts"];

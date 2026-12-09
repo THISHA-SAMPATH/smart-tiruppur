@@ -10,6 +10,8 @@ let getFallbackGroundwaterAssessment: typeof import("../lib/groundwater/firka-re
 let calculateGroundwaterDataCompleteness: typeof import("../lib/groundwater/firka-registry").calculateGroundwaterDataCompleteness;
 let validateGroundwaterAssessment: typeof import("../lib/groundwater-proxy").validateGroundwaterAssessment;
 let GroundwaterPanel: typeof import("../components/GroundwaterPanel").default;
+let AlertFeed: typeof import("../components/AlertFeed").default;
+let adaptHariEvent: typeof import("../lib/adapter").adaptHariEvent;
 
 before(async () => {
   const buildRoot = path.resolve(__dirname, "..");
@@ -35,6 +37,8 @@ before(async () => {
   } = await import("../lib/groundwater/firka-registry"));
   ({ validateGroundwaterAssessment } = await import("../lib/groundwater-proxy"));
   GroundwaterPanel = (await import("../components/GroundwaterPanel")).default;
+  AlertFeed = (await import("../components/AlertFeed")).default;
+  ({ adaptHariEvent } = await import("../lib/adapter"));
 });
 
 function renderPanel(assessment: GroundwaterAssessment | null): string {
@@ -115,4 +119,21 @@ test("Groundwater UI does not display an upstream confidence absent canonical ca
   assert.match(html, /Data Completeness[\s\S]*?75%/);
   assert.match(html, /Calibrated Model Confidence[\s\S]*?Not established/);
   assert.equal(/Calibrated Model Confidence[\s\S]{0,150}91\.0%/.test(html), false);
+});
+
+test("Alert UI renders missing inference confidence and sensor health as unavailable", () => {
+  const event = adaptHariEvent({
+    event_id: "missing-evidence",
+    posterior_top3: [],
+    decision: { decision: "INVESTIGATE", unit: "U007" },
+  });
+  const html = renderToStaticMarkup(
+    React.createElement(AlertFeed, {
+      events: [event],
+      onRecordAction: async () => null,
+    }),
+  );
+  assert.match(html, /confidence unavailable/);
+  assert.match(html, /Sensor health unavailable/);
+  assert.equal(/confidence 0%|0 sensor\(s\) missing/.test(html), false);
 });
