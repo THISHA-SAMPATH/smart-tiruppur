@@ -1157,6 +1157,40 @@ describe("Phase 2D.2A — External Ledger & Groundwater Security Boundary Suite"
       }),
       null,
     );
+    for (const timestamp of [
+      "2026-02-31T12:00:00Z",
+      "2026-13-01T00:00:00Z",
+      "2025-02-29T12:00:00Z",
+      "2026-01-01T12:00:00+14:01",
+    ]) {
+      assert.equal(
+        ledgerProxyMod.validateLedgerEntry({
+          event_id: "evt_timestamp_invalid",
+          timestamp,
+          unit_id: "unit_001",
+          decision: "normal",
+          confidence: 0.9,
+          model_version: "v1",
+          previous_hash: "0",
+          current_hash: "abcd1234",
+        }),
+        null,
+        `Expected rejection for ledger timestamp ${timestamp}`,
+      );
+    }
+    assert.equal(
+      ledgerProxyMod.validateLedgerEntry({
+        event_id: "evt_timestamp_offset",
+        timestamp: "2026-12-08T15:45:30+05:30",
+        unit_id: "unit_001",
+        decision: "normal",
+        confidence: 0.9,
+        model_version: "v1",
+        previous_hash: "0",
+        current_hash: "abcd1234",
+      })?.timestamp,
+      "2026-12-08T15:45:30+05:30",
+    );
     assert.equal(
       ledgerProxyMod.validateLedgerEntry({
         event_id: "evt_1",
@@ -1212,6 +1246,66 @@ describe("Phase 2D.2A — External Ledger & Groundwater Security Boundary Suite"
       "unit_001",
     );
     assert.equal(validDpp?.qr_url, "/verify?verification_id=vrf_001");
+    for (const issue_date of [
+      "2026-02-31T12:00:00Z",
+      "2026-13-01T00:00:00Z",
+      "2025-02-29T12:00:00Z",
+      "2026-01-01T12:00:00+14:01",
+    ]) {
+      assert.equal(
+        ledgerProxyMod.validateAndAdaptDpp(
+          { ...baseDppPayload, issue_date, qr_url: "/verify?verification_id=vrf_001" },
+          "unit_001",
+        ),
+        null,
+        `Expected rejection for DPP issue_date ${issue_date}`,
+      );
+    }
+    assert.equal(
+      ledgerProxyMod.validateAndAdaptDpp(
+        {
+          ...baseDppPayload,
+          issue_date: "2026-12-08T15:45:30+05:30",
+          qr_url: "/verify?verification_id=vrf_001",
+        },
+        "unit_001",
+      )?.issue_date,
+      "2026-12-08T15:45:30+05:30",
+    );
+    for (const issue_date of [
+      "2026-02-31T12:00:00Z",
+      "2026-13-01T00:00:00Z",
+      "2025-02-29T12:00:00Z",
+      "2026-01-01T12:00:00+14:01",
+    ]) {
+      assert.equal(
+        ledgerProxyMod.validateVerifyResponse(
+          {
+            verification_id: "vrf_001",
+            unit_id: "unit_001",
+            valid: true,
+            issue_date,
+            compliance_status: "Compliant",
+          },
+          "vrf_001",
+        ),
+        null,
+        `Expected rejection for verification issue_date ${issue_date}`,
+      );
+    }
+    assert.equal(
+      ledgerProxyMod.validateVerifyResponse(
+        {
+          verification_id: "vrf_001",
+          unit_id: "unit_001",
+          valid: true,
+          issue_date: "2026-12-08T15:45:30+05:30",
+          compliance_status: "Compliant",
+        },
+        "vrf_001",
+      )?.issue_date,
+      "2026-12-08T15:45:30+05:30",
+    );
 
     // Write endpoints enforce same-origin CSRF, Content-Type, and bounded body size
     const csrfRes = await ledgerEventsRoute.POST(
@@ -1299,6 +1393,23 @@ describe("Phase 2D.2A — External Ledger & Groundwater Security Boundary Suite"
       assert.equal(completeEvent.evidence_sufficiency, "adequate");
       assert.equal(completeEvent.confidence, 0.8);
       assert.ok(ledgerProxyMod.validateContractEventInput(completeEvent));
+      for (const timestamp of [
+        "2026-02-31T12:00:00Z",
+        "2026-13-01T00:00:00Z",
+        "2025-02-29T12:00:00Z",
+        "2026-01-01T12:00:00+14:01",
+      ]) {
+        const malformedTimestampResponse = await ledgerEventsRoute.POST(
+          makeRequest("/api/ledger/events", {
+            method: "POST",
+            token: regTok,
+            headers: { origin: "http://localhost:3000", host: "localhost:3000" },
+            body: { ...completeEvent, timestamp },
+          }),
+        );
+        assert.equal(malformedTimestampResponse.status, 400);
+        assert.equal(persistenceCalls, 0, `must not forward ${timestamp}`);
+      }
       const accepted = await ledgerEventsRoute.POST(
         makeRequest("/api/ledger/events", {
           method: "POST",
