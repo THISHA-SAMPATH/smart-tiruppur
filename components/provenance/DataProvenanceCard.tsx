@@ -20,11 +20,11 @@ interface DataProvenanceCardProps {
 
 function resolveCardProvenance(props: DataProvenanceCardProps): CanonicalProvenance {
   if (props.canonicalProvenance) {
-    return props.canonicalProvenance;
+    return buildCanonicalProvenance(props.canonicalProvenance);
   }
   if (props.provenance) {
     return isCanonicalProvenance(props.provenance)
-      ? props.provenance
+      ? buildCanonicalProvenance(props.provenance)
       : fromLegacyDataProvenance(props.provenance);
   }
   if (props.objectId) {

@@ -9,6 +9,7 @@ import {
   adaptUncertainty,
   buildCanonicalProvenance,
   fromLegacyDataProvenance,
+  isCanonicalProvenance,
   normalizeInputProvenance,
   normalizeMeasurementAvailability,
   normalizeOutputProvenance,
@@ -296,4 +297,49 @@ test("6. Generic GIS, terrain fallback, and sensor provenance keep timestamps nu
   assert.equal(fallback.sourceType, "SIMULATED");
   assert.equal(fallback.dataStatus, fallback.canonical?.outputProvenance);
   assert.equal(fromLegacyDataProvenance(fallback).timestamp, null);
+});
+
+test("7. Canonical timestamps reject malformed dates, preserve valid ISO values, and render invalid observations unavailable", () => {
+  const invalid = buildCanonicalProvenance({
+    outputProvenance: "MEASURED",
+    inputProvenance: "VERIFIED_OBSERVATIONS",
+    measurementAvailability: "AVAILABLE",
+    timestamp: "not-a-timestamp",
+    sources: [{ name: "Verified sensor", observedAt: "2026-02-31T12:00:00Z", hasTelemetryReadings: true }],
+  });
+  assert.equal(invalid.outputProvenance, "MEASURED");
+  assert.equal(invalid.timestamp, null);
+  assert.equal(invalid.sources[0].observedAt, null);
+
+  const validTimestamp = "2026-02-28T12:00:00.000Z";
+  const valid = buildCanonicalProvenance({
+    outputProvenance: "MEASURED",
+    inputProvenance: "VERIFIED_OBSERVATIONS",
+    measurementAvailability: "AVAILABLE",
+    timestamp: validTimestamp,
+    sources: [{ name: "Verified sensor", observedAt: validTimestamp, hasTelemetryReadings: true }],
+  });
+  assert.equal(valid.timestamp, validTimestamp);
+  assert.equal(valid.sources[0].observedAt, validTimestamp);
+  assert.equal(isCanonicalProvenance(valid), true);
+  assert.equal(isCanonicalProvenance({ ...valid, timestamp: "not-a-timestamp" }), false);
+  assert.equal(isCanonicalProvenance({ ...valid, timestamp: undefined }), true);
+
+  const invalidHtml = renderToStaticMarkup(
+    React.createElement(DataProvenanceCard, {
+      canonicalProvenance: {
+        ...valid,
+        timestamp: "not-a-timestamp",
+        sources: [{ ...valid.sources[0], observedAt: "not-a-timestamp" }],
+      },
+    }),
+  );
+  assert.match(invalidHtml, /Observed: Unavailable/);
+  assert.doesNotMatch(invalidHtml, /Observed: not-a-timestamp/);
+
+  const validHtml = renderToStaticMarkup(
+    React.createElement(DataProvenanceCard, { canonicalProvenance: valid }),
+  );
+  assert.match(validHtml, new RegExp(`Observed: ${validTimestamp.replaceAll(".", "\\.")}`));
+  assert.match(validHtml, /data-provenance="MEASURED"/);
 });
