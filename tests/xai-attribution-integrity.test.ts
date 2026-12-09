@@ -97,6 +97,17 @@ test("Phase 3A.4.6D: Attribution ranking fails closed without observed telemetry
   assert.equal(simNoTs.observedAt, null);
   assert.ok(simNoTs.candidates.length > 0);
 
+  const simInvalidTs = evaluateUpstreamInspectionPriority(
+    graph,
+    "sensor_002",
+    "2026-02-31T12:00:00Z",
+    DEFAULT_FLOW_VELOCITY_MPS,
+    { allowSyntheticInputs: true },
+  );
+  assert.equal(simInvalidTs.observedAt, null);
+  assert.equal(simInvalidTs.candidates.every((candidate) => candidate.observedAt === null), true);
+  assert.equal(simInvalidTs.candidates.every((candidate) => candidate.breakdown.timing === null), true);
+
   for (const cand of simNoTs.candidates) {
     assert.equal(cand.provenance, "SIMULATED");
     assert.equal(cand.confidence, null);

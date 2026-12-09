@@ -8,6 +8,7 @@ import {
   buildCanonicalProvenance,
   normalizeOutputProvenance,
 } from "../provenance/adapters";
+import { parseStrictIsoTimestamp } from "../provenance/timestamps";
 
 const GRADE_RANK: Record<EvidenceGrade, number> = {
   A_MEASURED: 0,
@@ -93,10 +94,7 @@ export function gradeEvidence(inputs: EvidenceInput[], now = new Date()): Eviden
   const normalized = inputs.map((input) => {
     const prov = normalizeOutputProvenance(input.sourceType);
     const isPresent = input.missing !== true && prov !== "UNAVAILABLE";
-    const parsedMs =
-      typeof input.observedAt === "string" && input.observedAt.trim() !== ""
-        ? Date.parse(input.observedAt)
-        : Number.NaN;
+    const parsedMs = parseStrictIsoTimestamp(input.observedAt)?.epochMs ?? Number.NaN;
     return {
       raw: input,
       prov,

@@ -47,6 +47,14 @@ test("inference adapter preserves only a supplied valid event timestamp", () => 
     adaptHariEvent(inferenceResponse({ timestamp: "not-a-timestamp" })).timestamp,
     null,
   );
+  assert.equal(
+    adaptHariEvent(inferenceResponse({ timestamp: "2026-02-31T12:00:00Z" })).timestamp,
+    null,
+  );
+  assert.equal(
+    adaptHariEvent(inferenceResponse({ timestamp: "2026-12-08T15:45:30+05:30" })).timestamp,
+    "2026-12-08T10:15:30.000Z",
+  );
 });
 
 test("inference adapter keeps absent or incomplete sensor health unknown and requires complete evidence", () => {

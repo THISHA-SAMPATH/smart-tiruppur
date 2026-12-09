@@ -9,6 +9,7 @@ import {
   PredictionRiskCategory,
 } from "../types";
 import { buildCanonicalProvenance } from "../../provenance/adapters";
+import { parseStrictIsoTimestamp } from "../../provenance/timestamps";
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
@@ -77,9 +78,9 @@ function formatOffsetLabel(observedAtIso: string | null, offsetHours: number, is
     return offsetHours === 0 ? "Sim T+0h" : offsetHours > 0 ? `Sim +${offsetHours}h` : `Sim ${offsetHours}h`;
   }
   if (observedAtIso) {
-    const ms = Date.parse(observedAtIso);
-    if (Number.isFinite(ms)) {
-      return new Date(ms + offsetHours * 3600_000).toISOString();
+    const parsed = parseStrictIsoTimestamp(observedAtIso);
+    if (parsed) {
+      return new Date(parsed.epochMs + offsetHours * 3600_000).toISOString();
     }
   }
   return offsetHours === 0 ? "Input anchor" : `+${offsetHours}h forecast`;
@@ -98,10 +99,7 @@ export class HeuristicTimePointProvider implements IPredictionModelProvider {
   ): Promise<TimeSeriesPrediction> {
     const hoursAhead = parseInt(horizon.replace("+", "").replace("h", ""), 10) || 1;
     const isSimulation = options.allowSimulation === true;
-    const observedAt =
-      typeof options.observedAt === "string" && Number.isFinite(Date.parse(options.observedAt))
-        ? new Date(Date.parse(options.observedAt)).toISOString()
-        : null;
+    const observedAt = parseStrictIsoTimestamp(options.observedAt)?.normalizedIso ?? null;
 
     const meta = getTargetMetadata(targetType);
     const rawDriver = inputs[meta.requiredInputKey];
@@ -167,9 +165,10 @@ export class HeuristicTimePointProvider implements IPredictionModelProvider {
       const histProv =
         options.inputProvenance === "VERIFIED_OBSERVATIONS" ? "MEASURED" : "ESTIMATED";
       for (const pt of inputs.historicalSeries) {
-        if (typeof pt?.timestamp === "string" && isFiniteNumber(pt?.value)) {
+        const historicalTimestamp = parseStrictIsoTimestamp(pt?.timestamp);
+        if (historicalTimestamp && isFiniteNumber(pt?.value)) {
           series.push({
-            timestamp: pt.timestamp,
+            timestamp: historicalTimestamp.normalizedIso,
             observedValue: Number(pt.value.toFixed(1)),
             isForecast: false,
             pointProvenance: isSimulation ? "SIMULATED" : histProv,

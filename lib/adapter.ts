@@ -18,6 +18,7 @@ import type {
   LedgerEntry,
   TopCandidate,
 } from "./types";
+import { parseStrictIsoTimestamp } from "./provenance/timestamps";
 
 export function toLedgerUnitId(hariUnitId: string): string {
   const match = hariUnitId.match(/^U0*(\d+)$/i);
@@ -48,10 +49,7 @@ function validProbability(value: unknown): number | null {
 }
 
 function validEventTimestamp(value: unknown): string | null {
-  if (typeof value !== "string" || !value.trim() || !Number.isFinite(Date.parse(value))) {
-    return null;
-  }
-  return value;
+  return parseStrictIsoTimestamp(value)?.normalizedIso ?? null;
 }
 
 function estimateSeverity(
