@@ -217,10 +217,11 @@ export function buildTerrainDrapedPolygonMeshData(
 
   const halfW = sampler.width * 0.5;
   const halfD = sampler.depth * 0.5;
-  const segs = sampler.segments;
-  const stride = segs + 1;
-  const stepX = sampler.width / segs;
-  const stepZ = sampler.depth / segs;
+  const segsX = sampler.segmentsX;
+  const segsZ = sampler.segmentsZ;
+  const stride = segsX + 1;
+  const stepX = sampler.width / segsX;
+  const stepZ = sampler.depth / segsZ;
 
   let minX = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -238,10 +239,10 @@ export function buildTerrainDrapedPolygonMeshData(
     return { positions, indices, triangleCount: 0 };
   }
 
-  const ixMin = Math.max(0, Math.min(segs - 1, Math.floor((Math.max(-halfW, minX) + halfW) / stepX)));
-  const ixMax = Math.max(0, Math.min(segs - 1, Math.floor((Math.min(halfW, maxX) + halfW) / stepX)));
-  const izMin = Math.max(0, Math.min(segs - 1, Math.floor((Math.max(-halfD, minZ) + halfD) / stepZ)));
-  const izMax = Math.max(0, Math.min(segs - 1, Math.floor((Math.min(halfD, maxZ) + halfD) / stepZ)));
+  const ixMin = Math.max(0, Math.min(segsX - 1, Math.floor((Math.max(-halfW, minX) + halfW) / stepX)));
+  const ixMax = Math.max(0, Math.min(segsX - 1, Math.floor((Math.min(halfW, maxX) + halfW) / stepX)));
+  const izMin = Math.max(0, Math.min(segsZ - 1, Math.floor((Math.max(-halfD, minZ) + halfD) / stepZ)));
+  const izMax = Math.max(0, Math.min(segsZ - 1, Math.floor((Math.min(halfD, maxZ) + halfD) / stepZ)));
 
   const hasHoles = Boolean(polygon.holes && polygon.holes.length > 0);
   const canUseConvexFastPath = Boolean(polygon.isConvex && !hasHoles);
@@ -437,8 +438,8 @@ export function buildTerrainDrapedOutlineSegments(
   if (ringXZ.length < 2) return [];
   const halfW = sampler.width * 0.5;
   const halfD = sampler.depth * 0.5;
-  const stepX = sampler.width / sampler.segments;
-  const stepZ = sampler.depth / sampler.segments;
+  const stepX = sampler.width / sampler.segmentsX;
+  const stepZ = sampler.depth / sampler.segmentsZ;
 
   const pushCrossings = (v0: number, v1: number, ts: number[]) => {
     const dv = v1 - v0;

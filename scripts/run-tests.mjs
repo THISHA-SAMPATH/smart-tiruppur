@@ -24,6 +24,7 @@ const OFFLINE_SUITES = [
   "tests/dem-acquisition-validation.test.ts",
   "tests/firka-boundary-generator-safety.test.ts",
   "tests/dem-renderer-integration.test.ts",
+  "tests/terrain-resolution.test.ts",
   "tests/renderer-lifecycle.test.ts",
   "tests/roads-batching.test.ts",
   "tests/terrain-road-grounding.test.ts",

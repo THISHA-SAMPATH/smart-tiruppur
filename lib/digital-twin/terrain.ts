@@ -3,15 +3,63 @@ import { GeographicBounds, TerrainGrid, TerrainSourceType, LayerBuilderContext }
 import {
   elevationMetersToWorldY,
   getVerticalExaggeration,
+  METERS_PER_DEG_LAT,
+  METERS_PER_DEG_LON,
   sampleProceduralElevationMeters,
   sampleTerrainGridMeters,
   sampleTiruppurElevation,
   vector3DToGeo,
+  WORLD_SCALE,
 } from "../geo/projection";
 
 export const TERRAIN_PLANE_WIDTH = 140;
 export const TERRAIN_PLANE_DEPTH = 140;
+/** Procedural fallback mesh segments; REAL grids resolve independently from source spacing. */
 export const TERRAIN_PLANE_SEGMENTS = 120;
+export const MAX_TERRAIN_SOURCE_ALIGNED_SEGMENTS = 512;
+
+export interface TerrainMeshResolution {
+  segmentsX: number;
+  segmentsZ: number;
+}
+
+/**
+ * Resolve a bounded mesh density from the input raster sample spacing.
+ * This does not add source detail: mesh vertices interpolate the existing grid.
+ */
+export function resolveTerrainMeshResolution(
+  grid?: TerrainGrid | null,
+): TerrainMeshResolution {
+  if (!grid || grid.sourceType !== "REAL" || grid.width < 2 || grid.height < 2) {
+    return { segmentsX: TERRAIN_PLANE_SEGMENTS, segmentsZ: TERRAIN_PLANE_SEGMENTS };
+  }
+
+  const sampleSpacingX =
+    ((grid.bounds.maxLon - grid.bounds.minLon) / (grid.width - 1)) * METERS_PER_DEG_LON;
+  const sampleSpacingZ =
+    ((grid.bounds.maxLat - grid.bounds.minLat) / (grid.height - 1)) * METERS_PER_DEG_LAT;
+  const canvasWidthMeters = TERRAIN_PLANE_WIDTH / WORLD_SCALE;
+  const canvasDepthMeters = TERRAIN_PLANE_DEPTH / WORLD_SCALE;
+
+  const resolveAxisSegments = (canvasMeters: number, sourceSpacingMeters: number, max: number) => {
+    if (!Number.isFinite(sourceSpacingMeters) || sourceSpacingMeters <= 0) return TERRAIN_PLANE_SEGMENTS;
+    const estimatedSegments = Math.max(1, canvasMeters / sourceSpacingMeters);
+    // Even interval counts keep the projected city origin on a mesh vertex.
+    const sourceMatchedSegments =
+      estimatedSegments < 1.5 ? 1 : Math.max(2, Math.round(estimatedSegments / 2) * 2);
+    // Preserve a smooth minimum for coarse test/fallback grids; mesh interpolation
+    // is disclosed as interpolation and does not increase the source resolution.
+    return Math.min(
+      MAX_TERRAIN_SOURCE_ALIGNED_SEGMENTS,
+      Math.max(TERRAIN_PLANE_SEGMENTS, Math.min(max, sourceMatchedSegments)),
+    );
+  };
+
+  return {
+    segmentsX: resolveAxisSegments(canvasWidthMeters, sampleSpacingX, grid.width - 1),
+    segmentsZ: resolveAxisSegments(canvasDepthMeters, sampleSpacingZ, grid.height - 1),
+  };
+}
 
 export function getTerrainCanvasBounds(): GeographicBounds {
   const sw = vector3DToGeo(-TERRAIN_PLANE_WIDTH / 2, TERRAIN_PLANE_DEPTH / 2);
@@ -27,7 +75,8 @@ export function getTerrainCanvasBounds(): GeographicBounds {
 export interface TerrainSurfaceSampler {
   width: number;
   depth: number;
-  segments: number;
+  segmentsX: number;
+  segmentsZ: number;
   verticalExaggeration: number;
   sourceType: TerrainSourceType;
   vertexWorldY: Float32Array;
@@ -40,26 +89,28 @@ export interface TerrainSurfaceSampler {
   sampleWorldY: (x: number, z: number) => number | null;
 }
 
-const samplerCache = new WeakMap<TerrainGrid, Map<number, TerrainSurfaceSampler>>();
+const samplerCache = new WeakMap<TerrainGrid, Map<string, TerrainSurfaceSampler>>();
 
 /**
- * Builds (and caches by TerrainGrid + verticalExaggeration) a sampler matching
- * the exact 120x120 PlaneGeometry triangle topology and winding used by buildTerrainLayer().
+ * Builds the exact triangle-surface sampler used by buildTerrainLayer(). REAL raster
+ * grids use source-spacing-matched horizontal/vertical segment counts; fallback uses 120x120.
  */
 export function createTerrainSurfaceSampler(
   grid?: TerrainGrid | null,
   verticalExaggeration: number = getVerticalExaggeration(),
+  resolution?: TerrainMeshResolution,
 ): TerrainSurfaceSampler {
   const activeGrid = grid || createProceduralTerrainGrid();
-  const stride = TERRAIN_PLANE_SEGMENTS + 1;
-  const vertexCount = stride * stride;
+  const { segmentsX, segmentsZ } = resolution ?? resolveTerrainMeshResolution(activeGrid);
+  const stride = segmentsX + 1;
+  const vertexCount = stride * (segmentsZ + 1);
   const vertexWorldY = new Float32Array(vertexCount);
   const vertexValid = new Uint8Array(vertexCount);
 
   const halfW = TERRAIN_PLANE_WIDTH * 0.5;
   const halfD = TERRAIN_PLANE_DEPTH * 0.5;
-  const stepX = TERRAIN_PLANE_WIDTH / TERRAIN_PLANE_SEGMENTS;
-  const stepZ = TERRAIN_PLANE_DEPTH / TERRAIN_PLANE_SEGMENTS;
+  const stepX = TERRAIN_PLANE_WIDTH / segmentsX;
+  const stepZ = TERRAIN_PLANE_DEPTH / segmentsZ;
 
   const fallbackVoidY =
     activeGrid.sourceType === "REAL"
@@ -67,9 +118,9 @@ export function createTerrainSurfaceSampler(
       : 0;
   let nodataVertexCount = 0;
 
-  for (let iz = 0; iz <= TERRAIN_PLANE_SEGMENTS; iz++) {
+  for (let iz = 0; iz <= segmentsZ; iz++) {
     const z = -halfD + iz * stepZ;
-    for (let ix = 0; ix <= TERRAIN_PLANE_SEGMENTS; ix++) {
+    for (let ix = 0; ix <= segmentsX; ix++) {
       const x = -halfW + ix * stepX;
       const idx = iz * stride + ix;
       const { lat, lon } = vector3DToGeo(x, z);
@@ -108,8 +159,8 @@ export function createTerrainSurfaceSampler(
     const fx = (cx + halfW) / stepX;
     const fz = (cz + halfD) / stepZ;
 
-    const ix = Math.min(TERRAIN_PLANE_SEGMENTS - 1, Math.max(0, Math.floor(fx)));
-    const iz = Math.min(TERRAIN_PLANE_SEGMENTS - 1, Math.max(0, Math.floor(fz)));
+    const ix = Math.min(segmentsX - 1, Math.max(0, Math.floor(fx)));
+    const iz = Math.min(segmentsZ - 1, Math.max(0, Math.floor(fz)));
     const u = Math.min(1, Math.max(0, fx - ix));
     const v = Math.min(1, Math.max(0, fz - iz));
 
@@ -136,7 +187,8 @@ export function createTerrainSurfaceSampler(
   return {
     width: TERRAIN_PLANE_WIDTH,
     depth: TERRAIN_PLANE_DEPTH,
-    segments: TERRAIN_PLANE_SEGMENTS,
+    segmentsX,
+    segmentsZ,
     verticalExaggeration,
     sourceType: activeGrid.sourceType,
     vertexWorldY,
@@ -149,20 +201,23 @@ export function createTerrainSurfaceSampler(
 export function getTerrainSurfaceSampler(
   grid?: TerrainGrid | null,
   verticalExaggeration: number = getVerticalExaggeration(),
+  resolution?: TerrainMeshResolution,
 ): TerrainSurfaceSampler {
   if (!grid) {
-    return createTerrainSurfaceSampler(null, verticalExaggeration);
+    return createTerrainSurfaceSampler(null, verticalExaggeration, resolution);
   }
   const roundedExag = Math.round(verticalExaggeration * 1e6) / 1e6;
+  const resolved = resolution ?? resolveTerrainMeshResolution(grid);
+  const cacheKey = `${roundedExag}:${resolved.segmentsX}:${resolved.segmentsZ}`;
   let byExag = samplerCache.get(grid);
   if (!byExag) {
     byExag = new Map();
     samplerCache.set(grid, byExag);
   }
-  let cached = byExag.get(roundedExag);
+  let cached = byExag.get(cacheKey);
   if (!cached) {
-    cached = createTerrainSurfaceSampler(grid, verticalExaggeration);
-    byExag.set(roundedExag, cached);
+    cached = createTerrainSurfaceSampler(grid, verticalExaggeration, resolved);
+    byExag.set(cacheKey, cached);
   }
   return cached;
 }
@@ -253,7 +308,10 @@ export function sampleGridElevation(
 /**
  * Builds the 3D DEM Terrain mesh (contours disabled until DEM-extracted isolines exist).
  */
-export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResult {
+export function buildTerrainLayer(
+  ctx: LayerBuilderContext,
+  resolution?: TerrainMeshResolution,
+): TerrainBuilderResult {
   const terrainGroup = new THREE.Group();
   terrainGroup.name = "Layer_Terrain";
 
@@ -262,19 +320,35 @@ export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResul
 
   const activeGrid = ctx.terrainGrid || createProceduralTerrainGrid();
   const verticalExaggeration = getVerticalExaggeration();
-  const sampler = getTerrainSurfaceSampler(activeGrid, verticalExaggeration);
+  const sampler = getTerrainSurfaceSampler(activeGrid, verticalExaggeration, resolution);
 
   const geometry = new THREE.PlaneGeometry(
     TERRAIN_PLANE_WIDTH,
     TERRAIN_PLANE_DEPTH,
-    TERRAIN_PLANE_SEGMENTS,
-    TERRAIN_PLANE_SEGMENTS,
+    sampler.segmentsX,
+    sampler.segmentsZ,
   );
   geometry.rotateX(-Math.PI / 2);
 
   const posAttr = geometry.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
     posAttr.setY(i, sampler.vertexWorldY[i]);
+  }
+
+  // Do not render terrain triangles that touch NoData. A finite placeholder Y keeps
+  // BufferGeometry valid, while removing those faces prevents a false surface patch.
+  const sourceIndex = geometry.index;
+  if (sourceIndex && sampler.nodataVertexCount > 0) {
+    const validIndices: number[] = [];
+    for (let i = 0; i < sourceIndex.count; i += 3) {
+      const a = sourceIndex.getX(i);
+      const b = sourceIndex.getX(i + 1);
+      const c = sourceIndex.getX(i + 2);
+      if (sampler.vertexValid[a] && sampler.vertexValid[b] && sampler.vertexValid[c]) {
+        validIndices.push(a, b, c);
+      }
+    }
+    geometry.setIndex(validIndices);
   }
   geometry.computeVertexNormals();
 
@@ -293,6 +367,28 @@ export function buildTerrainLayer(ctx: LayerBuilderContext): TerrainBuilderResul
     sourceType: activeGrid.sourceType,
     datasetName: activeGrid.datasetName,
     nodataVertexCount: sampler.nodataVertexCount,
+    terrainResolution: {
+      segmentsX: sampler.segmentsX,
+      segmentsZ: sampler.segmentsZ,
+      vertexCount: posAttr.count,
+      triangleCount: (geometry.index?.count ?? 0) / 3,
+      realSourceSpacingMeters:
+        activeGrid.sourceType === "REAL"
+          ? {
+              eastWest:
+                ((activeGrid.bounds.maxLon - activeGrid.bounds.minLon) / (activeGrid.width - 1)) *
+                METERS_PER_DEG_LON,
+              northSouth:
+                ((activeGrid.bounds.maxLat - activeGrid.bounds.minLat) / (activeGrid.height - 1)) *
+                METERS_PER_DEG_LAT,
+            }
+          : null,
+      meshSpacingWorldUnits: {
+        eastWest: TERRAIN_PLANE_WIDTH / sampler.segmentsX,
+        northSouth: TERRAIN_PLANE_DEPTH / sampler.segmentsZ,
+      },
+      interpolationAddsNoSourceResolution: true,
+    },
   };
 
   terrainGroup.add(terrainMesh);

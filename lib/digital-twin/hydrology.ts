@@ -217,8 +217,8 @@ function subdivideHydroPolylineOnTerrain(
 
   const halfW = sampler.width * 0.5;
   const halfD = sampler.depth * 0.5;
-  const stepX = sampler.width / sampler.segments;
-  const stepZ = sampler.depth / sampler.segments;
+  const stepX = sampler.width / sampler.segmentsX;
+  const stepZ = sampler.depth / sampler.segmentsZ;
 
   const pushCrossings = (v0: number, v1: number, ts: number[]) => {
     const dv = v1 - v0;

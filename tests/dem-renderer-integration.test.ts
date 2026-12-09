@@ -17,7 +17,7 @@ import {
   buildTerrainLayer,
   createProceduralTerrainGrid,
   getTerrainCanvasBounds,
-  TERRAIN_PLANE_SEGMENTS,
+  resolveTerrainMeshResolution,
 } from "../lib/digital-twin/terrain";
 import type { TerrainGrid } from "../lib/digital-twin/types";
 import {
@@ -234,8 +234,10 @@ describe("Phase 3A.2C: Real Copernicus DEM Renderer Integration", () => {
     const uvAttr = geo.attributes.uv;
     const indexAttr = geo.index;
 
-    assert.equal(posAttr.count, (TERRAIN_PLANE_SEGMENTS + 1) * (TERRAIN_PLANE_SEGMENTS + 1));
-    assert.ok(indexAttr && indexAttr.count === TERRAIN_PLANE_SEGMENTS * TERRAIN_PLANE_SEGMENTS * 6);
+    const { segmentsX, segmentsZ } = resolveTerrainMeshResolution(realGrid);
+    const stride = segmentsX + 1;
+    assert.equal(posAttr.count, stride * (segmentsZ + 1));
+    assert.ok(indexAttr && indexAttr.count === segmentsX * segmentsZ * 6);
     assert.ok(uvAttr && uvAttr.count === posAttr.count);
 
     // Every vertex must have finite Y and upward-pointing unit normal (CCW +Y face winding)
@@ -255,7 +257,7 @@ describe("Phase 3A.2C: Real Copernicus DEM Renderer Integration", () => {
     assert.ok(Math.abs(uvAttr.getX(lastIdx) - 1) < 1e-6 && Math.abs(uvAttr.getY(lastIdx) - 0) < 1e-6);
 
     // Center vertex corresponds cleanly to Tiruppur City Hall (real elevation ~305.9 m -> Y > 0)
-    const centerIdx = 60 * 121 + 60;
+    const centerIdx = (segmentsZ / 2) * stride + segmentsX / 2;
     const centerLatLon = vector3DToGeo(posAttr.getX(centerIdx), posAttr.getZ(centerIdx));
     assert.ok(Math.abs(centerLatLon.lat - TIRUPPUR_CENTER_LAT) < 1e-6);
     assert.ok(Math.abs(centerLatLon.lon - TIRUPPUR_CENTER_LON) < 1e-6);
@@ -270,7 +272,14 @@ describe("Phase 3A.2C: Real Copernicus DEM Renderer Integration", () => {
     );
 
     // Verify sample vertices across all 4 quadrants match mesh Y -> metres ASL exact round trip
-    const probeVertices = [0, 120, 60 * 121 + 30, 60 * 121 + 90, 120 * 121, 120 * 121 + 120];
+    const probeVertices = [
+      0,
+      segmentsX,
+      Math.floor(segmentsZ / 2) * stride + Math.floor(segmentsX / 4),
+      Math.floor(segmentsZ / 2) * stride + Math.floor((segmentsX * 3) / 4),
+      segmentsZ * stride,
+      segmentsZ * stride + segmentsX,
+    ];
     for (const vIdx of probeVertices) {
       const { lat, lon } = vector3DToGeo(posAttr.getX(vIdx), posAttr.getZ(vIdx));
       const sampled = inspectTerrainElevation(lat, lon, realGrid);
@@ -313,7 +322,9 @@ describe("Phase 3A.2C: Real Copernicus DEM Renderer Integration", () => {
     });
     const inspect10x = inspectTerrainElevation(TIRUPPUR_CENTER_LAT, TIRUPPUR_CENTER_LON, realGrid, 10);
 
-    const centerIdx = 60 * 121 + 60;
+    const resolution = resolveTerrainMeshResolution(realGrid);
+    const centerIdx = (resolution.segmentsZ / 2) * (resolution.segmentsX + 1) +
+      resolution.segmentsX / 2;
     const y1 = res1x.terrainMesh.geometry.attributes.position.getY(centerIdx);
     const y10 = res10x.terrainMesh.geometry.attributes.position.getY(centerIdx);
     assert.ok(Math.abs(y10 - y1 * 10) < 1e-5);
@@ -366,6 +377,13 @@ describe("Phase 3A.2C: Real Copernicus DEM Renderer Integration", () => {
     });
     assert.equal(voidMeshRes.sourceType, "REAL");
     assert.ok(voidMeshRes.nodataVertexCount > 0);
+    assert.ok(
+      (voidMeshRes.terrainMesh.geometry.index?.count ?? 0) <
+        resolveTerrainMeshResolution(realWithHole).segmentsX *
+          resolveTerrainMeshResolution(realWithHole).segmentsZ *
+          6,
+      "NoData-adjacent terrain triangles must be omitted from the rendered mesh",
+    );
     const pos = voidMeshRes.terrainMesh.geometry.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       assert.equal(Number.isFinite(pos.getY(i)), true);

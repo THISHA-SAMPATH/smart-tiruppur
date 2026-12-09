@@ -27,6 +27,7 @@ import {
 import {
   buildTerrainLayer,
   createProceduralTerrainGrid,
+  resolveTerrainMeshResolution,
   sampleGridElevation,
 } from "../lib/digital-twin/terrain";
 import type { TerrainGrid } from "../lib/digital-twin/types";
@@ -250,8 +251,10 @@ describe("Phase 3A.2A: Geographic projection and vertical elevation calibration"
     });
     assert.equal(terrainRes.terrainGrid, slopedRealGrid);
     const posAttr = terrainRes.terrainMesh.geometry.attributes.position;
-    // Center vertex of 120x120 PlaneGeometry (row 60, col 60) sits at x=0, z=0 (TIRUPPUR_CENTER)
-    const centerIdx = 60 * 121 + 60;
+    // The resolved source-grid mesh retains an exact center vertex at the origin.
+    const resolution = resolveTerrainMeshResolution(slopedRealGrid);
+    const stride = resolution.segmentsX + 1;
+    const centerIdx = (resolution.segmentsZ / 2) * stride + resolution.segmentsX / 2;
     const expectedCenterY = sampleGridElevation(
       TIRUPPUR_CENTER_LAT,
       TIRUPPUR_CENTER_LON,
