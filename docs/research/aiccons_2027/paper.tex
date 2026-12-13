@@ -1,0 +1,169 @@
+\documentclass[runningheads]{llncs}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{url}
+\begin{document}
+
+\title{Provenance-Aware, Fail-Closed Environmental Screening in a GIS Decision-Support Prototype: A Case Study of Tiruppur, India}
+\titlerunning{Provenance-Aware Environmental Screening}
+\author{Author Name(s) to be supplied by the research team}
+\authorrunning{Author(s) to be supplied}
+\institute{Affiliation(s), City, Country\\\email{Corresponding-author email to be supplied}}
+\maketitle
+
+\begin{abstract}
+Environmental GIS interfaces can place observations, administrative records, synthetic demonstration inputs, model outputs, and unavailable values in one workspace, inviting users to assign shared evidential status to unlike quantities. We present a source-grounded case study of provenance-aware environmental screening in the Smart Tiruppur decision-support prototype. We trace active application call paths and compare implementation inputs, canonical provenance identifiers, calculation behavior, interface wording, and validation records for flood screening, groundwater summaries, STERI aggregation, and pathway visualization. The canonical schema has eight output classes, eight input bases, four measurement-availability states, and four uncertainty bases; adapters fail closed for records routed through them, although legacy badges and incomplete end-to-end coverage remain. The flood engine produces a deterministic scalar from static sector constants and rainfall presets, not physical flood depth; pathway visualization uses synthetic outfall proxies, geometric snapping, and an uncalibrated velocity assumption. A check against the Central Ground Water Board's 2024 Tamil Nadu assessment found a material disagreement for Tiruppur South: the repository stores 2,985.45 ham resource, 3,355.65 ham extraction, and 112.4%, whereas the official Annexure I row reports 403.86 ham, 393.88 ham, and 97.53% (Critical) \cite{CGWB2025}. We preserve this discrepancy rather than silently substituting values. The repository manual validation matrix records 0/27 protocol cases run; a separate historical 27-case browser record lacks its original supporting results files in the accessible inventory and is not treated as independently verified or scientific validation. This implementation case study does not claim a user study, field validation, or environmental performance evaluation.
+\keywords{Data provenance \and Environmental decision support \and GIS \and Missing data \and Uncertainty communication \and Software audit}
+\end{abstract}
+
+\section{Introduction}
+Environmental decision-support systems combine datasets and transformations to help users reason about spatial problems. Provenance can describe where an output came from and how it was derived; uncertainty research separately addresses limitations in the data and analysis. These concerns become operational in interfaces where map layers, derived indicators, and scenario controls appear together. If a map marker is labelled as a reading when its source contains only station metadata, or a scalar carrying metres is interpreted as measured depth, a user may assign stronger evidential meaning than the implementation supports.
+
+This paper examines that problem in Smart Tiruppur, a web GIS decision-support prototype for environmental screening in the Tiruppur/Noyyal context. The paper's scope is the software implementation at a specified repository revision. It is not an environmental assessment of Tiruppur and does not establish local water quality, flood conditions, groundwater extraction, or pollution pathways. Our central question is: \emph{How can provenance-aware, fail-closed interface design reduce the risk of confusing observed, simulated, modelled, derived, and unavailable information in an urban environmental GIS decision-support system, and what limitations remain when this design is applied in a working prototype?}
+
+We answer by tracing active UI-to-calculation paths and conducting a structured source-to-interface audit. We distinguish output provenance from input basis, measurement availability, and uncertainty basis; recompute implementation equations from source; and compare their semantics with interface labels and claims in project documentation. We do not infer user understanding from label presence. The contribution is an implementation case study and a reproducible audit framework, not a claim of a novel provenance ontology or a validated intervention.
+
+\section{Related Work and Research Gap}
+Data provenance has a substantial history in databases and e-science. Simmhan et al. survey provenance approaches and characterize provenance metadata by what it describes, why it is recorded, how it is represented, and how it is disseminated \cite{Simmhan2005}. The W3C PROV family provides a general model for representing entities, activities, and agents and exchanging provenance descriptions \cite{PROV2013}. These contributions establish provenance as a broad lineage and process concept; they do not prescribe the environmental evidence labels or UI semantics audited here.
+
+Environmental models also require traceable transformations. Spiekermann et al. describe fine-grained automated provenance implementations for environmental modelling and the need for interactive tools to explore complex provenance records \cite{Spiekermann2019}. This work emphasizes model lineage and inspection. Smart Tiruppur's canonical structure is narrower: it records output category, input category, measurement availability, source metadata, methodology, uncertainty metadata, timestamp, and disclaimer. Its categories are application-specific and are not claimed to conform to PROV-O.
+
+Environmental and spatial decision support commonly integrates a GIS, decision model, and interface. Massei et al. present a GIS-MCDA environmental management system and case study for agricultural wastewater decisions \cite{Massei2014}. Tavana et al. review approaches for representing and managing uncertainty in spatial data and GIS \cite{Tavana2016}. More recently, Hadjimichael et al. discuss visualization challenges under deep uncertainty in socio-environmental decision-making \cite{Hadjimichael2024}. This literature shows that integrating spatial data and decision methods, managing uncertain inputs, and communicating uncertainty are established research areas. The specific gap motivating this case study is not a lack of such concepts, but the practical auditability of evidence semantics across heterogeneous calculation paths and user-facing labels in one municipal prototype.
+
+Accordingly, our contribution relative to prior work is deliberately bounded: (1) an implementation-level mapping of evidence identifiers to active sources and interface wording; (2) exact reconstruction of screening equations and their inputs from active code; and (3) a discrepancy analysis showing how fail-closed types can coexist with incomplete coverage and semantically risky labels. This is a case-study contribution. We make no priority or novelty claim for provenance labels, GIS integration, missing-state display, or uncertainty communication individually.
+
+\section{Case Study and System Boundary}
+Smart Tiruppur is a web application built with Next.js and map-based components. The audited application paths include a terrain-map prototype, a dedicated STERI workspace/API, a scenario page, a flood-analysis page, and groundwater interfaces. The repository also contains simulation and research experiment code for a distinct source-attribution benchmark. That benchmark is not used as evidence for the environmental screening claims in this paper and is not the paper's study design.
+
+\subsection{Research Questions}
+\textbf{RQ1:} What evidence and calculation paths actually produce the flood, groundwater, STERI, and pathway displays?\\
+\textbf{RQ2:} How do canonical provenance identifiers, their adapter behavior, and interface labels represent those sources and limitations?\\
+\textbf{RQ3:} What can the available validation artifacts establish about software behavior, and what remains unverified?
+
+\subsection{Audit Method}
+We performed a read-only inspection at Git commit \texttt{b1764c0d}\allowbreak\texttt{680f56d9}\allowbreak\texttt{a1d815a7}\allowbreak\texttt{73fbb5c7}\allowbreak\texttt{d9e17084} on branch \texttt{main}. We followed imports and calls from UI/API entry points to calculations, inspected imported constants and registries, and compared generated quantity semantics with UI strings and repository research documents. We recorded equations as implemented, including rounding sequence and missing-input branches. We treated source comments and data labels as claims, not independent validation. We inspected the repository validation matrix, saved figures, Playwright report presence, and relevant result files. We did not run tests, launch a browser, query the application database or upstream services, or collect field data. We separately compared the embedded FIRKA registry with the cited official CGWB report.
+
+The unit of analysis is an implementation claim or displayed quantity, not a user, location, or environmental event. We coded each quantity along four independent dimensions: output provenance, input provenance, measurement availability, and uncertainty basis. Interface wording was compared against those dimensions and the physical meaning supported by the calculation. No user comprehension test, provenance coverage percentage, or empirical intervention effect was measured.
+
+\section{Provenance Model and Interface}
+The canonical type system defines eight output provenance values: \texttt{MEASURED}, \texttt{MODELLED}, \texttt{SIMULATED}, and \texttt{ESTIMATED}; \texttt{DERIVED}, \texttt{OPEN\_DATA}, \texttt{HISTORICAL}, and \texttt{UNAVAILABLE}. It separately defines eight input bases: \texttt{VERIFIED\_OBSERVATIONS}, \texttt{PERSISTED\_REPORTS}, \texttt{OPEN\_DATA\_GEOMETRY}, and \texttt{HISTORICAL\_ASSESSMENT}; \texttt{STATIC\_ESTIMATED\_PARAMS}, \texttt{SYNTHETIC\_DEMO}, \texttt{MIXED}, and \texttt{UNAVAILABLE}. Measurement availability has four values: \texttt{AVAILABLE}, \texttt{PARTIAL}, \texttt{METADATA\_ONLY}, and \texttt{UNAVAILABLE}. Uncertainty basis has four: \texttt{OBSERVED\_VARIANCE}, \texttt{EMPIRICAL\_HEURISTIC}, \texttt{UNVALIDATED\_SYNTHETIC}, and \texttt{UNAVAILABLE} \cite{Audit2026}.
+
+These dimensions answer different questions. An output can be modelled while its inputs are historical or synthetic; measurements can be unavailable even when geometry exists; uncertainty basis indicates whether a numeric confidence/uncertainty estimate has a supported basis. They are not six mutually exclusive evidence classes. Adapters map recognized aliases to canonical values and map missing or unrecognized categories to unavailable. Uncertainty adaptation retains numeric confidence/margins only when explicit support conditions are met. This behavior applies to records routed through the canonical adapter. The code also retains legacy provenance types and a separate five-status badge vocabulary. The repository does not establish universal routing of every datum through canonical adaptation, so application-wide enforcement is not claimed.
+
+\begin{table}[t]
+\caption{Representative source-to-interface evidence audit. Wording is observed in source/UI; recommended wording is conservative.}
+\label{tab:evidence}
+\centering
+\small
+\begin{tabular}{p{2.0cm}p{2.2cm}p{2.5cm}p{2.3cm}p{2.7cm}}
+\hline
+Layer or quantity & Actual source & Evidence dimensions & Interface wording & Wording supported by source \\
+\hline
+Flood scalar & Static profiles + rainfall preset & Modelled output; estimated inputs; no gauges/DEM & “Peak Index”, “... m” & Depth-labelled screening indicator, not water depth \\
+River flow tile & Scenario constant & Preset metadata; not an observed flow & “River Flow ... m$^3$/s” & Assumed scenario value; unused by score \\
+FIRKA baseline & Embedded 33-record registry & Registry labelled CGWB 2024; source not independently authenticated & “CGWB 2024 Official Baseline” & Embedded value labelled CGWB 2024; source check outstanding \\
+FIRKA point & Registry coordinates & Administrative point; not a well or boundary & Assessment point marker & Reference point, not live measurement or polygon \\
+Outfall trace & Synthetic outfall proxies + local river lines & Simulated input; geometric screen & “Modelled pathway” & Geometry visualization; physical conveyance unknown \\
+Travel time & Point distance / assumed velocity & Modelled heuristic; uncalibrated & “Modelled travel” & Assumption-based time, not observed transport \\
+Station context & Station metadata JSON & Open data metadata only where readings absent & “Observed Confidence” in a component view & Confidence label must not imply observed/calibrated confidence \\
+\hline
+\end{tabular}
+\end{table}
+
+The comparison identifies semantic mismatches, not measured user error. Three prominent issues are the flood scalar's depth-like unit and “Peak Index” display, the “official” groundwater wording without source verification, and the phrase “Observed Confidence” without a demonstrated observation/calibration basis. Further risks include station metadata being confused with readings and simulated outfall geometry being interpreted as physical drainage. Labels can reduce ambiguity only if applied to the actual data path and maintained alongside the value; their effectiveness for users remains an empirical question.
+
+\section{Active Screening Methods}
+\subsection{Flood Sector Indicator}
+The active engine uses six hard-coded sector profiles and scenario rainfall. For sector $i$, let $e_i$ be the static elevation in metres, $d_i$ the static distance to river in metres, and $r_s$ scenario rainfall in mm/day. It calculates
+\begin{align}
+E_i &= \max(0,(315-e_i)/25), & R_i &= \max(0,(500-d_i)/500),\\
+P_s &= r_s/250, & A_i &= \operatorname{round}_{0.01}[(0.8E_i+0.6R_i)P_s(1.8)],\\
+Q_i &= \operatorname{round}_{0.01}[\min(1,A_i/1.5)].
+\end{align}
+The engine calculates $A_i$ to two decimal places, then computes and rounds $Q_i$ from that rounded value. Risk bands are LOW below 0.20, MODERATE from 0.20, HIGH from 0.40, VERY HIGH from 0.60, and CRITICAL from 0.80. The summary count labels a sector high-risk when $Q_i\geq0.60$.
+
+\begin{table}[t]
+\caption{Static flood profiles and scenario metadata in the active engine.}
+\label{tab:flood}
+\centering
+\small
+\begin{tabular}{lrrr|lrrr}
+\hline
+Sector & $e_i$ m & slope $^\circ$ & $d_i$ m & Preset & rain mm/day & duration h & flow m$^3$/s \\
+\hline
+Kasipalayam & 290 & 0.8 & 45 & Baseline & 0 & 0 & 10 \\
+Angeripalayam & 298 & 1.8 & 120 & Moderate & 50 & 6 & 35 \\
+Tiruppur South & 305 & 2.2 & 450 & Heavy & 150 & 12 & 85 \\
+Tiruppur North & 318 & 3.5 & 620 & Extreme & 250 & 24 & 160 \\
+Arulpuram & 312 & 2.5 & 800 & & & & \\
+Mangalam sector & 308 & 1.2 & 20 & & & & \\
+\hline
+\end{tabular}
+\end{table}
+
+Slope is returned and displayed, but it does not enter these equations. Rainfall duration and river-flow values are scenario metadata; rainfall amount alone enters the calculation. No raster DEM is sampled; no drainage GIS, rainfall gauge, river-flow gauge, or river geometry is evaluated by this engine. The output field is named accumulation depth and rendered with metres, but it is not a physical or validated depth. We therefore call it a deterministic, rule-based sector screening indicator. The phrase “terrain-derived flood depth” is unsupported.
+
+\subsection{Dynamic STERI and Static What-If Paths}
+The dedicated STERI workspace and API call a dynamic calculator with six components: pollution, water quality, flood, groundwater, industrial pressure, and complaint intensity. Default weights are respectively 0.20, 0.20, 0.15, 0.15, 0.15, and 0.15. Caller weights are merged with defaults and normalized by their total (four-decimal weight rounding). For complete positive-weight inputs, the weighted sum is rounded to three decimals. A missing positively weighted component makes the composite unavailable; the implementation does not drop it and renormalize over remaining components. Optional demonstration mode can supply synthetic sensor, industrial/outfall, and complaint inputs. The output is deterministic for fixed inputs, excluding generated timestamp and changes in external/persisted inputs.
+
+A second path is a static What-If estimator used by the scenario page and prototype comparison. It applies hard-coded baselines and percentage-change coefficients to separate flood, pollution, groundwater, and water-quality scores, then forms an overall value from fixed weights and baseline complaint score. It does not call the dynamic STERI calculator. The waste-generation percentage parameter is accepted but unused. This path is a deterministic sensitivity calculation, not a calibrated environmental prediction. The two paths must not be combined or called interchangeable STERI formulations.
+
+\subsection{Groundwater Registry and Scenario Arithmetic}
+The source includes 33 embedded FIRKA records carrying resource, extraction, stage, category, and coordinate fields. Although the code labels this registry CGWB 2024, we compared all 33 entries with the official Central Ground Water Board (CGWB) \emph{Report on Dynamic Groundwater Resources of Tamil Nadu 2024}, Annexure I rows 975--1007 (published February 2025) \cite{CGWB2025}. Only one row (Alangiyam-Dup) matches both annual extractable resource and total extraction exactly; after rounding official stages to the registry one decimal place, only that row also matches stage. Ten categories match and 23 differ. The row-level comparison is in the supplementary reconciliation CSV. For Tiruppur South, the repository stores annual extractable resource 2,985.45 ham, total extraction 3,355.65 ham, and stage 112.4% (Over Exploited); the official Annexure I row 1002 gives 403.86 ham, 393.88 ham, and 97.53% (Critical). These are not rounding differences. We report both verbatim. The 33-row registry is materially inconsistent with the official report and must not be represented as a verified CGWB transcription. These records represent administrative assessment units, not live well measurements.
+
+For a scenario multiplier $m$, the implementation first calculates extraction $X'=\operatorname{round}_{0.01}(Xm)$, then stage $S'=\operatorname{round}_{0.1}(100X'/R)$, where $X$ is stored extraction and $R$ resource. Thus the stage uses already rounded extraction. The code categories are $\geq100\%$ Over Exploited; $\geq90\%$ Critical; $\geq70\%$ Semi Critical; otherwise Safe. The cited Tamil Nadu Government Order for the March 2024 assessment describes Over Exploited as $>100\%$, Critical as $>90\%$ and $\leq100\%$, Semi Critical as $>70\%$ and $\leq90\%$, and Safe as $\leq70\%$ \cite{TN2025}. The code's exactly-100\% boundary therefore differs from the official rule. A separate 0.1 ham discrepancy reported in the manuscript remains unresolved because its exact claim/table cell has not been identified; it must not be silently altered. No Mangalam groundwater FIRKA appears in the registry: Mangalam is a flood-sector label in a separate engine. The reported 0.01 Mangalam score difference is consequently unresolved and must not be attributed to a groundwater FIRKA.
+
+\subsection{Geometric Pathway Screening}
+The prototype fetches local Noyyal river GeoJSON and uses point-to-line-segment nearest-point geometry to snap a synthetic/modelled outfall proxy to the closest mapped river segment. A 2,500 m maximum overland threshold is applied; beyond it, the route is rejected. In-range status is geometric proximity, not proof of drainage connectivity. Downstream stations are ordered by longitude, and displayed time is geometric point distance divided by a nominal 0.25 m/s velocity. The source labels the velocity uncertainty as $\pm50\%$ and uncalibrated. Distances are not hydrological network chainage. Missing river/outfall values produce invalid/unavailable pathway states. These are geometric screening and heuristic travel-time visualization, not physical discharge or pollutant transport models.
+
+\section{Evaluation and Findings}
+\subsection{Implementation Findings}
+The source-to-output audit found explicit separation between output evidence class, input evidence basis, and measurement availability in the canonical schema. Adapter functions return UNAVAILABLE for unknown/missing tokens and do not infer observed or historical status from ambiguous “real/available” flags. The uncertainty adapter withholds numeric confidence/margins unless support conditions are met. These are concrete fail-closed behaviors for the canonical adapter path.
+
+At the same time, the application retains legacy status types and a five-label badge component, and the audit does not establish that all quantities traverse the canonical adapter. Some UI wording is less cautious than the source semantics. Therefore the defensible result is a mixed implementation finding: the architecture supports explicit and fail-closed provenance, but end-to-end coverage and label consistency are incomplete. No coverage ratio is reported because the repository has no complete inventory of every rendered datum paired to provenance call sites and no agreed denominator.
+
+\subsection{Validation Artifacts}
+The repository's current manual validation matrix lists 27 protocol cases and reports 0/27 run. The figures document selected captured UI states, not completion of all protocol cases and not scientific validation. Project materials describe a distinct historical browser record of 27 cases (26 original automated passes, one original automated failure), visual checking of VAL-FLD-03 against captured text, a corrected Unicode assertion checked against captured text only, and no browser rerun after that correction. The original supporting validation JSON/run report was not located in the accessible repository inventory during this audit. We consequently retain this historical account only as qualified project-reported information; it is not independently verified here. Neither record is field or scientific validation.
+
+\begin{table}[t]
+\caption{Recorded claims and evidence status.}
+\label{tab:results}
+\centering
+\small
+\begin{tabular}{p{3.0cm}p{4.2cm}p{4.0cm}}
+\hline
+Claim & Repository evidence & Audit status \\
+\hline
+27 manual protocol cases completed & Matrix says NOT RUN, 0/27 & Contradicted by current matrix \\
+Historical browser record 26 PASS, 1 FAIL & Mentioned in revision brief; original JSON/report not located & Qualified, not repository-verified \\
+VAL-FLD-03 text inspected & Historical account says visual comparison to capture & Capture/original record required \\
+Unicode assertion correction rerun & Account says capture-text check only; no browser rerun & Do not report as rerun \\
+Environmental validity & No field measurements/user study/scientific validation in audited artifacts & Not established \\
+\hline
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+This case shows why provenance should be treated as a relation between an output, its input basis, measurement availability, and uncertainty support rather than as a single badge. A computed object may be modelled while its inputs are synthetic; an open spatial layer may provide geometry without a measured quantity; and a missing measurement should remain unavailable rather than inherit confidence from nearby map context. The canonical types make these distinctions representable and the adapter provides conservative defaults. However, type design alone does not guarantee display coverage, source authenticity, or user comprehension.
+
+The principal contribution is therefore the combined source-to-interface audit method and its application to active paths in a municipal environmental GIS prototype. It identifies precisely where interface wording departs from implementation semantics and demonstrates calculation-level reproducibility for the deterministic screening paths. This is useful as a software assurance and research reporting practice, but no causal claim follows about reduced user confusion. Testing that proposition requires a prespecified user study comparing provenance-aware labels with a baseline, measuring evidence-class identification and decision calibration under controlled mixed-evidence tasks.
+
+The findings also reinforce separation between model output and observation. A stored score is not a measurement merely because it is mapped. A preset flow rate is not a gauge reading. A snapped route is not demonstrated conveyance. A source label does not demonstrate faithful transcription: the direct CGWB comparison revealed a material registry mismatch. Provenance information should be attached at the data boundary, propagated through transformations, and displayed near the affected quantity. Missingness should be represented as a state with a reason, not converted into a numeric zero or visually complete layer.
+
+\section{Threats to Validity and Limitations}
+\textbf{Construct validity.} The audit evaluates code paths and labels as proxies for evidential interpretation risk; it does not observe user comprehension.\
+\textbf{Coverage validity.} Call paths were traced for the requested flood, STERI/scenario, groundwater, pathway, and provenance areas. We did not establish universal provenance routing across every screen and API; no overall coverage percentage is justified.\
+\textbf{Source validity.} “CGWB 2024” is an embedded code label. Authoritative publication/table comparison is outstanding. OSM and station metadata are not field verification.\
+\textbf{Validation validity.} Current matrix status and historical browser record are distinct. The latter lacks its original supporting artifacts in the accessible inventory. No browser rerun, user evaluation, or scientific/field validation was performed.\
+\textbf{External validity.} One application and one municipal case study cannot establish general effects across environmental GIS systems.\
+\textbf{Temporal validity.} Findings are pinned to one Git commit; later revisions can change call paths, data, and labels.
+
+\section{Conclusion and Future Work}
+We audited the implementation of provenance-aware environmental screening in Smart Tiruppur and found both concrete fail-closed mechanisms and incomplete end-to-end evidence semantics. Active flood results are deterministic, static-parameter screening indicators rather than physical depths; STERI and What-If calculations are distinct; groundwater values are embedded records labelled CGWB 2024 pending source verification; and pathway displays are geometric and velocity-heuristic. Canonical provenance adapters fail closed when used, but legacy vocabulary and inconsistent labels limit claims of application-wide enforcement.
+
+The study's contribution is a source-grounded implementation case study that makes calculation and evidence boundaries explicit and identifies a major disagreement between one embedded groundwater record and the official report. It does not show that provenance labels change user decisions or improve environmental outcomes. Future work should reconcile all 33 registry entries against official tables, inventory rendered values and provenance call sites, preserve original validation artifacts, correct interface labels, test missing-input behavior across complete workflows, and conduct a controlled user study. Any environmental decision use would additionally require field data, calibrated models, and domain validation beyond this software audit.
+
+\bibliographystyle{splncs04}
+\bibliography{references}
+\end{document}

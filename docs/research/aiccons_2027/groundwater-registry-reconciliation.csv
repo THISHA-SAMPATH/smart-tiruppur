@@ -1,0 +1,34 @@
+firka,cgwb_annexure_row,zone_id,name,registry_resource_ham,registry_extraction_ham,registry_stage_percent,registry_category,official_resource_ham,official_extraction_ham,official_stage_percent,official_category,resource_matches,extraction_matches,stage_matches_after_registry_1dp_rounding,category_matches
+ALANGIYAM-DUP,975,tiruppur_alangiyam_dup,ALANGIYAM-DUP,2420.12,1467.65,60.6,Safe,2420.12,1467.65,60.64,Safe,True,True,True,True
+AVANASHI EAST,976,tiruppur_avanashi_east,AVANASHI EAST,2450.0,2116.8,86.4,Semi Critical,677.76,553.69,81.69,Semi Critical,False,False,False,True
+AVINASHI WEST,977,tiruppur_avinashi_west,AVINASHI WEST,2300.0,1934.3,84.1,Semi Critical,1029.44,1215.35,118.06,Over Exploited,False,False,False,False
+DHARAPURAM,978,tiruppur_dharapuram,DHARAPURAM,3750.0,2868.75,76.5,Semi Critical,2066.5,1321.15,63.93,Safe,False,False,False,False
+GUDIMANGALAM,979,tiruppur_gudimangalam,GUDIMANGALAM,3200.0,3059.2,95.6,Critical,3067.92,2741.34,89.36,Semi Critical,False,False,False,False
+KANGEYAM,980,tiruppur_kangeyam,KANGEYAM,4200.0,2709.0,64.5,Safe,1725.96,2483.85,143.91,Over Exploited,False,False,False,False
+KANNIVADI,981,tiruppur_kannivadi,KANNIVADI,2900.0,1734.2,59.8,Safe,1111.02,918.69,82.69,Semi Critical,False,False,False,False
+KARADIVAVI,982,tiruppur_karadivavi,KARADIVAVI,2250.0,2326.5,103.4,Over Exploited,513.92,690.56,134.37,Over Exploited,False,False,False,True
+KUNDADAM,983,tiruppur_kundadam,KUNDADAM,3100.0,2554.4,82.4,Semi Critical,3183.87,2739.06,86.03,Semi Critical,False,False,False,True
+KUNNUTHUR,984,tiruppur_kunnuthur,KUNNUTHUR,1750.0,1422.75,81.3,Semi Critical,1397.26,1482.8,106.12,Over Exploited,False,False,False,False
+KURICHIKOTTAI,985,tiruppur_kurichikottai,KURICHIKOTTAI,2700.0,1844.1,68.3,Safe,4154.68,1344.99,32.37,Safe,False,False,False,True
+MADATHUKULAM,986,tiruppur_madathukulam,MADATHUKULAM,3000.0,2226.0,74.2,Semi Critical,3269.82,2104.79,64.37,Safe,False,False,False,False
+MOOLANUR,987,tiruppur_moolanur,MOOLANUR,3300.0,2184.6,66.2,Safe,2190.54,2721.3,124.23,Over Exploited,False,False,False,False
+NALLUR(T),988,tiruppur_nallur_t,NALLUR(T),2200.0,2312.2,105.1,Over Exploited,342.97,233.34,68.04,Safe,False,False,False,False
+NATHAKADAYUR,989,tiruppur_nathakadayur,NATHAKADAYUR,2850.0,1744.2,61.2,Safe,1200.84,983.98,81.94,Semi Critical,False,False,False,False
+PALLADAM,990,tiruppur_palladam,PALLADAM,3400.0,4012.0,118.0,Over Exploited,955.39,1665.77,174.35,Over Exploited,False,False,False,True
+PEDDAPPAMPATTI,991,tiruppur_peddappampatti,PEDDAPPAMPATTI,2600.0,2210.0,85.0,Semi Critical,3665.65,3010.18,82.12,Semi Critical,False,False,False,True
+PERIAVALAVADI,992,tiruppur_periavalavadi,PERIAVALAVADI,2350.0,1504.0,64.0,Safe,2074.9,2058.37,99.2,Critical,False,False,False,False
+PERUMANALLUR,993,tiruppur_perumanallur,PERUMANALLUR,2100.0,1969.8,93.8,Critical,528.8,466.3,88.18,Semi Critical,False,False,False,False
+PONGALORE,994,tiruppur_pongalore,PONGALORE,2600.0,2366.0,91.0,Critical,2003.94,1728.6,86.26,Semi Critical,False,False,False,False
+PONNAPURAM,995,tiruppur_ponnapuram,PONNAPURAM,2500.0,1597.5,63.9,Safe,1233.14,1081.1,87.67,Semi Critical,False,False,False,False
+SAMALAPURAM,996,tiruppur_samalapuram,SAMALAPURAM,1900.0,1485.8,78.2,Semi Critical,829.11,1329.2,160.32,Over Exploited,False,False,False,False
+SANGARANDAMPALAYAM,997,tiruppur_sangarandampalayam,SANGARANDAMPALAYAM,2400.0,1401.6,58.4,Safe,1319.02,931.25,70.6,Semi Critical,False,False,False,False
+SEVUR,998,tiruppur_sevur,SEVUR,1950.0,1550.25,79.5,Semi Critical,1201.35,1145.85,95.38,Critical,False,False,False,False
+SOUTH AVANASHIPALAYAM,999,tiruppur_south_avanashipalayam,SOUTH AVANASHIPALAYAM,2750.0,2785.75,101.3,Over Exploited,2045.54,2204.25,107.76,Over Exploited,False,False,False,True
+THUNGAVI,1000,tiruppur_thungavi,THUNGAVI,2450.0,1609.65,65.7,Safe,3247.86,2360.84,72.69,Semi Critical,False,False,False,False
+TIRUPPUR NORTH,1001,tiruppur_north,TIRUPPUR NORTH,3120.5,2939.51,94.2,Critical,230.69,139.55,60.49,Safe,False,False,False,False
+TIRUPPUR SOUTH,1002,tiruppur_south,TIRUPPUR SOUTH,2985.45,3355.65,112.4,Over Exploited,403.86,393.88,97.53,Critical,False,False,False,False
+UDUMALAIPETTAI,1003,tiruppur_udumalaipettai,UDUMALAIPETTAI,4100.0,4419.8,107.8,Over Exploited,2727.35,1199.25,43.97,Safe,False,False,False,False
+UHIYUR,1004,tiruppur_uhiyur,UHIYUR,2150.0,1565.2,72.8,Semi Critical,839.56,627.65,74.76,Semi Critical,False,False,False,True
+UTHUKKULI,1005,tiruppur_uthukkuli,UTHUKKULI,2800.0,2576.0,92.0,Critical,1226.86,984.8,80.27,Semi Critical,False,False,False,False
+VELAMPALAYAM,1006,tiruppur_velampalayam,VELAMPALAYAM,1850.2,2007.47,108.5,Over Exploited,265.93,311.12,116.99,Over Exploited,False,False,False,True
+VELLAKOIL,1007,tiruppur_vellakoil,VELLAKOIL,3900.0,2613.0,67.0,Safe,2792.67,2142.54,76.72,Semi Critical,False,False,False,False

@@ -1,0 +1,61 @@
+\begin{thebibliography}{1}
+\providecommand{\url}[1]{\texttt{#1}}
+\providecommand{\urlprefix}{URL }
+\providecommand{\doi}[1]{https://doi.org/#1}
+
+\bibitem{CGWB2025}
+{Central Ground Water Board}: Report on dynamic groundwater resources of tamil
+  nadu 2024. Tech. rep., Central Ground Water Board, South Eastern Coastal
+  Region, Chennai (Feb 2025),
+  \url{https://cgwb.gov.in/cgwbpnm/public/uploads/documents/17482438881618904436file.pdf},
+  annexure I, assessment-unit row 1002 (Tiruppur South); National Compilation,
+  2024 assessment
+
+\bibitem{TN2025}
+{Government of Tamil Nadu}: Government order no. 36, water resources (r1)
+  department (Jul 2025),
+  \url{https://www.groundwatertnpwd.org.in/G.O.%28Ms.%29%20No.36%20Water%20Resources%20%28R1%29%20Department%20dated%2018.07.2025.pdf},
+  categorization of Revenue Firkas based on Dynamic Ground Water Resources
+  Assessment as on March 2024
+
+\bibitem{Hadjimichael2024}
+Hadjimichael, A., Schlumberger, J., Haasnoot, M.: Data visualisation for
+  decision making under deep uncertainty: Current challenges and opportunities.
+  Environmental Research Letters  \textbf{19}(11),  111011 (2024).
+  \doi{10.1088/1748-9326/ad858b}
+
+\bibitem{PROV2013}
+Lebo, T., Sahoo, S., McGuinness, D.: {PROV-O}: The {PROV} ontology. W3C
+  Recommendation (Apr 2013),
+  \url{https://www.w3.org/TR/2013/REC-prov-o-20130430/}
+
+\bibitem{Massei2014}
+Massei, G., Rocchi, L., Paolotti, L., Greco, S., Boggia, A.: Decision support
+  systems for environmental management: A case study on wastewater from
+  agriculture. Journal of Environmental Management  \textbf{146},  491--504
+  (2014). \doi{10.1016/j.jenvman.2014.08.012}
+
+\bibitem{Simmhan2005}
+Simmhan, Y.L., Plale, B., Gannon, D.: A survey of data provenance in e-science.
+  ACM SIGMOD Record  \textbf{34}(3),  31--36 (2005).
+  \doi{10.1145/1084805.1084812}
+
+\bibitem{Audit2026}
+{Smart Tiruppur Research Team}: Smart tiruppur: Aiccons 2027 technical
+  verification audit. Unpublished repository audit, commit
+  b1764c0d680f56d9a1d815a773fbb5c7d9e17084 (2026), internal technical evidence,
+  not an independent scientific validation
+
+\bibitem{Spiekermann2019}
+Spiekermann, R., Jolly, B., Herzig, A., Burleigh, T., Medyckyj-Scott, D.:
+  Implementations of fine-grained automated data provenance to support
+  transparent environmental modelling. Environmental Modelling \& Software
+  \textbf{118},  134--145 (2019). \doi{10.1016/j.envsoft.2019.04.009}
+
+\bibitem{Tavana2016}
+Tavana, M., Liu, W., Elmore, P., Petry, F.E., Bourgeois, B.S.: A practical
+  taxonomy of methods and literature for managing uncertain spatial data in
+  geographic information systems. Measurement  \textbf{81},  123--162 (2016).
+  \doi{10.1016/j.measurement.2015.12.007}
+
+\end{thebibliography}
