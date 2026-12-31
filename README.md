@@ -247,6 +247,8 @@ npm test
 
 `npm run showcase` writes `dist-showcase/noyyal-3d-showcase.html`: one file with a guided 3D story of the basin for talks. It opens from disk in Chrome or Edge without a server, login or internet connection. Facilities in it are simulated, building heights are estimated, and it contains no live readings.
 
+The website shows the same story at `/3d`, with on-screen buttons and no login. `npm run build` creates that page; for `npm run dev`, run `npm run showcase:web` once first.
+
 ## Repository map
 
 ```text

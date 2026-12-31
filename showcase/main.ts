@@ -486,6 +486,10 @@ STEPS.forEach((step, i) => {
   button.setAttribute("aria-label", `${i + 1}. ${step.title}`);
 });
 
+/** The public web page has on-screen buttons. The offline file for talks uses the keyboard or a clicker. */
+const web = document.body.classList.contains("web");
+if (web) $("#caption").insertBefore(progress, $("#buttons"));
+
 let japanese = false;
 let current = 0;
 let stepStart = 0;
@@ -493,6 +497,19 @@ let playing = false;
 /** Set when the presenter drags the view; the camera is theirs until the next step. */
 let manual = false;
 let from: Pose = STEPS[0].camera[0].pose;
+
+function showButtons() {
+  if (!web) return;
+  $("#site").textContent = japanese ? "← サイトへ" : "← Website";
+  $("#hint").textContent = japanese ? "ドラッグで視点を変更" : "Drag to look around";
+  $("#back").textContent = japanese ? "戻る" : "Back";
+  $("#next").textContent = japanese ? "次へ" : "Next";
+  $("#play").textContent = playing ? (japanese ? "停止" : "Stop") : japanese ? "自動再生" : "Play all";
+  $("#language").textContent = japanese ? "English" : "日本語";
+  $("#language").lang = japanese ? "en" : "ja";
+  $<HTMLButtonElement>("#back").disabled = current === 0;
+  $<HTMLButtonElement>("#next").disabled = current === STEPS.length - 1;
+}
 
 function showText() {
   const step = STEPS[current];
@@ -505,6 +522,7 @@ function showText() {
   $("#credits").textContent = japanese
     ? `地図 © OpenStreetMap contributors。地形 © DLR e.V. 2010–2014, © Airbus Defence and Space GmbH 2014–2018, Copernicus。高さ${HEIGHT_EXAGGERATION}倍、建物の高さは推定、川幅と流れの速さは説明用。`
     : `Map © OpenStreetMap contributors. Terrain © DLR e.V. 2010–2014, © Airbus Defence and Space GmbH 2014–2018, Copernicus. Heights ×${HEIGHT_EXAGGERATION}. Building heights estimated. River width and flow speed illustrative.`;
+  showButtons();
   progress.querySelectorAll("button").forEach((b, i) => {
     if (i === current) b.setAttribute("aria-current", "step");
     else b.removeAttribute("aria-current");
@@ -538,14 +556,17 @@ function poseAt(step: Step, t: number, start: Pose): Pose {
   return keys[keys.length - 1].pose;
 }
 const target = new THREE.Vector3();
+/** A tall phone screen sees less from side to side, so the camera stands further back. */
+let fit = 1;
 function applyPose(pose: Pose) {
   target.copy(place(pose.lon, pose.lat));
+  const distance = pose.distance * fit;
   const e = THREE.MathUtils.degToRad(pose.elevation);
   const a = THREE.MathUtils.degToRad(pose.azimuth);
   camera.position.set(
-    target.x + Math.sin(a) * Math.cos(e) * pose.distance,
-    target.y + Math.sin(e) * pose.distance,
-    target.z + Math.cos(a) * Math.cos(e) * pose.distance,
+    target.x + Math.sin(a) * Math.cos(e) * distance,
+    target.y + Math.sin(e) * distance,
+    target.z + Math.cos(a) * Math.cos(e) * distance,
   );
   camera.lookAt(target);
 }
@@ -555,7 +576,7 @@ function readPose(): Pose {
   return {
     lon: TIRUPPUR_CENTER_LON + (controls.target.x * 1000) / METERS_PER_DEG_LON,
     lat: TIRUPPUR_CENTER_LAT - (controls.target.z * 1000) / METERS_PER_DEG_LAT,
-    distance,
+    distance: distance / fit,
     azimuth: THREE.MathUtils.radToDeg(Math.atan2(offset.x, offset.z)),
     elevation: THREE.MathUtils.radToDeg(Math.asin(offset.y / distance)),
   };
@@ -569,6 +590,7 @@ controls.maxDistance = 90;
 controls.addEventListener("start", () => {
   manual = true;
   playing = false;
+  showButtons();
 });
 
 // --- One frame, a pure function of step and time (the video uses this too) ----
@@ -621,7 +643,11 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   // Shift the view so the subject sits up and right of the caption.
-  camera.setViewOffset(w, h, -w * 0.09, h * 0.11, w, h);
+  const tall = web && w < h;
+  fit = tall ? 1.45 : 1;
+  controls.maxDistance = 90 * fit;
+  if (tall) camera.setViewOffset(w, h, 0, h * 0.17, w, h);
+  else camera.setViewOffset(w, h, -w * 0.09, h * 0.11, w, h);
   camera.updateProjectionMatrix();
 }
 window.addEventListener("resize", resize);
@@ -642,7 +668,10 @@ function frame() {
   const t = reducedMotion ? STEPS[current].seconds : now() - stepStart;
   if (playing && now() - stepStart >= STEPS[current].seconds) {
     if (current < STEPS.length - 1) go(current + 1);
-    else playing = false;
+    else {
+      playing = false;
+      showButtons();
+    }
   }
   const time = reducedMotion ? STEPS[current].seconds : now() - stepStart;
   if (manual) controls.update();
@@ -669,8 +698,31 @@ function seek(seconds: number) {
   drawFrame(remaining, seconds);
 }
 
+function togglePlay() {
+  playing = !playing;
+  if (playing) go(0, true);
+  showButtons();
+}
+function toggleLanguage() {
+  japanese = !japanese;
+  relabel.forEach((render) => render(japanese));
+  showText();
+}
+$("#back").addEventListener("click", () => {
+  playing = false;
+  go(current - 1);
+});
+$("#next").addEventListener("click", () => {
+  playing = false;
+  go(current + 1);
+});
+$("#play").addEventListener("click", togglePlay);
+$("#language").addEventListener("click", toggleLanguage);
+
 window.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.altKey || event.metaKey) return;
+  // Enter and Space must still press a focused button or link.
+  if ((event.key === "Enter" || event.key === " ") && (event.target as Element).closest("button, a")) return;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(key)) {
     playing = false;
@@ -682,16 +734,13 @@ window.addEventListener("keydown", (event) => {
   else if (key === "Home") go(0, true);
   else if (key === "r") go(current, true);
   else if (key === "p") {
-    go(0, true);
-    playing = true;
+    playing = false;
+    togglePlay();
   } else if (key === "f") {
     if (document.fullscreenElement) void document.exitFullscreen();
     else void document.documentElement.requestFullscreen().catch(() => undefined);
-  } else if (key === "j") {
-    japanese = !japanese;
-    relabel.forEach((render) => render(japanese));
-    showText();
-  } else if (key === "c") stage.classList.toggle("bare");
+  } else if (key === "j") toggleLanguage();
+  else if (key === "c") stage.classList.toggle("bare");
   else if (key === "h" || key === "?") $("#help").hidden = !$("#help").hidden;
   else return;
   event.preventDefault();

@@ -411,6 +411,20 @@ export default function AboutPage() {
             >
               Go to Login Portal →
             </Link>
+            <a
+              href="/3d"
+              style={{
+                background: "#ffffff",
+                color: "#1f2a24",
+                padding: "12px 24px",
+                borderRadius: "999px",
+                textDecoration: "none",
+                fontWeight: 600,
+                fontSize: "14px",
+              }}
+            >
+              Open the 3D Model
+            </a>
             <Link
               href="/map"
               style={{

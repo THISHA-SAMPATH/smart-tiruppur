@@ -1,11 +1,14 @@
 // Builds the offline 3D showcase: one HTML file that opens from disk with no server, login or network.
 // Usage: npm run showcase [-- output.html]
+// With --web it adds on-screen buttons and a phone layout; `npm run build` uses this for the public /3d page.
 import fs from "node:fs";
 import path from "node:path";
 import { build } from "esbuild";
 
 const root = process.cwd();
-const output = path.resolve(root, process.argv[2] ?? "dist-showcase/noyyal-3d-showcase.html");
+const args = process.argv.slice(2);
+const web = args.includes("--web");
+const output = path.resolve(root, args.find((arg) => !arg.startsWith("--")) ?? "dist-showcase/noyyal-3d-showcase.html");
 const readJson = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
 const round = (value) => Math.round(value * 1e5) / 1e5;
 const flat = (points) => points.flatMap((p) => [round(p[0]), round(p[1])]);
@@ -66,6 +69,8 @@ const bundle = await build({
 const safe = (text) => text.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
 const html = fs
   .readFileSync(path.join(root, "showcase/index.template.html"), "utf8")
+  .replace("<body>", web ? '<body class="web">' : "<body>")
+  .replace(/This computer cannot show[^<]*<br>[^<]*/, (text) => (web ? "This device cannot show the 3D model." : text))
   .replace("/*DATA*/", () => JSON.stringify(data).replace(/</g, "\\u003c"))
   .replace("/*SCRIPT*/", () => safe(bundle.outputFiles[0].text));
 fs.mkdirSync(path.dirname(output), { recursive: true });

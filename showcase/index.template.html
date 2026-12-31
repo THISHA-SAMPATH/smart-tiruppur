@@ -40,6 +40,26 @@ h1{margin:0;font-weight:600;font-size:calc(var(--u)*2.95);line-height:1.16;color
 #help{position:absolute;right:calc(var(--u)*2);top:calc(var(--u)*2);padding:calc(var(--u)*1.3) calc(var(--u)*1.6);background:rgba(255,255,255,.97);border-radius:calc(var(--u)*.5);box-shadow:0 .4vw 2.4vw rgba(31,41,51,.16);font-size:max(14px,calc(var(--u)*1.2))}
 #help[hidden]{display:none}
 #help dl{display:grid;grid-template-columns:auto auto;gap:.35em 1.2em;margin:0}#help dt{font-weight:600;color:var(--blue)}#help dd{margin:0}
+#site,#buttons{display:none}
+.web #site{display:block;position:absolute;left:calc(var(--u)*3.2);top:calc(var(--u)*2);padding:.5em .8em;font-size:max(14px,calc(var(--u)*1.2));font-weight:600;color:var(--blue);background:rgba(255,255,255,.95);border-radius:.4em;text-decoration:none}
+.web #buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#buttons button{min-height:40px;padding:0 14px;font-family:inherit;font-weight:600;font-size:max(14px,calc(var(--u)*1.15));color:var(--blue);background:#fff;border:1px solid #8fa3b5;border-radius:6px;cursor:pointer}
+#buttons #next{color:#fff;background:var(--blue);border-color:var(--blue)}
+#buttons button:disabled{opacity:.45;cursor:default}
+#site:focus-visible,#buttons button:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
+#hint{align-self:center;font-size:max(14px,calc(var(--u)*1.1));color:var(--grey)}
+.web #progress{position:static;margin-top:12px}
+.web #caption{bottom:calc(var(--u)*2)}
+.web #credits{max-width:calc(100vw - var(--u)*56)}
+.web.bare #progress{display:none}
+@media (max-width:700px) and (orientation:portrait){
+.web #caption{left:10px;width:auto;right:10px;bottom:66px;padding:12px 14px;border-radius:8px}
+.web h1{font-size:21px}.web #site{left:10px;top:10px}
+.web #progress{gap:4px}.web #progress button{flex:1;height:20px}
+.web #buttons button{flex:1 1 auto;padding:0 10px}#hint{display:none}
+.web #credits{left:10px;right:10px;bottom:6px;max-width:none;text-align:left;font-size:11px;padding:3px 6px}
+.web #check{--u:7.5px;right:50%;top:26%;transform:translate(50%,-50%)}.web #check p{font-size:16px}
+}
 .recording *{transition:none!important}
 .bare #caption,.bare #progress,.bare #help{display:none}
 #fail{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:2em;font-size:20px;background:var(--paper)}#fail[hidden]{display:none}
@@ -50,7 +70,9 @@ h1{margin:0;font-weight:600;font-size:calc(var(--u)*2.95);line-height:1.16;color
   <canvas id="view" aria-label="3D model of the Noyyal River basin" tabindex="0"></canvas>
   <div id="labels" aria-hidden="true"></div>
   <section id="check"><div id="dots"></div><p></p></section>
-  <section id="caption" aria-live="polite"><p id="evidence"></p><h1></h1><p id="text"></p></section>
+  <a id="site" href="/about"></a>
+  <section id="caption"><div aria-live="polite"><p id="evidence"></p><h1></h1><p id="text"></p></div>
+    <div id="buttons"><button id="back" type="button"></button><button id="next" type="button"></button><button id="play" type="button"></button><button id="language" type="button"></button><span id="hint"></span></div></section>
   <nav id="progress" aria-label="Steps"></nav>
   <p id="credits"></p>
   <aside id="help" hidden><dl>

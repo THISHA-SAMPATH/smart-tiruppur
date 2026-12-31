@@ -8,6 +8,7 @@ playwright-report/
 test-results/
 .playwright/
 dist-showcase/
+public/3d-model.html
 
 __pycache__/
 *.pyc

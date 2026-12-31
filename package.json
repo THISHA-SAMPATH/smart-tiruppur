@@ -4,13 +4,14 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate && next build",
+    "build": "prisma generate && npm run showcase:web && next build",
     "start": "next start",
     "lint": "next lint",
     "test": "node scripts/run-tests.mjs offline",
     "test:postgres": "node scripts/run-tests.mjs postgres",
     "test:e2e": "node e2e/run-e2e.mjs",
     "showcase": "node scripts/build-showcase.mjs",
+    "showcase:web": "node scripts/build-showcase.mjs public/3d-model.html --web",
     "admin:bootstrap": "node scripts/bootstrap-admin.mjs"
   },
   "dependencies": {

@@ -21,6 +21,11 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // Public 3D page: one static file, written by `npm run showcase:web` during the build.
+  if (pathname === "/3d") {
+    return NextResponse.rewrite(new URL("/3d-model.html", request.url));
+  }
+
   // Public routes and static assets require zero DB/session checks in Edge middleware.
   // Authoritative session redirect for /login is handled in app/login/page.tsx.
   if (
@@ -28,6 +33,7 @@ export async function middleware(request: NextRequest) {
     pathname === "/signup" ||
     pathname === "/about" ||
     pathname === "/map" ||
+    pathname === "/3d-model.html" ||
     pathname === "/" ||
     pathname.startsWith("/verify") ||
     pathname.startsWith("/simulator")

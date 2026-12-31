@@ -283,6 +283,13 @@ export default function Nav() {
             Overview
           </Link>
 
+          {/* Public 3D page, for roles that cannot open /terrain */}
+          {(user.role === "CITIZEN" || user.role === "INDUSTRY") && (
+            <a href="/3d" className="nav-link-item">
+              3D Model
+            </a>
+          )}
+
           {/* Digital Twin & Environmental Analysis (Restricted to ADMIN, REGULATOR, GROUNDWATER_OFFICER) */}
           {(user.role === "ADMIN" ||
             user.role === "REGULATOR" ||
@@ -359,6 +366,11 @@ export default function Nav() {
 
       {/* Right Controls: User Profile & Compact Role Badge */}
       <div className="nav-right-controls" style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
+        {!loading && !user && pathname !== "/login" && (
+          <a href="/3d" className="nav-link-item">
+            3D Model
+          </a>
+        )}
         {!loading && !user && pathname !== "/login" && (
           <Link href="/login" className="btn btn-ghost" style={{ padding: "6px 14px", fontSize: "13px" }}>
             Sign In
@@ -452,6 +464,11 @@ export default function Nav() {
                 <Link href={getRoleHomePath(user.role)} className="nav-link-item">
                   Overview
                 </Link>
+                {(user.role === "CITIZEN" || user.role === "INDUSTRY") && (
+                  <a href="/3d" className="nav-link-item">
+                    3D Model
+                  </a>
+                )}
                 {(user.role === "ADMIN" ||
                   user.role === "REGULATOR" ||
                   user.role === "GROUNDWATER_OFFICER") && (
