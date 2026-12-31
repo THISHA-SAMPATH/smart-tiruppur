@@ -27,7 +27,7 @@ export default async function CitizenDashboardPage() {
         </Link>
       </header>
 
-      {/* Daily Citizen Adoption Suite (Water Score, Eco-Discounts, WhatsApp Alerts) */}
+      {/* Example water readings and rewards */}
       <CitizenWorkspaceClient />
 
       {/* Intro Cards */}
@@ -39,13 +39,13 @@ export default async function CitizenDashboardPage() {
         </div>
 
         <div className="card" style={{ border: "1px solid var(--teal)" }}>
-          <span className="card-index">[ REAL-TIME SIMULATION ]</span>
-          <h3 style={{ fontSize: "20px", margin: "8px 0" }}>Visual River Simulator 🎨</h3>
+          <span className="card-index">[ SIMULATION ]</span>
+          <h3 style={{ fontSize: "20px", margin: "8px 0" }}>River mixing simulator</h3>
           <p className="small muted">
-            Interactive Noyyal River GIS simulation. Model industrial outfalls, monsoon flow dilution, and calculate borewell contamination safety buffers.
+            Release waste from demo factories and see how much the salt in the river changes. Uses example numbers.
           </p>
           <Link href="/simulator" className="module-link" style={{ marginTop: "12px", display: "inline-block", color: "var(--teal)" }}>
-            Open Interactive Simulator →
+            Open the simulator →
           </Link>
         </div>
       </section>
