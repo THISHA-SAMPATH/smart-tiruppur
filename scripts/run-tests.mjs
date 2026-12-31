@@ -33,6 +33,7 @@ const OFFLINE_SUITES = [
   "tests/overlays-draping.test.ts",
   "tests/hydrology-clipping.test.ts",
   "tests/waterway-network.test.ts",
+  "tests/river-mixing.test.ts",
   "tests/urban-buildings.test.ts",
   "tests/environmental-data-integrity.test.ts",
   "tests/environmental-overlay-batching.test.ts",

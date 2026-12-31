@@ -2395,7 +2395,7 @@ export default function TerrainMapPrototypePage() {
               color: "#0f766e",
             }}
           >
-            NOYYALSENSE · ENVIRONMENTAL DIGITAL TWIN
+            NOYYALSENSE · ENVIRONMENTAL MAP
           </div>
 
           <h1
@@ -2615,7 +2615,7 @@ export default function TerrainMapPrototypePage() {
               alignItems: "center",
               gap: "4px",
             }}
-            title="Switch to Three.js 3D Terrain Explorer with digital twin layers and lighting controls"
+            title="Switch to Three.js 3D Terrain Explorer with map layers and lighting controls"
           >
             🏔️ Open 3D Terrain Explorer →
           </Link>

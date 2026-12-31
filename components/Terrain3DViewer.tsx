@@ -1935,7 +1935,7 @@ export default function Terrain3DViewer({
 
       ctx.fillStyle = "#0f172a";
       ctx.font = "bold 15px sans-serif";
-      ctx.fillText("TIRUPPUR ENVIRONMENTAL DIGITAL TWIN", 34, 44);
+      ctx.fillText("TIRUPPUR 3D MODEL", 34, 44);
       ctx.fillStyle = "#0d9488";
       ctx.font = "bold 11px monospace";
       ctx.fillText(exportMeta.subtitle, 34, 62);

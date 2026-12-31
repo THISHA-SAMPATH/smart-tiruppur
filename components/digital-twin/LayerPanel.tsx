@@ -282,7 +282,7 @@ export default function LayerPanel({
           )}
 
           <p style={{ margin: "4px 0 0", fontSize: "10.5px", color: steriDataUnavailable ? "var(--risk-5)" : "var(--ink-soft)" }}>
-            {steriDataUnavailable ? "Risk data unavailable — other Digital Twin layers remain available." : "Modelled scenario change; not a validated real-world forecast."}
+            {steriDataUnavailable ? "Risk data unavailable — other map layers remain available." : "Modelled scenario change; not a validated real-world forecast."}
           </p>
         </div>
       </div>

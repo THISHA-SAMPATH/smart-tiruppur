@@ -292,7 +292,7 @@ export default function Nav() {
                 href="/terrain"
                 className={`nav-link-item ${isActive("/terrain") ? "active" : ""}`}
               >
-                Digital Twin
+                Maps & 3D Model
               </Link>
 
               <Link
@@ -457,7 +457,7 @@ export default function Nav() {
                   user.role === "GROUNDWATER_OFFICER") && (
                   <>
                     <Link href="/terrain" className="nav-link-item">
-                      Digital Twin
+                      Maps & 3D Model
                     </Link>
                     <Link href="/terrain-map-prototype" className="nav-link-item">
                       Environmental Analysis

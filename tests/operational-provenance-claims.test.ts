@@ -40,6 +40,10 @@ test("simulator renders local demo readings and local-only enforcement feedback"
   assert.doesNotMatch(html, /LIVE TNPCB STATION TELEMETRY/);
   assert.doesNotMatch(html, /Order Dispatched to TANGEDCO/);
   assert.doesNotMatch(html, /SCADA COMMAND CENTER|CRITICAL OVERRUN ALARM|STREAM STABLE/);
+  // Real places must not be linked to made-up discharges, and the method must match its description.
+  assert.doesNotMatch(html, /Arulpuram|Kasipalayam|Mangalam|Illegal|COMPLIANT/i);
+  assert.doesNotMatch(html, /Advection|differential|SAFE: Drinking/i);
+  assert.match(html, /factories, flows and salt levels are not real/);
 
   const afterLocalAction = simulatedEnforcementAction(true);
   assert.equal(afterLocalAction.buttonLabel, "Simulated enforcement action recorded");

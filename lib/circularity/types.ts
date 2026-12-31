@@ -9,7 +9,7 @@ export type ComplianceStatus = "ZLD COMPLIANT" | "UNDER INVESTIGATION" | "AUDIT 
 
 export interface IndustrialWaterFacility {
   unit_id: string;               // "unit_001".."unit_012"
-  name: string;                  // e.g. "Arulpuram CETP Dyeing Unit 001"
+  name: string;                  // e.g. "Demo Unit 001"
   facilityType: string;          // e.g. "Dyeing & Bleaching CETP Member"
   latitude: number;
   longitude: number;

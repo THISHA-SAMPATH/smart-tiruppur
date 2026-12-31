@@ -15,8 +15,8 @@ interface CetpCluster {
 const CETP_CLUSTERS: CetpCluster[] = [
   {
     id: "cetp_01",
-    name: "Arulpuram CETP Co-Op",
-    location: "Palladam Road Cluster",
+    name: "Demo treatment plant A",
+    location: "Example cluster 1",
     connectedUnits: 48,
     designCapacityMld: 12.5,
     currentLoadMld: 10.2,
@@ -24,8 +24,8 @@ const CETP_CLUSTERS: CetpCluster[] = [
   },
   {
     id: "cetp_02",
-    name: "Kasipalayam CETP Association",
-    location: "Noyyal North Bank Cluster",
+    name: "Demo treatment plant B",
+    location: "Example cluster 2",
     connectedUnits: 62,
     designCapacityMld: 18.0,
     currentLoadMld: 16.8,
@@ -33,8 +33,8 @@ const CETP_CLUSTERS: CetpCluster[] = [
   },
   {
     id: "cetp_03",
-    name: "Murugampalayam CETP Unit",
-    location: "Tiruppur South Cluster",
+    name: "Demo treatment plant C",
+    location: "Example cluster 3",
     connectedUnits: 34,
     designCapacityMld: 8.5,
     currentLoadMld: 5.9,

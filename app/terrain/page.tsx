@@ -500,7 +500,7 @@ export default function Terrain3DPage() {
             DECISION SUPPORT
           </span>
           <h1 style={{ fontSize: "14px", fontWeight: 800, color: "#0f172a", margin: 0, whiteSpace: "nowrap" }}>
-            Tiruppur Digital Twin
+            Tiruppur 3D Model
           </h1>
         </div>
 
@@ -548,7 +548,7 @@ export default function Terrain3DPage() {
       {/* -------------------------------------------------------------------- */}
       <div style={{ minHeight: 0, width: "100%", position: "relative", overflow: "hidden", flex: 1, display: "flex", flexDirection: "column" }}>
         {/* SINGLE COMPACT RESPONSIVE TOOLBAR WITH SEGMENTED PILLS */}
-        <div className="dt-toolbar" role="toolbar" aria-label="Digital Twin Controls Toolbar">
+        <div className="dt-toolbar" role="toolbar" aria-label="3D Model Controls Toolbar">
           <DigitalTwinSearch
             onSelectResult={handleSearchResult}
             onLocateMe={handleLocateMe}

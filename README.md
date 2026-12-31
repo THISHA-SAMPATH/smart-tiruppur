@@ -2,7 +2,7 @@
 
 <div align="center">
 
-### An environmental digital twin for exploring Tiruppur’s data, models, and provenance
+### Maps and a 3D model for exploring Tiruppur’s water data, models, and provenance
 
 **Map the basin · inspect source data · compare scenarios · review evidence**
 
@@ -29,7 +29,7 @@
 
 | Workspace | What it supports |
 | --- | --- |
-| Digital twin map | Browse mapped roads, river geometry, facilities and station metadata. Explore the [MapLibre prototype code](app/terrain-map-prototype) or [Three.js terrain code](app/terrain). |
+| Map and 3D model | Browse mapped roads, river geometry, facilities and station metadata. Explore the [MapLibre prototype code](app/terrain-map-prototype) or [Three.js terrain code](app/terrain). |
 | Flood screening | Compare modelled rainfall scenarios at six static sector points. Outputs are not flood boundaries or validated hydraulic forecasts. |
 | Groundwater | Review FIRKA-level assessment baselines and hypothetical extraction scenarios. Registry sample provenance is disclosed as unverified. |
 | Pollution tracing | Explore heuristic routes based on mapped river geometry and synthetic demonstration flows. A route is not evidence of a real discharge or causal connection. |

@@ -602,7 +602,7 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       expect(inspectedTerrain).toBe(true);
 
       // Search & Trace mode
-      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      const searchBox = page.getByRole("textbox", { name: "Search map locations" });
       await searchBox.fill("Unit 007");
       await page.getByText("Angeripalayam Processing 007").first().click();
       await page.waitForTimeout(250);
@@ -924,7 +924,7 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
 
       // 3. Search & inspect Kasipalayam TNPCB station -> confirms single marker, null parameters, no COMPLIANT/92% fallbacks
       await page.getByRole("button", { name: "Close Layer Panel" }).click();
-      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      const searchBox = page.getByRole("textbox", { name: "Search map locations" });
       await searchBox.fill("Kasipalayam Bridge");
       await page.getByText("Noyyal River at Kasipalayam Bridge").first().click();
       await page.waitForTimeout(1150);
@@ -1096,7 +1096,7 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       });
 
       // 3. Select instanced simulated unit (sim_unit_007) -> verify instance selection + TRACE scale
-      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      const searchBox = page.getByRole("textbox", { name: "Search map locations" });
       await searchBox.fill("Unit 007");
       await page.getByText("Angeripalayam Processing 007").first().click();
       await page.waitForTimeout(1500);
@@ -1267,7 +1267,7 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       await page.getByRole("button", { name: "Exit Task Focus Mode (Esc)" }).click();
 
       // 5. Inspect real TNPCB station -> no Trace Pollution button, Focus in 3D keeps station selected
-      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      const searchBox = page.getByRole("textbox", { name: "Search map locations" });
       await searchBox.fill("Kasipalayam Bridge");
       await page.getByText("Noyyal River at Kasipalayam Bridge").first().click();
       await page.waitForTimeout(1100);
@@ -1616,7 +1616,7 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
         }));
 
       // Focus known selectable entity (sim_unit_007) via Search
-      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      const searchBox = page.getByRole("textbox", { name: "Search map locations" });
       await searchBox.fill("Unit 007");
       await page.getByText("Angeripalayam Processing 007").first().click();
       await page.waitForTimeout(1800);
@@ -1898,7 +1898,7 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       await page.getByRole("button", { name: "Close Inspector" }).click();
 
       // Hover over Kasipalayam Bridge still displays hover tooltip
-      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      const searchBox = page.getByRole("textbox", { name: "Search map locations" });
       await searchBox.fill("Kasipalayam Bridge");
       await page.getByText("Noyyal River at Kasipalayam Bridge").first().click();
       await page.waitForTimeout(1500);
@@ -2021,7 +2021,7 @@ test.describe("Phase 3A.2E — Live Browser Visual & Functional QA of /terrain",
       await expect(page.getByText("TRACE POLLUTION", { exact: true })).toBeVisible();
 
       // Open Search dropdown while Inspector & TRACE are active
-      const searchBox = page.getByRole("textbox", { name: "Search Digital Twin locations" });
+      const searchBox = page.getByRole("textbox", { name: "Search map locations" });
       await searchBox.fill("Unit 007");
       await expect(page.getByText("Angeripalayam Processing 007").first()).toBeVisible();
 

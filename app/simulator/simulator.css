@@ -1,0 +1,39 @@
+.river-sim { --blue: #0b4f7d; --line: #d5dde5; }
+.river-sim h2 { margin: 0; font-size: 17px; color: var(--blue); letter-spacing: 0; }
+.river-sim button { border: 1px solid #9fb0c0; background: #fff; color: #1f2933; border-radius: 6px; padding: 9px 15px; font-size: 15px; font-weight: 600; }
+.river-sim button:hover { border-color: var(--blue); color: var(--blue); }
+.river-sim :focus-visible { outline: 3px solid #d55e00; outline-offset: 2px; }
+.river-sim-presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.river-sim-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px 28px; align-items: start; }
+.river-sim-map { height: 440px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); isolation: isolate; }
+.river-sim-loading { display: grid; place-content: center; height: 100%; margin: 0; background: #eef2f6; }
+.river-sim-controls fieldset { border: 0; margin: 0 0 18px; padding: 0; display: grid; gap: 8px; }
+.river-sim-controls legend { font-weight: 600; font-size: 17px; color: var(--blue); padding: 0; margin-bottom: 8px; }
+.river-sim-controls label { font-size: 16px; }
+.river-sim-controls fieldset label { display: flex; gap: 10px; align-items: center; }
+.river-sim-controls input { accent-color: var(--blue); cursor: pointer; }
+.river-sim-controls input[type="checkbox"] { width: 18px; height: 18px; margin: 0; }
+.river-sim-slider { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin-top: 16px; }
+.river-sim-slider input { grid-column: 1 / -1; width: 100%; }
+.river-sim-result { order: 4; }
+.river-sim-note { margin: 2px 0 0; font-size: 14px; color: #4a5663; }
+.river-sim-result dl { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 16px 0; }
+.river-sim-result dl div:last-child { grid-column: 1 / -1; }
+.river-sim-result dt { font-size: 15px; color: #4a5663; }
+.river-sim-result dd { margin: 0; font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.river-sim-result dd.change { font-size: 40px; line-height: 1.15; color: #a84900; }
+.river-sim-result small { font-size: 15px; font-weight: 400; }
+.river-sim-result > p:last-child { font-size: 16px; line-height: 1.5; margin: 0; }
+.river-sim-profile { order: 3; }
+.river-sim-profile svg { display: block; width: 100%; height: auto; margin-top: 10px; }
+.river-sim-profile text { font-size: 11px; fill: #4a5663; }
+.river-sim-method { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 16px; max-width: 75ch; line-height: 1.6; }
+.river-sim-method summary { cursor: pointer; font-weight: 600; font-size: 17px; color: var(--blue); }
+.river-sim-method code { font-size: 15px; overflow-wrap: anywhere; }
+.river-sim-method h3 { font-size: 14px; margin: 18px 0 4px; }
+.river-sim-pin span { position: absolute; transform: translate(-50%, calc(-100% - 9px)); white-space: nowrap; background: #fff; border: 2px solid #5a6672; border-radius: 6px; padding: 4px 9px; font: 600 13px/1.3 "Segoe UI", system-ui, sans-serif; color: #1f2933; box-shadow: 0 2px 8px rgba(31, 41, 51, .25); }
+.river-sim-pin span::after { content: ""; position: absolute; left: 50%; top: 100%; width: 2px; height: 9px; background: #5a6672; }
+.river-sim-pin b { display: block; font-weight: 400; }
+.river-sim-pin .on { border-color: #d55e00; }
+.river-sim-pin .on b { color: #a84900; font-weight: 600; }
+@media (max-width: 960px) { .river-sim-grid { grid-template-columns: minmax(0, 1fr); } .river-sim-map { height: 360px; } .river-sim-profile text { font-size: 17px; } .river-sim-result, .river-sim-profile { order: 0; } }

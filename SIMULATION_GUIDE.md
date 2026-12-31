@@ -1,5 +1,7 @@
 # 🎓 Academic Blueprint & Hydrological Physics Guide
 
+> This guide describes the **terminal** exercise only. The web page `/simulator` uses a simpler method: complete mixing (a salt balance), with no travel time or dispersion. All values here are examples. No sensors have been installed in the river, and the factories are not real.
+
 ---
 
 ## 1. 🌊 1D Advection-Dispersion Mass Transport Equation
@@ -36,7 +38,9 @@ Where:
 
 ---
 
-## 3. 📡 Downstream River Sensor Node Architecture
+## 3. 📡 Example Sensor Node Design (not installed)
+
+The distances and the order of the nodes are made up for the exercise. They do not match the real places.
 
 ```
                                     NOYYAL RIVER FLOW (u = 0.85 m/s)
@@ -55,7 +59,7 @@ Where:
 
 ## 4. 🏢 Industrial Facility & ZLD Building Schema
 
-Each certified textile unit in Tiruppur operates a **Zero Liquid Discharge (ZLD)** facility comprising:
+A **Zero Liquid Discharge (ZLD)** plant typically includes:
 1. **Primary Biological Treatment:** Anaerobic digestor for BOD/COD reduction.
 2. **Reverse Osmosis (RO) Plant:** 3 to 4 stage spiral-wound RO membranes recovering $85\% - 95\%$ clean water.
 3. **Multi-Effect Evaporator (MEE) & Crystallizer:** Thermal evaporation recovering solid salt crystals ($Na_2SO_4$, $NaCl$) for reuse in dyeing cycles.

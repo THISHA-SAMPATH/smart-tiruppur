@@ -53,7 +53,7 @@ export default function AboutPage() {
               margin: "0 0 32px",
             }}
           >
-            NoyyalSense brings together river sensor data, tamper-evident records, and CGWB-based groundwater assessments to support environmental monitoring and decision-making in Tiruppur&rsquo;s textile sector.
+            NoyyalSense brings together open map data, simulated river readings, tamper-evident records, and CGWB-based groundwater assessments to explore water management in Tiruppur&rsquo;s textile sector. It is a research prototype with no live river sensors.
           </p>
         </div>
 
@@ -114,7 +114,7 @@ export default function AboutPage() {
                 Known worldwide as the <strong>Dollar City</strong>, Tiruppur produces over 90% of India&rsquo;s cotton knitwear exports. However, rapid growth along the Noyyal River basin created severe stress on local water resources, leading to strict Zero Liquid Discharge (ZLD) mandates and Central Ground Water Board (CGWB) extraction monitoring.
               </p>
               <p style={{ fontSize: "15px", lineHeight: 1.7, color: "#4b5850", marginBottom: "0" }}>
-                NoyyalSense supports environmental risk assessment by bringing together sensor observations, modeled analysis, and traceable records. Inference outputs can help guide investigation; confidence and evidence availability depend on input quality and validation. <strong>Digital Product Passports (DPP)</strong> organize environmental records and their provenance for review, but do not independently establish compliance or prove environmental stewardship.
+                NoyyalSense supports environmental risk assessment by bringing together simulated readings, modeled analysis, and traceable records. Inference outputs can help guide investigation; confidence and evidence availability depend on input quality and validation. <strong>Digital Product Passports (DPP)</strong> organize environmental records and their provenance for review, but do not independently establish compliance or prove environmental stewardship.
               </p>
             </div>
 
@@ -135,7 +135,7 @@ export default function AboutPage() {
                   <strong>Environmental Record Access:</strong> Public QR codes let buyers review available product records and their verification status.
                 </li>
                 <li style={{ marginBottom: "10px" }}>
-                  <strong>Decision Support:</strong> Inference compares sensor patterns with modeled baselines to help prioritize investigation. Results are assessments, not proof of a discharge or a basis for automatic penalties.
+                  <strong>Decision Support:</strong> Inference compares submitted or simulated readings with modeled baselines to help prioritize investigation. Results are assessments, not proof of a discharge or a basis for automatic penalties.
                 </li>
                 <li style={{ marginBottom: "10px" }}>
                   <strong>Groundwater Assessment:</strong> FIRKA-level assessments compare reported extraction and recharge information to describe groundwater stress; they do not represent live well telemetry.
@@ -192,10 +192,10 @@ export default function AboutPage() {
               🌊
             </div>
             <h3 style={{ font: "500 22px 'Fraunces', serif", color: "#17251e", margin: "0 0 10px" }}>
-              1. Physics-Aware Sensor Telemetry
+              1. Sensor Reading Analysis
             </h3>
             <p style={{ fontSize: "14px", lineHeight: 1.65, color: "#4b5850", margin: 0 }}>
-              Supports analysis of pH, Electrical Conductivity (EC), Turbidity, and Flow where sensor observations are available. Inference evaluates input patterns and categorizes outputs as <strong>Investigate</strong>, <strong>Normal</strong>, or <strong>Abstain</strong>; modeled assessments are distinct from measured observations.
+              Supports analysis of pH, Electrical Conductivity (EC), Turbidity, and Flow. No live sensors are connected today, so demonstrations use simulated readings. Inference evaluates input patterns and categorizes outputs as <strong>Investigate</strong>, <strong>Normal</strong>, or <strong>Abstain</strong>; modeled assessments are distinct from measured observations.
             </p>
           </div>
 
@@ -325,7 +325,7 @@ export default function AboutPage() {
                 textTransform: "uppercase",
               }}
             >
-              🎓 ACADEMIC EVALUATION & PROFESSOR DEMONSTRATION
+              ACADEMIC DEMONSTRATION
             </span>
             <h2
               style={{

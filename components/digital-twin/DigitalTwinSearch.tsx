@@ -12,9 +12,9 @@ interface SearchItem {
 }
 
 const SEARCH_DATABASE: SearchItem[] = [
-  { id: "sim_unit_007", name: "Angeripalayam Processing 007", type: "unit", lat: 11.1420, lon: 77.3310, subtext: "Simulated Demo Facility · Not Registered" },
-  { id: "sim_unit_001", name: "Arulpuram CETP Dyeing Unit 001", type: "unit", lat: 11.0835, lon: 77.3210, subtext: "Simulated Demo Facility · Not Registered" },
-  { id: "sim_unit_004", name: "Kasipalayam Dyeing Unit 004", type: "unit", lat: 11.1190, lon: 77.3950, subtext: "Simulated Demo Facility · Not Registered" },
+  { id: "sim_unit_007", name: "Demo Unit 007", type: "unit", lat: 11.1420, lon: 77.3310, subtext: "Simulated Demo Facility · Not Registered" },
+  { id: "sim_unit_001", name: "Demo Unit 001", type: "unit", lat: 11.0835, lon: 77.3210, subtext: "Simulated Demo Facility · Not Registered" },
+  { id: "sim_unit_004", name: "Demo Unit 004", type: "unit", lat: 11.1190, lon: 77.3950, subtext: "Simulated Demo Facility · Not Registered" },
   { id: "tnpcb_noyyal_002", name: "Noyyal River at Kasipalayam Bridge", type: "sensor", lat: 11.11975, lon: 77.39716, subtext: "TNPCB Station Metadata · Measurements Unavailable" },
   { id: "tnpcb_noyyal_001", name: "Noyyal River at Mangalam", type: "sensor", lat: 11.10651, lon: 77.26001, subtext: "TNPCB Station Metadata · Measurements Unavailable" },
   { id: "firka_south", name: "Tiruppur South FIRKA", type: "groundwater", lat: 11.0820, lon: 77.3550, subtext: "Modelled Groundwater Zone · Critical" },
@@ -78,7 +78,7 @@ export default function DigitalTwinSearch({
         <input
           type="text"
           placeholder="Search (Unit 007, Kasipalayam...)"
-          aria-label="Search Digital Twin locations"
+          aria-label="Search map locations"
           value={query}
           onChange={(e) => {
             const nextQuery = e.target.value;

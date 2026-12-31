@@ -3,7 +3,7 @@ import { IndustrialWaterFacility, CircularityCitySummary } from "./types";
 export const DEMO_INDUSTRIAL_CIRCULARITY_FACILITIES: IndustrialWaterFacility[] = [
   {
     unit_id: "unit_001",
-    name: "Arulpuram CETP Textile Dyeing Unit 001",
+    name: "Demo Unit 001",
     facilityType: "Dyeing & Bleaching CETP Member",
     latitude: 11.0835,
     longitude: 77.3210,
@@ -24,7 +24,7 @@ export const DEMO_INDUSTRIAL_CIRCULARITY_FACILITIES: IndustrialWaterFacility[] =
   },
   {
     unit_id: "unit_002",
-    name: "Veerapandi Dyeing Unit 002",
+    name: "Demo Unit 002",
     facilityType: "Textile Processing & Finishing",
     latitude: 11.0740,
     longitude: 77.3520,
@@ -45,7 +45,7 @@ export const DEMO_INDUSTRIAL_CIRCULARITY_FACILITIES: IndustrialWaterFacility[] =
   },
   {
     unit_id: "unit_004",
-    name: "Kasipalayam Dyeing Unit 004",
+    name: "Demo Unit 004",
     facilityType: "Garment Washing & Finishing",
     latitude: 11.1190,
     longitude: 77.3950,
@@ -66,7 +66,7 @@ export const DEMO_INDUSTRIAL_CIRCULARITY_FACILITIES: IndustrialWaterFacility[] =
   },
   {
     unit_id: "unit_006",
-    name: "Tiruppur North CETP Unit 006",
+    name: "Demo Unit 006",
     facilityType: "CETP Member Facility",
     latitude: 11.1350,
     longitude: 77.3480,
@@ -87,7 +87,7 @@ export const DEMO_INDUSTRIAL_CIRCULARITY_FACILITIES: IndustrialWaterFacility[] =
   },
   {
     unit_id: "unit_007",
-    name: "Angeripalayam Processing 007",
+    name: "Demo Unit 007",
     facilityType: "Fabric Processing & Washing",
     latitude: 11.1420,
     longitude: 77.3310,
@@ -109,7 +109,7 @@ export const DEMO_INDUSTRIAL_CIRCULARITY_FACILITIES: IndustrialWaterFacility[] =
   },
   {
     unit_id: "unit_012",
-    name: "Vijayapuram Processing 012",
+    name: "Demo Unit 012",
     facilityType: "ZLD High Recovery Facility",
     latitude: 11.0960,
     longitude: 77.3380,

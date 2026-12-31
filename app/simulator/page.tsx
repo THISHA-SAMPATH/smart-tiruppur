@@ -1,4 +1,5 @@
 import VisualRiverCanvasSimulator from "@/components/VisualRiverCanvasSimulator";
+import "./simulator.css";
 
 export const dynamic = "force-dynamic";
 

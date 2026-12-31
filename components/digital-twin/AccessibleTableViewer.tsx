@@ -12,18 +12,18 @@ interface UnitTableItem {
 }
 
 const TABLE_UNITS: UnitTableItem[] = [
-  { id: "sim_unit_001", name: "Arulpuram CETP Dyeing Unit 001 (Demo)", type: "Dyeing & Bleaching", status: "COMPLIANT", reuse: 92, flow: 145 },
-  { id: "sim_unit_002", name: "Veerapandi Dyeing Unit 002 (Demo)", type: "Textile Processing", status: "COMPLIANT", reuse: 89, flow: 110 },
-  { id: "sim_unit_003", name: "Mangalam Road Unit 003 (Demo)", type: "ZLD Dyeing Unit", status: "WARNING", reuse: 84, flow: 160 },
-  { id: "sim_unit_004", name: "Kasipalayam Dyeing Unit 004 (Demo)", type: "Garment Washing", status: "COMPLIANT", reuse: 94, flow: 98 },
-  { id: "sim_unit_005", name: "Rayapuram Processing Unit 005 (Demo)", type: "Yarn Dyeing", status: "COMPLIANT", reuse: 91, flow: 125 },
-  { id: "sim_unit_006", name: "Tiruppur North CETP Unit 006 (Demo)", type: "CETP Member Facility", status: "COMPLIANT", reuse: 95, flow: 210 },
-  { id: "sim_unit_007", name: "Angeripalayam Processing 007 (Demo)", type: "Fabric Processing", status: "INVESTIGATE", reuse: 76, flow: 185 },
-  { id: "sim_unit_008", name: "Murugampalayam Dyeing 008 (Demo)", type: "Textile Finishing", status: "COMPLIANT", reuse: 88, flow: 105 },
-  { id: "sim_unit_009", name: "Nallur Industrial Cluster 009 (Demo)", type: "Dyeing Unit", status: "COMPLIANT", reuse: 90, flow: 130 },
-  { id: "sim_unit_010", name: "Palayakkarai Hub Unit 010 (Demo)", type: "Textile Processing", status: "WARNING", reuse: 81, flow: 140 },
-  { id: "sim_unit_011", name: "Uthukuli Road Unit 011 (Demo)", type: "Bleaching & Dyeing", status: "COMPLIANT", reuse: 93, flow: 115 },
-  { id: "sim_unit_012", name: "Vijayapuram Processing 012 (Demo)", type: "ZLD Facility", status: "COMPLIANT", reuse: 96, flow: 175 },
+  { id: "sim_unit_001", name: "Demo Unit 001", type: "Dyeing & Bleaching", status: "COMPLIANT", reuse: 92, flow: 145 },
+  { id: "sim_unit_002", name: "Demo Unit 002", type: "Textile Processing", status: "COMPLIANT", reuse: 89, flow: 110 },
+  { id: "sim_unit_003", name: "Demo Unit 003", type: "ZLD Dyeing Unit", status: "WARNING", reuse: 84, flow: 160 },
+  { id: "sim_unit_004", name: "Demo Unit 004", type: "Garment Washing", status: "COMPLIANT", reuse: 94, flow: 98 },
+  { id: "sim_unit_005", name: "Demo Unit 005", type: "Yarn Dyeing", status: "COMPLIANT", reuse: 91, flow: 125 },
+  { id: "sim_unit_006", name: "Demo Unit 006", type: "CETP Member Facility", status: "COMPLIANT", reuse: 95, flow: 210 },
+  { id: "sim_unit_007", name: "Demo Unit 007", type: "Fabric Processing", status: "INVESTIGATE", reuse: 76, flow: 185 },
+  { id: "sim_unit_008", name: "Demo Unit 008", type: "Textile Finishing", status: "COMPLIANT", reuse: 88, flow: 105 },
+  { id: "sim_unit_009", name: "Demo Unit 009", type: "Dyeing Unit", status: "COMPLIANT", reuse: 90, flow: 130 },
+  { id: "sim_unit_010", name: "Demo Unit 010", type: "Textile Processing", status: "WARNING", reuse: 81, flow: 140 },
+  { id: "sim_unit_011", name: "Demo Unit 011", type: "Bleaching & Dyeing", status: "COMPLIANT", reuse: 93, flow: 115 },
+  { id: "sim_unit_012", name: "Demo Unit 012", type: "ZLD Facility", status: "COMPLIANT", reuse: 96, flow: 175 },
 ];
 
 export default function AccessibleTableViewer() {
