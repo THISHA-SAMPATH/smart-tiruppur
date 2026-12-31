@@ -207,18 +207,18 @@ For each assessment unit:
    (A negative balance denotes an extraction deficit leading to aquifer drawdown).
 
 ### 6.3 CGWB Categorization Criteria
-* **Safe:** $S_{\text{gw}} < 70\%$
-* **Semi-Critical:** $70\% \le S_{\text{gw}} < 90\%$ (70–89%)
-* **Critical:** $90\% \le S_{\text{gw}} < 100\%$ (90–99%)
-* **Over-Exploited:** $S_{\text{gw}} \ge 100\%$
+* **Safe:** $S_{\text{gw}} \le 70\%$
+* **Semi-Critical:** $70\% < S_{\text{gw}} \le 90\%$
+* **Critical:** $90\% < S_{\text{gw}} \le 100\%$
+* **Over-Exploited:** $S_{\text{gw}} > 100\%$
 
 ### 6.4 Baseline Example (Tiruppur South)
 In `CGWB_TIRUPPUR_FIRKAS[2]` (`tiruppur_south`):
-* Annual Extractable Resource: $2,985.45\text{ ham}$
-* Total Annual Extraction: $3,355.65\text{ ham}$
-* Stage of Extraction: $112.4\%$
-* Net Annual Deficit: $-370.20\text{ ham}$ ($-3.702\text{ million m}^3$)
-* Category: **Over Exploited**
+* Annual Extractable Resource: $403.86\text{ ham}$
+* Total Annual Extraction: $393.88\text{ ham}$
+* Stage of Extraction: $97.53\%$
+* Net Annual Balance: $9.98\text{ ham}$ ($0.0998\text{ million m}^3$)
+* Category: **Critical**
 
 ### 6.5 Scenario Multipliers & Geometric Boundaries
 * **Supported Multipliers:** $0.8\times$ (-20%), $1.0\times$ (baseline), $1.2\times$ (+20%).

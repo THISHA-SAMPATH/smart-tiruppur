@@ -53,7 +53,7 @@ export const DEMO_SIMULATION_PRESETS: Record<
   groundwater: {
     id: "sim_gw_firka_south",
     name: "Tiruppur South FIRKA Aquifer (Simulation Demo)",
-    inputs: { groundwaterStagePct: 112 },
+    inputs: { groundwaterStagePct: 97.53 },
   },
 };
 

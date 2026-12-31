@@ -10,60 +10,69 @@ Generates publication-ready Markdown and JSON summary tables for:
 import json
 from pathlib import Path
 
+INPUTS = {
+    "baseline_comparison_results.json": "baseline_comparison",
+    "ablation_study_results.json": "ablation_experiments",
+    "robustness_test_results.json": "missing_data_robustness",
+}
+
+
+def cell(metrics, key):
+    """Format one metric as mean ± standard deviation across folds."""
+    value = metrics[key]
+    return f"{value['mean']:.3f} ± {value['std']:.3f}"
+
+
+def load_results(results_dir):
+    """Load every result file, refusing to build tables from missing or incomplete results."""
+    loaded = {}
+    for filename, key in INPUTS.items():
+        path = results_dir / filename
+        if not path.exists():
+            raise SystemExit(
+                f"Missing {path}. Run the baseline, ablation and robustness scripts on the "
+                "observed dataset first; tables are never generated without results."
+            )
+        loaded[filename] = json.loads(path.read_text(encoding="utf-8"))
+        if not loaded[filename].get(key):
+            raise SystemExit(f"{path} has no '{key}' results.")
+    return loaded
+
+
 def generate_paper_artifacts():
-    base_dir = Path(__file__).parent.parent
-    results_dir = base_dir / "results"
-    results_dir.mkdir(parents=True, exist_ok=True)
-
-    # 1. Baseline Comparison Summary Table
-    baseline_file = results_dir / "baseline_comparison_results.json"
-    baseline_data = {}
-    if baseline_file.exists():
-        with open(baseline_file, "r") as f:
-            baseline_data = json.load(f).get("baseline_comparison", {})
-
-    # 2. Ablation Study Summary Table
-    ablation_file = results_dir / "ablation_study_results.json"
-    ablation_data = {}
-    if ablation_file.exists():
-        with open(ablation_file, "r") as f:
-            ablation_data = json.load(f).get("ablation_experiments", {})
-
-    # 3. Robustness Summary Table
-    robustness_file = results_dir / "robustness_test_results.json"
-    missing_data = {}
-    sensor_failure = {}
-    if robustness_file.exists():
-        with open(robustness_file, "r") as f:
-            r_json = json.load(f)
-            missing_data = r_json.get("missing_data_robustness", {})
-            sensor_failure = r_json.get("sensor_failure_robustness", {})
+    results_dir = Path(__file__).parent
+    loaded = load_results(results_dir)
+    baseline = loaded["baseline_comparison_results.json"]
+    baseline_data = baseline["baseline_comparison"]
+    ablation_data = loaded["ablation_study_results.json"]["ablation_experiments"]
+    robustness = loaded["robustness_test_results.json"]
+    missing_data = robustness["missing_data_robustness"]
+    sensor_failure = robustness.get("sensor_failure_robustness", {})
+    dataset = baseline.get("dataset", {})
 
     md_content = []
-    md_content.append("# Smart Tiruppur Environmental Intelligence — Journal Evaluation Results\n")
-    md_content.append("**Dataset Version:** Tiruppur-GeoEnv-v2.1  \n")
-    md_content.append("**Model Version:** STERI-MultiSource-v1.4  \n")
-    md_content.append("**Random Seed:** 42  \n\n")
+    md_content.append("# Smart Tiruppur Environmental Intelligence — Evaluation Results\n")
+    md_content.append(f"**Dataset rows:** {dataset.get('rows', 'not recorded')}  \n")
+    md_content.append(f"**Dataset period:** {dataset.get('period', 'not recorded')}  \n\n")
 
     md_content.append("## Table 1: Comparative Model Evaluation\n")
     md_content.append("| Model Approach | MAE ↓ | RMSE ↓ | R² ↑ | Accuracy ↑ | Precision ↑ | Recall ↑ | F1 Score ↑ | ROC-AUC ↑ |")
     md_content.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     for model, m in baseline_data.items():
         md_content.append(
-            f"| **{model}** | {m.get('MAE', '-')} | {m.get('RMSE', '-')} | {m.get('R2', '-')} | "
-            f"{m.get('Accuracy', '-')} | {m.get('Precision', '-')} | {m.get('Recall', '-')} | "
-            f"{m.get('F1', '-')} | {m.get('ROC_AUC', '-')} |"
+            f"| **{model}** | {cell(m, 'MAE')} | {cell(m, 'RMSE')} | {cell(m, 'R2')} | "
+            f"{cell(m, 'Accuracy')} | {cell(m, 'Precision')} | {cell(m, 'Recall')} | "
+            f"{cell(m, 'F1')} | {cell(m, 'ROC_AUC')} |"
         )
     md_content.append("\n---\n")
 
     md_content.append("## Table 2: Feature Subset Ablation Study\n")
-    md_content.append("| Ablated Feature Group | MAE ↓ | RMSE ↓ | R² ↑ | Accuracy ↑ | F1 Score ↑ | Performance Impact |")
-    md_content.append("| :--- | :---: | :---: | :---: | :---: | :---: | :--- |")
+    md_content.append("| Ablated Feature Group | MAE ↓ | RMSE ↓ | R² ↑ | Accuracy ↑ | F1 Score ↑ |")
+    md_content.append("| :--- | :---: | :---: | :---: | :---: | :---: |")
     for ab, m in ablation_data.items():
-        impact = "Baseline" if ab.startswith("Full") else "Degraded"
         md_content.append(
-            f"| **{ab}** | {m.get('MAE', '-')} | {m.get('RMSE', '-')} | {m.get('R2', '-')} | "
-            f"{m.get('Accuracy', '-')} | {m.get('F1', '-')} | {impact} |"
+            f"| **{ab}** | {cell(m, 'MAE')} | {cell(m, 'RMSE')} | {cell(m, 'R2')} | "
+            f"{cell(m, 'Accuracy')} | {cell(m, 'F1')} |"
         )
     md_content.append("\n---\n")
 
@@ -72,13 +81,13 @@ def generate_paper_artifacts():
     md_content.append("| Missing Data Condition | MAE ↓ | RMSE ↓ | Accuracy ↑ | F1 Score ↑ |")
     md_content.append("| :--- | :---: | :---: | :---: | :---: |")
     for cond, m in missing_data.items():
-        md_content.append(f"| **{cond}** | {m.get('MAE', '-')} | {m.get('RMSE', '-')} | {m.get('Accuracy', '-')} | {m.get('F1', '-')} |")
+        md_content.append(f"| **{cond}** | {cell(m, 'MAE')} | {cell(m, 'RMSE')} | {cell(m, 'Accuracy')} | {cell(m, 'F1')} |")
 
     md_content.append("\n### B. Partial Sensor Hardware Outage Resilience\n")
     md_content.append("| Sensor Outage Scenario | MAE ↓ | RMSE ↓ | Accuracy ↑ | F1 Score ↑ |")
     md_content.append("| :--- | :---: | :---: | :---: | :---: |")
     for cond, m in sensor_failure.items():
-        md_content.append(f"| **{cond}** | {m.get('MAE', '-')} | {m.get('RMSE', '-')} | {m.get('Accuracy', '-')} | {m.get('F1', '-')} |")
+        md_content.append(f"| **{cond}** | {cell(m, 'MAE')} | {cell(m, 'RMSE')} | {cell(m, 'Accuracy')} | {cell(m, 'F1')} |")
 
     out_md_path = results_dir / "paper_results_summary.md"
     with open(out_md_path, "w", encoding="utf-8") as f:

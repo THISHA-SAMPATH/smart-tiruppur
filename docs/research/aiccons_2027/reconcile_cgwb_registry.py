@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -74,6 +75,8 @@ def parse_registry(source: str) -> list[dict[str, object]]:
 
 
 def main() -> None:
+    if OUT.exists() and "--overwrite" not in sys.argv[1:]:
+        raise SystemExit(f"{OUT.name} is evidence for audited commit b1764c0d; pass --overwrite to replace it.")
     registry_text = (ROOT / "lib/groundwater/firka-registry.ts").read_text(encoding="utf-8")
     registry = {str(row["name"]).upper(): row for row in parse_registry(registry_text)}
     if len(registry) != 33 or len(OFFICIAL) != 33:

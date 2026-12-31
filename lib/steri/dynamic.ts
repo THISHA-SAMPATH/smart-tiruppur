@@ -1,3 +1,4 @@
+import { computeGroundwaterRiskCategory } from "../groundwater/firka-registry";
 import { FLOOD_SCENARIOS, runFloodAnalysisPipeline } from "@/lib/flood/engine";
 import { detectComplaintHotspots, calculateDistanceMeters } from "@/lib/citizen/engine";
 import { ENVIRONMENTAL_SENSOR_REGISTRY } from "@/lib/digital-twin/sensors";
@@ -42,6 +43,8 @@ export function resolveDynamicScenario(scenarioInput?: SteriScenarioInput): Requ
   };
 }
 
+// FIRKA stages follow the CGWB registry. Stages for the four non-FIRKA sectors are
+// illustrative placeholders with no documented source.
 export interface SteriSectorDefinition {
   id: string;
   name: string;
@@ -58,8 +61,8 @@ export interface SteriComplaintPoint { latitude: number; longitude: number; }
 export const STERI_SECTORS: SteriSectorDefinition[] = [
   { id: "angeripalayam", name: "Angeripalayam Fabric Processing Sector", type: "industrial_sector", lat: 11.142, lon: 77.331, areaKm2: 14.2, groundwaterStagePct: 104, elevationMetersASL: 298 },
   { id: "kasipalayam", name: "Kasipalayam Noyyal Urban Exit Sector", type: "sub_basin", lat: 11.119, lon: 77.395, areaKm2: 18.5, groundwaterStagePct: 118, elevationMetersASL: 290 },
-  { id: "firka_south", name: "Tiruppur South FIRKA", type: "firka", lat: 11.082, lon: 77.355, areaKm2: 32.8, groundwaterStagePct: 112, elevationMetersASL: 305 },
-  { id: "firka_north", name: "Tiruppur North FIRKA", type: "firka", lat: 11.132, lon: 77.345, areaKm2: 28.4, groundwaterStagePct: 94, elevationMetersASL: 318 },
+  { id: "firka_south", name: "Tiruppur South FIRKA", type: "firka", lat: 11.082, lon: 77.355, areaKm2: 32.8, groundwaterStagePct: 97.53, elevationMetersASL: 305 },
+  { id: "firka_north", name: "Tiruppur North FIRKA", type: "firka", lat: 11.132, lon: 77.345, areaKm2: 28.4, groundwaterStagePct: 60.49, elevationMetersASL: 318 },
   { id: "arulpuram", name: "Arulpuram CETP Dyeing Hub", type: "industrial_sector", lat: 11.0835, lon: 77.321, areaKm2: 12, groundwaterStagePct: 82, elevationMetersASL: 312 },
   { id: "mangalam", name: "Mangalam Noyyal Upstream Sector", type: "sub_basin", lat: 11.1065, lon: 77.26, areaKm2: 24.1, groundwaterStagePct: 68, elevationMetersASL: 308 },
 ];
@@ -107,13 +110,6 @@ function nearestFromList<T extends { lat: number; lon: number }>(
       ? sensor
       : nearest,
   );
-}
-
-function categoryFromStage(stage: number) {
-  if (stage >= 100) return "Over Exploited";
-  if (stage >= 90) return "Critical";
-  if (stage >= 70) return "Semi Critical";
-  return "Safe";
 }
 
 const groundwaterCategoryScore: Record<string, number> = { Safe: 0.2, "Semi Critical": 0.45, Critical: 0.7, "Over Exploited": 0.9 };
@@ -273,7 +269,7 @@ export function calculateDynamicSectorInputs(
     ? clamp(floodZone.floodRiskScore * Math.max(0, 1 + scenario.rainfallPctChange / 100))
     : null;
   const adjustedStage = sector.groundwaterStagePct * Math.max(0, 1 + scenario.groundwaterExtractionPctChange / 100);
-  const groundwater = groundwaterCategoryScore[categoryFromStage(adjustedStage)];
+  const groundwater = groundwaterCategoryScore[computeGroundwaterRiskCategory(adjustedStage)];
 
   // 3. Complaint Intensity (never silently falls back to DEMO_GEOSPATIAL_COMPLAINTS when realComplaintPoints is empty)
   const hasRealComplaints = Array.isArray(realComplaintPoints) && realComplaintPoints.length > 0;

@@ -3,9 +3,13 @@
 import { useEffect, useState } from "react";
 import GroundwaterPanel from "@/components/GroundwaterPanel";
 import { getGroundwaterAssessment, getGroundwaterZones } from "@/lib/api";
-import type { GroundwaterAssessment, GroundwaterZone } from "@/lib/types";
+import type { GroundwaterAssessment, GroundwaterRisk, GroundwaterZone } from "@/lib/types";
+import { CGWB_TIRUPPUR_FIRKAS } from "@/lib/groundwater/firka-registry";
 import { ErrorBanner } from "@/components/StaleBanner";
 import { Droplet, AlertTriangle, CheckCircle, ShieldCheck, Database } from "lucide-react";
+
+const countFirkas = (category: GroundwaterRisk) =>
+  CGWB_TIRUPPUR_FIRKAS.filter((firka) => firka.baseline.category === category).length;
 
 export default function GroundwaterWorkspace() {
   const [zones, setZones] = useState<GroundwaterZone[]>([]);
@@ -111,7 +115,7 @@ export default function GroundwaterWorkspace() {
             <AlertTriangle size={14} color="#dc2626" />
             <span>Over-Exploited</span>
           </div>
-          <strong style={{ color: "#dc2626" }}>7 FIRKAs</strong>
+          <strong style={{ color: "#dc2626" }}>{countFirkas("Over Exploited")} FIRKAs</strong>
           <span className="small muted">&gt;100% Extraction Stage</span>
         </div>
 
@@ -120,7 +124,7 @@ export default function GroundwaterWorkspace() {
             <AlertTriangle size={14} color="#ea580c" />
             <span>Critical Units</span>
           </div>
-          <strong style={{ color: "#ea580c" }}>4 FIRKAs</strong>
+          <strong style={{ color: "#ea580c" }}>{countFirkas("Critical")} FIRKAs</strong>
           <span className="small muted">90% – 100% Draft Stage</span>
         </div>
 
@@ -129,7 +133,7 @@ export default function GroundwaterWorkspace() {
             <ShieldCheck size={14} color="#ca8a04" />
             <span>Semi-Critical</span>
           </div>
-          <strong style={{ color: "#ca8a04" }}>11 FIRKAs</strong>
+          <strong style={{ color: "#ca8a04" }}>{countFirkas("Semi Critical")} FIRKAs</strong>
           <span className="small muted">70% – 90% Moderate Draft</span>
         </div>
 
@@ -138,8 +142,8 @@ export default function GroundwaterWorkspace() {
             <CheckCircle size={14} color="#16a34a" />
             <span>Safe Categories</span>
           </div>
-          <strong style={{ color: "#16a34a" }}>11 FIRKAs</strong>
-          <span className="small muted">&lt;70% Sustainable Stage</span>
+          <strong style={{ color: "#16a34a" }}>{countFirkas("Safe")} FIRKAs</strong>
+          <span className="small muted">≤70% Extraction Stage</span>
         </div>
       </div>
 

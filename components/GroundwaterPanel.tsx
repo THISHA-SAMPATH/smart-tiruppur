@@ -31,7 +31,7 @@ import {
 
 const SCENARIOS = [
   { multiplier: 0.8, label: "−20% Sustainable", desc: "Recharge & conservation target" },
-  { multiplier: 1.0, label: "Baseline (1.0×)", desc: "CGWB 2024 official reference" },
+  { multiplier: 1.0, label: "Baseline (1.0×)", desc: "No change to baseline extraction" },
   { multiplier: 1.2, label: "+20% High Demand", desc: "Drought & industrial surge stress" },
 ];
 
@@ -69,6 +69,7 @@ export default function GroundwaterPanel({
   }, [selectedZoneId]);
 
   const baseline = assessment?.cgwb_baseline || activeFirkaMeta.baseline;
+  const isLocalCgwbBaseline = !assessment || assessment.provenance?.source === "local_cgwb_baseline";
   const simulation = assessment?.simulation;
   const fallbackEntriesPresent = activeFirkaMeta.observations.filter((value) => value !== null).length;
   const dataCompleteness = simulation?.data_completeness ??
@@ -631,13 +632,13 @@ export default function GroundwaterPanel({
               label="Extractable Resource"
               value={formatHam(baseline.annual_extractable_resource_ham)}
               detail="Total annual replenishable groundwater recharge capacity"
-              provenance="CGWB 2024 Baseline"
+              provenance={isLocalCgwbBaseline ? "CGWB 2024 Baseline" : "Upstream Service Baseline"}
             />
             <MetricCard
               icon={<Activity size={20} color="var(--indigo)" />}
-              label="CGWB Extraction"
+              label={isLocalCgwbBaseline ? "CGWB Extraction" : "Baseline Extraction"}
               value={formatHam(baseline.total_extraction_ham)}
-              detail="Official reported annual draft for irrigation, domestic & industrial uses"
+              detail={`${isLocalCgwbBaseline ? "CGWB 2024 reported" : "Upstream service"} annual draft for irrigation, domestic & industrial uses`}
               provenance="GEC-2015 Assessment"
             />
             <MetricCard
@@ -658,7 +659,7 @@ export default function GroundwaterPanel({
               icon={<Gauge size={20} color={baselineColors.color} />}
               label="Baseline Stage"
               value={`${baseline.stage_percent.toFixed(1)}%`}
-              detail={`Official CGWB classification: ${baseline.category}`}
+              detail={`${isLocalCgwbBaseline ? "CGWB 2024 classification" : "Upstream service classification"}: ${baseline.category}`}
               provenance="Annual Draft / Resource"
             />
             <MetricCard
@@ -913,7 +914,7 @@ export default function GroundwaterPanel({
                       firka.zone_id === selectedZoneId ||
                       firka.name.toLowerCase() === selectedZoneId.toLowerCase();
 
-                    const simStage = Number((firka.baseline.stage_percent * multiplier).toFixed(1));
+                    const simStage = firka.baseline.stage_percent * multiplier;
                     const simCategory = computeGroundwaterRiskCategory(simStage);
                     const simColors = getGroundwaterRiskColors(simCategory);
                     const baseColors = getGroundwaterRiskColors(firka.baseline.category);

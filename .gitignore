@@ -12,3 +12,7 @@ __pycache__/
 *.pyc
 data/dem/raw/*.tif
 data/dem/raw/*.xml
+
+# Restricted datasets: keep local copies only
+data/restricted/*
+!data/restricted/README.md

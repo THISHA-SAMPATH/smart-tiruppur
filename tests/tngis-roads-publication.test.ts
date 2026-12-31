@@ -39,11 +39,16 @@ test("regional TNGIS roads are denied unless explicitly authorized in local deve
 
     process.env.TNGIS_ROADS_LOCAL_AUTHORIZED = "true";
     const response = await GET();
-    assert.equal(response.status, 200);
     assert.match(response.headers.get("cache-control") ?? "", /no-store/);
-    const payload = await response.json();
-    assert.equal(payload.type, "FeatureCollection");
-    assert.equal(payload.features.length, 8);
+    // The extract is not tracked in git: without a local copy the route must report 404.
+    if (fs.existsSync(path.join(process.cwd(), "data", "restricted", "tiruppur-roads.tngis.geojson"))) {
+      assert.equal(response.status, 200);
+      const payload = await response.json();
+      assert.equal(payload.type, "FeatureCollection");
+      assert.equal(payload.features.length, 8);
+    } else {
+      assert.equal(response.status, 404);
+    }
   } finally {
     if (previousNodeEnv) Object.defineProperty(process.env, "NODE_ENV", previousNodeEnv);
     else Reflect.deleteProperty(process.env, "NODE_ENV");

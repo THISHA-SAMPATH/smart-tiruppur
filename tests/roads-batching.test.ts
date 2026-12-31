@@ -29,6 +29,8 @@ import {
 const ROOT_DIR = process.cwd();
 const OSM_ROADS_PATH = path.join(ROOT_DIR, "public", "geo", "tiruppur-urban-roads.geojson");
 const TNGIS_ROADS_PATH = path.join(ROOT_DIR, "data", "restricted", "tiruppur-roads.tngis.geojson");
+// The restricted extract is not tracked in git, so a fresh clone does not have it.
+const TNGIS_SKIP = fs.existsSync(TNGIS_ROADS_PATH) ? false : "restricted TNGIS road extract is not present";
 const DEM_GRID_PATH = path.join(
   ROOT_DIR,
   "data",
@@ -55,7 +57,7 @@ describe("Phase 3A.3B: Real Urban & Regional Road Network Integration and Batchi
     setVerticalExaggeration(DEFAULT_VERTICAL_EXAGGERATION);
   });
 
-  it("parses OSM LineString and TNGIS MultiLineString datasets with provenance and structure tags", () => {
+  it("parses OSM LineString and TNGIS MultiLineString datasets with provenance and structure tags", { skip: TNGIS_SKIP }, () => {
     const osmRaw = JSON.parse(fs.readFileSync(OSM_ROADS_PATH, "utf8"));
     const tngisRaw = JSON.parse(fs.readFileSync(TNGIS_ROADS_PATH, "utf8"));
 
@@ -191,20 +193,20 @@ describe("Phase 3A.3B: Real Urban & Regional Road Network Integration and Batchi
     const demPayload = JSON.parse(fs.readFileSync(DEM_GRID_PATH, "utf8"));
     const terrainGrid = parseValidatedTerrainGrid(demPayload);
     const osmRaw = JSON.parse(fs.readFileSync(OSM_ROADS_PATH, "utf8"));
-    const tngisRaw = JSON.parse(fs.readFileSync(TNGIS_ROADS_PATH, "utf8"));
+    const tngisRaw = TNGIS_SKIP ? null : JSON.parse(fs.readFileSync(TNGIS_ROADS_PATH, "utf8"));
 
     const ctx = createTestContext(terrainGrid);
     ctx.urbanRoadsDataset = parseGeoJSONToRoadDataset(osmRaw, "OpenStreetMap", "OPEN_DATA");
-    ctx.roadsDataset = parseGeoJSONToRoadDataset(tngisRaw, "TNGIS", "REAL");
+    if (tngisRaw) ctx.roadsDataset = parseGeoJSONToRoadDataset(tngisRaw, "TNGIS", "REAL");
 
     const res = buildRoadsLayer(ctx);
     assert.equal(res.isGisLoaded, true);
     assert.equal(res.stats.osmInputFeatures, 3117);
-    assert.equal(res.stats.tngisInputFeatures, 8);
+    assert.equal(res.stats.tngisInputFeatures, tngisRaw ? 8 : 0);
     assert.equal(res.stats.bridgeFeatures, 46);
     assert.equal(res.stats.tunnelFeatures, 4);
     assert.equal(res.stats.subgradeLayerFeatures, 5);
-    assert.ok(res.stats.clippedOutSegments > 0, "Expected out-of-canvas TNGIS segments to be clipped");
+    if (tngisRaw) assert.ok(res.stats.clippedOutSegments > 0, "Expected out-of-canvas TNGIS segments to be clipped");
     assert.ok(res.stats.normalDrawCalls <= 10, `Expected <= 10 normal road draw calls, got ${res.stats.normalDrawCalls}`);
     assert.ok(res.stats.totalDrawCalls <= 12, `Expected compact total road draw calls, got ${res.stats.totalDrawCalls}`);
 
@@ -261,15 +263,18 @@ describe("Phase 3A.3B: Real Urban & Regional Road Network Integration and Batchi
     assert.ok(bridgeMesh && bridgeMesh.userData.isBridgeBatch === true);
     assert.ok(tunnelMesh && tunnelMesh.userData.isTunnelBatch === true);
     assert.ok((tunnelMesh.material as THREE.MeshStandardMaterial).transparent === true);
-    assert.ok(tngisMesh && res.tngisRoadsGroup.visible === true);
+    assert.equal(Boolean(tngisMesh), Boolean(tngisRaw));
+    if (tngisMesh) assert.equal(res.tngisRoadsGroup.visible, true);
 
     const bridgeHit = resolveRoadHitByFaceIndex(bridgeMesh, 0);
     const tunnelHit = resolveRoadHitByFaceIndex(tunnelMesh, 0);
-    const tngisHit = resolveRoadHitByFaceIndex(tngisMesh, 0);
+    const tngisHit = tngisMesh ? resolveRoadHitByFaceIndex(tngisMesh, 0) : null;
     assert.equal(bridgeHit?.isBridge, true);
     assert.equal(tunnelHit?.isTunnel || tunnelHit?.isSubgradeLayer, true);
-    assert.equal(tngisHit?.source, "TNGIS");
-    assert.equal(tngisHit?.sourceType, "REAL");
+    if (tngisMesh) {
+      assert.equal(tngisHit?.source, "TNGIS");
+      assert.equal(tngisHit?.sourceType, "REAL");
+    }
     assert.ok(bounds.maxLon < 77.53);
 
     // Verify clean GPU resource disposal & active-scene resource protection

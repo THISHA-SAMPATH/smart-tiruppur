@@ -23,6 +23,7 @@ const OFFLINE_SUITES = [
   "tests/digital-twin-projection.test.ts",
   "tests/dem-acquisition-validation.test.ts",
   "tests/firka-boundary-generator-safety.test.ts",
+  "tests/firka-registry-official.test.ts",
   "tests/dem-renderer-integration.test.ts",
   "tests/terrain-resolution.test.ts",
   "tests/renderer-lifecycle.test.ts",

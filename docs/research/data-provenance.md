@@ -65,11 +65,11 @@ To ensure scientific honesty and transparency, all data layers and analytical ou
 * **Data Unit:** All volumetric resources and drafts are expressed in **ham (hectare-metres)**, where $1\text{ ham} = 10,000\text{ m}^3 = 0.01\text{ MCM}$.
 * **Spatial Granularity:** 33 Revenue Firkas across Tiruppur District.
 * **Baseline Figures (e.g., Tiruppur South):**
-  * Annual Extractable Resource: $2,985.45\text{ ham}$
-  * Total Annual Extraction: $3,355.65\text{ ham}$
-  * Stage of Extraction: $112.4\%$
-  * Net Balance: $-370.20\text{ ham}$
-  * Category: **Over Exploited**
+  * Annual Extractable Resource: $403.86\text{ ham}$
+  * Total Annual Extraction: $393.88\text{ ham}$
+  * Stage of Extraction: $97.53\%$
+  * Net Balance: $9.98\text{ ham}$
+  * Category: **Critical**
 * **Geometric Handling:** Because the local file `public/geo/tiruppur-firka-boundaries.geojson` contains an empty FeatureCollection, the application represents each Firka by its geographic centroid. **No synthetic boundary polygons are generated**, avoiding false geospatial precision.
 
 ### 3.5 Flood Scenario Indicators

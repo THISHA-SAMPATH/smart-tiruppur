@@ -78,7 +78,7 @@ export function getInitialRecommendations(): ActionRecommendation[] {
       },
       priorityScore: 81,
       reason:
-        "CGWB Stage of Extraction exceeds 112% (Over-Exploited) + piezometer drawdown trend",
+        "CGWB 2024 Stage of Extraction is 97.53% (Critical) + piezometer drawdown trend",
       status: "IN_PROGRESS",
       version: 1,
       provenance: "DEMO_SEED",

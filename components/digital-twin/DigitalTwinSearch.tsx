@@ -17,8 +17,8 @@ const SEARCH_DATABASE: SearchItem[] = [
   { id: "sim_unit_004", name: "Kasipalayam Dyeing Unit 004", type: "unit", lat: 11.1190, lon: 77.3950, subtext: "Simulated Demo Facility · Not Registered" },
   { id: "tnpcb_noyyal_002", name: "Noyyal River at Kasipalayam Bridge", type: "sensor", lat: 11.11975, lon: 77.39716, subtext: "TNPCB Station Metadata · Measurements Unavailable" },
   { id: "tnpcb_noyyal_001", name: "Noyyal River at Mangalam", type: "sensor", lat: 11.10651, lon: 77.26001, subtext: "TNPCB Station Metadata · Measurements Unavailable" },
-  { id: "firka_south", name: "Tiruppur South FIRKA", type: "groundwater", lat: 11.0820, lon: 77.3550, subtext: "Modelled Groundwater Zone · Over-Exploited" },
-  { id: "firka_north", name: "Tiruppur North FIRKA", type: "groundwater", lat: 11.1320, lon: 77.3450, subtext: "Modelled Groundwater Zone · Critical" },
+  { id: "firka_south", name: "Tiruppur South FIRKA", type: "groundwater", lat: 11.0820, lon: 77.3550, subtext: "Modelled Groundwater Zone · Critical" },
+  { id: "firka_north", name: "Tiruppur North FIRKA", type: "groundwater", lat: 11.1320, lon: 77.3450, subtext: "Modelled Groundwater Zone · Safe" },
   { id: "evt_E1028", name: "Incident E-1028 Attribution (Demo)", type: "incident", lat: 11.1420, lon: 77.3310, subtext: "Simulated Trace Scenario Marker" },
 ];
 

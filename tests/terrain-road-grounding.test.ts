@@ -30,6 +30,8 @@ import {
 const ROOT_DIR = process.cwd();
 const OSM_ROADS_PATH = path.join(ROOT_DIR, "public", "geo", "tiruppur-urban-roads.geojson");
 const TNGIS_ROADS_PATH = path.join(ROOT_DIR, "data", "restricted", "tiruppur-roads.tngis.geojson");
+// The restricted extract is not tracked in git, so a fresh clone does not have it.
+const HAS_TNGIS_ROADS = fs.existsSync(TNGIS_ROADS_PATH);
 const DEM_GRID_PATH = path.join(
   ROOT_DIR,
   "data",
@@ -330,11 +332,11 @@ describe("Phase 3A.4.2B.1: Rendered Terrain Surface Sampler, Road & Bridge Groun
     const demPayload = JSON.parse(fs.readFileSync(DEM_GRID_PATH, "utf8"));
     const terrainGrid = parseValidatedTerrainGrid(demPayload);
     const osmRaw = JSON.parse(fs.readFileSync(OSM_ROADS_PATH, "utf8"));
-    const tngisRaw = JSON.parse(fs.readFileSync(TNGIS_ROADS_PATH, "utf8"));
+    const tngisRaw = HAS_TNGIS_ROADS ? JSON.parse(fs.readFileSync(TNGIS_ROADS_PATH, "utf8")) : null;
 
     const ctx = createTestContext(terrainGrid);
     ctx.urbanRoadsDataset = parseGeoJSONToRoadDataset(osmRaw, "OpenStreetMap", "OPEN_DATA");
-    ctx.roadsDataset = parseGeoJSONToRoadDataset(tngisRaw, "TNGIS", "REAL");
+    if (tngisRaw) ctx.roadsDataset = parseGeoJSONToRoadDataset(tngisRaw, "TNGIS", "REAL");
 
     const terrainRes = buildTerrainLayer(ctx);
     const roadsRes = buildRoadsLayer(ctx);

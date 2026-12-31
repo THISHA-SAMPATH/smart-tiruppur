@@ -11,8 +11,9 @@ license, or written permission to redistribute this export. The TNGIS portal
 states that its GIS data may not be shared or published in public media without
 prior TNGIS/TNeGA approval: <https://tngis.tn.gov.in/faq.html>.
 
-The source file is retained for local development by a user who has separately
-confirmed authorization. It is not a public static asset. The local route serves
+The source file is not tracked in git. A user who has separately confirmed
+authorization can place their own copy here for local development; without it,
+the tests that need it are skipped. It is not a public static asset. The local route serves
 it only when `NODE_ENV=development` and `TNGIS_ROADS_LOCAL_AUTHORIZED=true` are
 both set. This flag is an access gate, not evidence of permission. Public maps
 continue to use the separate OSM urban road extract; regional road coverage is

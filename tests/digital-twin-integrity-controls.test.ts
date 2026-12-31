@@ -309,7 +309,8 @@ test("Phase 3A.4.2A: Groundwater 503 failure resolves to unavailable state inste
     httpStatus: 200,
   });
   assert.equal(liveState.status, "live");
-  assert.equal(liveState.criticalZoneCount, 2);
+  // CGWB 2024: Tiruppur South is Critical (97.53%), Tiruppur North is Safe (60.49%).
+  assert.equal(liveState.criticalZoneCount, 1);
   assert.equal(liveState.zones.length, 2);
 });
 

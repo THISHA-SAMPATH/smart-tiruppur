@@ -13,6 +13,10 @@ The manuscript is an implementation-level case study pinned to repository commit
 
 The official template archives are preserved separately in `springer-ccis-latex-template.zip` and `springer-ccis-word-template.zip`; extracted reference files are in `latex-template/` and `word-template/`. No application source, database, migrations, dependencies, or Git history were changed. The Word template archive supplied a macro-enabled `.docm`; the generated manuscript `.docx` removes macro and ribbon components.
 
+## Registry corrected after the audited commit
+
+The mismatch reported in the paper is a finding about commit `b1764c0d`. `lib/groundwater/firka-registry.ts` was later corrected to the Annexure I values. `groundwater-registry-reconciliation.csv` is the evidence for the audited commit, so do not regenerate it from a newer checkout. `reconcile_cgwb_registry.py` refuses to overwrite it unless given `--overwrite`.
+
 ## Build
 
 Compile `paper.tex` with the included `llncs.cls` and `splncs04.bst`, run BibTeX using `references.bib`, then run LaTeX twice. This package was compiled with the locally available MiKTeX tools; no package installation was performed. It produced a 10-page PDF with no undefined citations. Some overfull-box warnings remain in the TeX log, primarily from long table entries and identifiers; inspect table fit in the final submission PDF.

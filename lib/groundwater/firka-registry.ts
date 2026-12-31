@@ -19,8 +19,11 @@ export interface FirkaMetadata {
   observations: Array<number | null>;
 }
 
-// Complete registry of all 33 Tiruppur District FIRKAs with official CGWB 2024 Dynamic Assessment baselines
-// Source: Central Ground Water Board (CGWB) & State Water Resources Department, Tamil Nadu (GEC-2015 methodology)
+// Baselines for all 33 Tiruppur District FIRKAs, transcribed from CGWB, Report on Dynamic Groundwater
+// Resources of Tamil Nadu 2024 (February 2025), Annexure I, rows 975-1007 (GEC-2015 methodology).
+// https://cgwb.gov.in/cgwbpnm/public/uploads/documents/17482438881618904436file.pdf
+// Only `baseline` comes from that table. Coordinates, piezometer counts and `observations` do not,
+// and their origin is not established.
 export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
   // 1. Tiruppur North Taluk
   {
@@ -32,10 +35,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 3,
     baseline: {
-      annual_extractable_resource_ham: 3120.5,
-      total_extraction_ham: 2939.51,
-      stage_percent: 94.2,
-      category: "Critical",
+      annual_extractable_resource_ham: 230.69,
+      total_extraction_ham: 139.55,
+      stage_percent: 60.49,
+      category: "Safe",
     },
     observations: [12.8, null, 13.5],
   },
@@ -48,9 +51,9 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 1850.2,
-      total_extraction_ham: 2007.47,
-      stage_percent: 108.5,
+      annual_extractable_resource_ham: 265.93,
+      total_extraction_ham: 311.12,
+      stage_percent: 116.99,
       category: "Over Exploited",
     },
     observations: [15.0, 14.8],
@@ -66,10 +69,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 4,
     baseline: {
-      annual_extractable_resource_ham: 2985.45,
-      total_extraction_ham: 3355.65,
-      stage_percent: 112.4,
-      category: "Over Exploited",
+      annual_extractable_resource_ham: 403.86,
+      total_extraction_ham: 393.88,
+      stage_percent: 97.53,
+      category: "Critical",
     },
     observations: [14.2, 15.1, null, 16.0],
   },
@@ -82,10 +85,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 2200.0,
-      total_extraction_ham: 2312.2,
-      stage_percent: 105.1,
-      category: "Over Exploited",
+      annual_extractable_resource_ham: 342.97,
+      total_extraction_ham: 233.34,
+      stage_percent: 68.04,
+      category: "Safe",
     },
     observations: [13.9, null],
   },
@@ -98,9 +101,9 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 2750.0,
-      total_extraction_ham: 2785.75,
-      stage_percent: 101.3,
+      annual_extractable_resource_ham: 2045.54,
+      total_extraction_ham: 2204.25,
+      stage_percent: 107.76,
       category: "Over Exploited",
     },
     observations: [14.5, 14.1],
@@ -116,9 +119,9 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 2450.0,
-      total_extraction_ham: 2116.8,
-      stage_percent: 86.4,
+      annual_extractable_resource_ham: 677.76,
+      total_extraction_ham: 553.69,
+      stage_percent: 81.69,
       category: "Semi Critical",
     },
     observations: [11.2, 11.8],
@@ -132,10 +135,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 2300.0,
-      total_extraction_ham: 1934.3,
-      stage_percent: 84.1,
-      category: "Semi Critical",
+      annual_extractable_resource_ham: 1029.44,
+      total_extraction_ham: 1215.35,
+      stage_percent: 118.06,
+      category: "Over Exploited",
     },
     observations: [10.9, 11.4],
   },
@@ -148,10 +151,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 1950.0,
-      total_extraction_ham: 1550.25,
-      stage_percent: 79.5,
-      category: "Semi Critical",
+      annual_extractable_resource_ham: 1201.35,
+      total_extraction_ham: 1145.85,
+      stage_percent: 95.38,
+      category: "Critical",
     },
     observations: [10.1],
   },
@@ -164,10 +167,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 2100.0,
-      total_extraction_ham: 1969.8,
-      stage_percent: 93.8,
-      category: "Critical",
+      annual_extractable_resource_ham: 528.8,
+      total_extraction_ham: 466.3,
+      stage_percent: 88.18,
+      category: "Semi Critical",
     },
     observations: [12.6],
   },
@@ -182,10 +185,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 2800.0,
-      total_extraction_ham: 2576.0,
-      stage_percent: 92.0,
-      category: "Critical",
+      annual_extractable_resource_ham: 1226.86,
+      total_extraction_ham: 984.8,
+      stage_percent: 80.27,
+      category: "Semi Critical",
     },
     observations: [12.3, 12.8],
   },
@@ -198,10 +201,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 1750.0,
-      total_extraction_ham: 1422.75,
-      stage_percent: 81.3,
-      category: "Semi Critical",
+      annual_extractable_resource_ham: 1397.26,
+      total_extraction_ham: 1482.8,
+      stage_percent: 106.12,
+      category: "Over Exploited",
     },
     observations: [10.8],
   },
@@ -216,9 +219,9 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 3,
     baseline: {
-      annual_extractable_resource_ham: 3400.0,
-      total_extraction_ham: 4012.0,
-      stage_percent: 118.0,
+      annual_extractable_resource_ham: 955.39,
+      total_extraction_ham: 1665.77,
+      stage_percent: 174.35,
       category: "Over Exploited",
     },
     observations: [16.4, 15.9, null],
@@ -232,10 +235,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 1900.0,
-      total_extraction_ham: 1485.8,
-      stage_percent: 78.2,
-      category: "Semi Critical",
+      annual_extractable_resource_ham: 829.11,
+      total_extraction_ham: 1329.2,
+      stage_percent: 160.32,
+      category: "Over Exploited",
     },
     observations: [10.5, null],
   },
@@ -248,9 +251,9 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 2250.0,
-      total_extraction_ham: 2326.5,
-      stage_percent: 103.4,
+      annual_extractable_resource_ham: 513.92,
+      total_extraction_ham: 690.56,
+      stage_percent: 134.37,
       category: "Over Exploited",
     },
     observations: [14.8],
@@ -264,10 +267,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 2600.0,
-      total_extraction_ham: 2366.0,
-      stage_percent: 91.0,
-      category: "Critical",
+      annual_extractable_resource_ham: 2003.94,
+      total_extraction_ham: 1728.6,
+      stage_percent: 86.26,
+      category: "Semi Critical",
     },
     observations: [12.1, 12.7],
   },
@@ -282,10 +285,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 4200.0,
-      total_extraction_ham: 2709.0,
-      stage_percent: 64.5,
-      category: "Safe",
+      annual_extractable_resource_ham: 1725.96,
+      total_extraction_ham: 2483.85,
+      stage_percent: 143.91,
+      category: "Over Exploited",
     },
     observations: [8.4, 9.1],
   },
@@ -298,10 +301,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 2850.0,
-      total_extraction_ham: 1744.2,
-      stage_percent: 61.2,
-      category: "Safe",
+      annual_extractable_resource_ham: 1200.84,
+      total_extraction_ham: 983.98,
+      stage_percent: 81.94,
+      category: "Semi Critical",
     },
     observations: [8.0],
   },
@@ -314,9 +317,9 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 2150.0,
-      total_extraction_ham: 1565.2,
-      stage_percent: 72.8,
+      annual_extractable_resource_ham: 839.56,
+      total_extraction_ham: 627.65,
+      stage_percent: 74.76,
       category: "Semi Critical",
     },
     observations: [9.5],
@@ -330,10 +333,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 3900.0,
-      total_extraction_ham: 2613.0,
-      stage_percent: 67.0,
-      category: "Safe",
+      annual_extractable_resource_ham: 2792.67,
+      total_extraction_ham: 2142.54,
+      stage_percent: 76.72,
+      category: "Semi Critical",
     },
     observations: [8.7, 9.3],
   },
@@ -346,10 +349,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 2400.0,
-      total_extraction_ham: 1401.6,
-      stage_percent: 58.4,
-      category: "Safe",
+      annual_extractable_resource_ham: 1319.02,
+      total_extraction_ham: 931.25,
+      stage_percent: 70.6,
+      category: "Semi Critical",
     },
     observations: [7.8],
   },
@@ -364,10 +367,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 3,
     baseline: {
-      annual_extractable_resource_ham: 3750.0,
-      total_extraction_ham: 2868.75,
-      stage_percent: 76.5,
-      category: "Semi Critical",
+      annual_extractable_resource_ham: 2066.5,
+      total_extraction_ham: 1321.15,
+      stage_percent: 63.93,
+      category: "Safe",
     },
     observations: [10.2, 9.8, 10.5],
   },
@@ -382,7 +385,7 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     baseline: {
       annual_extractable_resource_ham: 2420.12,
       total_extraction_ham: 1467.65,
-      stage_percent: 60.6,
+      stage_percent: 60.64,
       category: "Safe",
     },
     observations: [8.1, 8.4, 7.9, 8.2, null],
@@ -396,10 +399,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 2900.0,
-      total_extraction_ham: 1734.2,
-      stage_percent: 59.8,
-      category: "Safe",
+      annual_extractable_resource_ham: 1111.02,
+      total_extraction_ham: 918.69,
+      stage_percent: 82.69,
+      category: "Semi Critical",
     },
     observations: [7.9],
   },
@@ -412,9 +415,9 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 3100.0,
-      total_extraction_ham: 2554.4,
-      stage_percent: 82.4,
+      annual_extractable_resource_ham: 3183.87,
+      total_extraction_ham: 2739.06,
+      stage_percent: 86.03,
       category: "Semi Critical",
     },
     observations: [11.0, 11.5],
@@ -428,10 +431,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 3300.0,
-      total_extraction_ham: 2184.6,
-      stage_percent: 66.2,
-      category: "Safe",
+      annual_extractable_resource_ham: 2190.54,
+      total_extraction_ham: 2721.3,
+      stage_percent: 124.23,
+      category: "Over Exploited",
     },
     observations: [8.6, 9.0],
   },
@@ -444,10 +447,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 2500.0,
-      total_extraction_ham: 1597.5,
-      stage_percent: 63.9,
-      category: "Safe",
+      annual_extractable_resource_ham: 1233.14,
+      total_extraction_ham: 1081.1,
+      stage_percent: 87.67,
+      category: "Semi Critical",
     },
     observations: [8.3],
   },
@@ -462,10 +465,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 3,
     baseline: {
-      annual_extractable_resource_ham: 4100.0,
-      total_extraction_ham: 4419.8,
-      stage_percent: 107.8,
-      category: "Over Exploited",
+      annual_extractable_resource_ham: 2727.35,
+      total_extraction_ham: 1199.25,
+      stage_percent: 43.97,
+      category: "Safe",
     },
     observations: [15.2, 14.9, null],
   },
@@ -478,10 +481,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 3200.0,
-      total_extraction_ham: 3059.2,
-      stage_percent: 95.6,
-      category: "Critical",
+      annual_extractable_resource_ham: 3067.92,
+      total_extraction_ham: 2741.34,
+      stage_percent: 89.36,
+      category: "Semi Critical",
     },
     observations: [13.1, 13.6],
   },
@@ -494,9 +497,9 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 2700.0,
-      total_extraction_ham: 1844.1,
-      stage_percent: 68.3,
+      annual_extractable_resource_ham: 4154.68,
+      total_extraction_ham: 1344.99,
+      stage_percent: 32.37,
       category: "Safe",
     },
     observations: [8.9],
@@ -510,9 +513,9 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 2600.0,
-      total_extraction_ham: 2210.0,
-      stage_percent: 85.0,
+      annual_extractable_resource_ham: 3665.65,
+      total_extraction_ham: 3010.18,
+      stage_percent: 82.12,
       category: "Semi Critical",
     },
     observations: [11.3],
@@ -526,10 +529,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 2350.0,
-      total_extraction_ham: 1504.0,
-      stage_percent: 64.0,
-      category: "Safe",
+      annual_extractable_resource_ham: 2074.9,
+      total_extraction_ham: 2058.37,
+      stage_percent: 99.2,
+      category: "Critical",
     },
     observations: [8.4],
   },
@@ -544,10 +547,10 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 2,
     baseline: {
-      annual_extractable_resource_ham: 3000.0,
-      total_extraction_ham: 2226.0,
-      stage_percent: 74.2,
-      category: "Semi Critical",
+      annual_extractable_resource_ham: 3269.82,
+      total_extraction_ham: 2104.79,
+      stage_percent: 64.37,
+      category: "Safe",
     },
     observations: [9.8, 10.3],
   },
@@ -560,19 +563,20 @@ export const CGWB_TIRUPPUR_FIRKAS: FirkaMetadata[] = [
     assessment_year: 2024,
     num_piezometers: 1,
     baseline: {
-      annual_extractable_resource_ham: 2450.0,
-      total_extraction_ham: 1609.65,
-      stage_percent: 65.7,
-      category: "Safe",
+      annual_extractable_resource_ham: 3247.86,
+      total_extraction_ham: 2360.84,
+      stage_percent: 72.69,
+      category: "Semi Critical",
     },
     observations: [8.7],
   },
 ];
 
+/** CGWB categories: Safe <=70%, Semi Critical >70-90%, Critical >90-100%, Over Exploited >100%. */
 export function computeGroundwaterRiskCategory(stagePercent: number): GroundwaterRisk {
-  if (stagePercent >= 100) return "Over Exploited";
-  if (stagePercent >= 90) return "Critical";
-  if (stagePercent >= 70) return "Semi Critical";
+  if (stagePercent > 100) return "Over Exploited";
+  if (stagePercent > 90) return "Critical";
+  if (stagePercent > 70) return "Semi Critical";
   return "Safe";
 }
 
@@ -609,7 +613,7 @@ export function getGroundwaterRiskColors(category: GroundwaterRisk | string) {
         color: "#10b981",
         border: "rgba(16, 185, 129, 0.28)",
         dot: "#10b981",
-        label: "Safe (<70% extraction)",
+        label: "Safe (≤70% extraction)",
       };
   }
 }
@@ -634,13 +638,10 @@ export function getFallbackGroundwaterAssessment(
   const estimatedExtraction = Number(
     (firka.baseline.total_extraction_ham * multiplier).toFixed(2),
   );
-  const estimatedStage = Number(
-    (
-      (estimatedExtraction / firka.baseline.annual_extractable_resource_ham) *
-      100
-    ).toFixed(1),
-  );
-  const simulatedRisk = computeGroundwaterRiskCategory(estimatedStage);
+  const unroundedStage =
+    (estimatedExtraction / firka.baseline.annual_extractable_resource_ham) * 100;
+  const estimatedStage = Number(unroundedStage.toFixed(2));
+  const simulatedRisk = computeGroundwaterRiskCategory(unroundedStage);
 
   const validObs = firka.observations.filter((o) => o !== null).length;
   const totalObs = firka.observations.length;
@@ -682,7 +683,7 @@ export function getFallbackGroundwaterAssessment(
           name: "Local FIRKA reference registry",
           hasTelemetryReadings: false,
           caveats: [
-            "The registry associates baseline fields with the CGWB 2024 assessment cycle; the origin of individual observation entries is not established.",
+            "Baseline fields are transcribed from the CGWB Tamil Nadu 2024 report, Annexure I rows 975-1007; the origin of individual observation entries is not established.",
             "Per-reading station identifiers and timestamps are unavailable.",
           ],
         },
