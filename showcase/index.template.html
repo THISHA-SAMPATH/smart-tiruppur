@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Noyyal River basin: 3D model</title>
+<style>
+:root{--ink:#1f2933;--blue:#0b4f7d;--orange:#d55e00;--grey:#4a5663;--paper:#f3f5f8;--u:min(1vw,1.78vh)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--paper);color:var(--ink);font-family:"Segoe UI","Yu Gothic UI","Hiragino Sans","Noto Sans JP",system-ui,sans-serif}
+#stage{position:fixed;inset:0;background:radial-gradient(120% 90% at 60% 35%,#fff 0,#eef2f6 55%,#dbe3eb 100%)}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none}
+#labels{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.label{position:absolute;left:0;top:0;white-space:nowrap;font-weight:600;font-size:max(14px,calc(var(--u)*1.35));line-height:1.2;color:var(--ink);opacity:0;transition:opacity .45s;will-change:transform}
+.label.on{opacity:1}
+.label>span{display:block;transform:translate(-50%,calc(-100% - var(--u)*2.2));padding:.3em .65em;border-radius:.3em;background:rgba(255,255,255,.93);box-shadow:0 1px 5px rgba(31,41,51,.18)}
+.label::after{content:"";position:absolute;left:-1px;top:calc(var(--u)*-2.2);width:2px;height:calc(var(--u)*2.2);background:currentColor}
+.label.water{color:var(--blue)}.label.sim{color:#a84900}.label.ghost{color:var(--grey)}
+.label small{display:block;font-weight:400;font-size:.84em;color:var(--grey)}
+#caption{position:absolute;left:calc(var(--u)*3.2);bottom:calc(var(--u)*4.4);width:min(calc(var(--u)*47),calc(100vw - var(--u)*6.4));padding:calc(var(--u)*1.5) calc(var(--u)*1.9) calc(var(--u)*1.7);background:rgba(255,255,255,.95);border-radius:calc(var(--u)*.5);box-shadow:0 .4vw 2.4vw rgba(31,41,51,.14)}
+#evidence{display:inline-flex;align-items:center;gap:.5em;margin:0 0 .55em;font-weight:600;font-size:max(14px,calc(var(--u)*1.3));color:var(--blue)}
+#evidence::before{content:"";width:.75em;height:.75em;border-radius:50%;background:currentColor}
+[data-evidence=simulated] #evidence{color:#a84900}
+[data-evidence=missing] #evidence{color:var(--grey)}[data-evidence=missing] #evidence::before{background:none;border:.18em solid currentColor}
+h1{margin:0;font-weight:600;font-size:calc(var(--u)*2.95);line-height:1.16;color:var(--blue);text-wrap:balance}
+#text{margin:.55em 0 0;font-size:max(16px,calc(var(--u)*1.72));line-height:1.42;text-wrap:pretty}
+#check{position:absolute;right:calc(var(--u)*5);top:50%;transform:translateY(-54%);padding:calc(var(--u)*2.2);background:rgba(255,255,255,.96);border-radius:calc(var(--u)*.5);box-shadow:0 .4vw 2.4vw rgba(31,41,51,.16);opacity:0;visibility:hidden;transition:opacity .5s,visibility .5s}
+#check.on{opacity:1;visibility:visible}
+#dots{display:grid;grid-template-columns:repeat(11,calc(var(--u)*2.1));gap:calc(var(--u)*.75)}
+#dots i{aspect-ratio:1;border-radius:50%;border:calc(var(--u)*.2) solid #9aa7b4;opacity:var(--o,1)}
+#dots i.match{background:var(--blue);border-color:var(--blue)}
+#check p{margin:calc(var(--u)*1.5) 0 0;font-size:calc(var(--u)*1.6);font-weight:600}
+#check p b{color:var(--blue)}
+#progress{position:absolute;left:calc(var(--u)*3.2);bottom:calc(var(--u)*1.7);display:flex;gap:calc(var(--u)*.35)}
+#progress button{width:calc(var(--u)*3.4);height:calc(var(--u)*1.8);padding:0;border:0;background:none;cursor:pointer}
+#progress button::before{content:"";display:block;height:calc(var(--u)*.4);min-height:3px;border-radius:9px;background:#fff;box-shadow:0 0 0 1px rgba(31,41,51,.35)}
+#progress button[aria-current=step]::before{background:var(--blue)}
+#progress button:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+#credits{position:absolute;right:calc(var(--u)*2);bottom:calc(var(--u)*1.5);max-width:calc(100vw - var(--u)*38);text-align:right;font-size:max(11px,calc(var(--u)*.92));line-height:1.4;color:#36424e;margin:0;padding:.35em .7em;background:rgba(255,255,255,.82);border-radius:.4em}
+#help{position:absolute;right:calc(var(--u)*2);top:calc(var(--u)*2);padding:calc(var(--u)*1.3) calc(var(--u)*1.6);background:rgba(255,255,255,.97);border-radius:calc(var(--u)*.5);box-shadow:0 .4vw 2.4vw rgba(31,41,51,.16);font-size:max(14px,calc(var(--u)*1.2))}
+#help[hidden]{display:none}
+#help dl{display:grid;grid-template-columns:auto auto;gap:.35em 1.2em;margin:0}#help dt{font-weight:600;color:var(--blue)}#help dd{margin:0}
+.recording *{transition:none!important}
+.bare #caption,.bare #progress,.bare #help{display:none}
+#fail{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:2em;font-size:20px;background:var(--paper)}#fail[hidden]{display:none}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="view" aria-label="3D model of the Noyyal River basin" tabindex="0"></canvas>
+  <div id="labels" aria-hidden="true"></div>
+  <section id="check"><div id="dots"></div><p></p></section>
+  <section id="caption" aria-live="polite"><p id="evidence"></p><h1></h1><p id="text"></p></section>
+  <nav id="progress" aria-label="Steps"></nav>
+  <p id="credits"></p>
+  <aside id="help" hidden><dl>
+    <dt>→ / Space / clicker</dt><dd>Next step</dd><dt>←</dt><dd>Previous step</dd><dt>1 to 7</dt><dd>Jump to a step</dd>
+    <dt>R</dt><dd>Replay this step</dd><dt>P</dt><dd>Play the whole story</dd><dt>F</dt><dd>Full screen</dd><dt>J</dt><dd>Japanese / English</dd>
+    <dt>C</dt><dd>Hide or show the text</dd><dt>Drag, scroll</dt><dd>Look around</dd><dt>H</dt><dd>Hide this help</dd></dl></aside>
+  <div id="fail" hidden>This computer cannot show the 3D model.<br>Please play the backup video instead.</div>
+</div>
+<script id="basin-data" type="application/json">/*DATA*/</script>
+<script>/*SCRIPT*/</script>
+</body>
+</html>

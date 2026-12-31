@@ -49,6 +49,7 @@ import {
   computeGroundwaterRiskCategory,
   getFallbackGroundwaterAssessment,
 } from "@/lib/groundwater/firka-registry";
+import { MAX_OUTFALL_SNAP_METERS } from "@/lib/digital-twin/waterway-network";
 import GroundwaterRegistrySamples from "@/components/digital-twin/GroundwaterRegistrySamples";
 import {
   runScenarioWhatIfEngine,
@@ -215,7 +216,7 @@ function getDownstreamRiverReach(
 }
 
 // Catchment proximity limit: facilities further than 2,500 m lack direct surface discharge channel in model
-const MAX_OVERLAND_THRESHOLD_METERS = 2500;
+const MAX_OVERLAND_THRESHOLD_METERS = MAX_OUTFALL_SNAP_METERS;
 
 function computeModelledPathway(unitId: string, riverData: any): ModelledPathway {
   const unit = INDUSTRIAL_UNITS_GEO.find((u) => u.unit_id === unitId);

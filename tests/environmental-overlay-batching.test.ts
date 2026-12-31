@@ -10,6 +10,7 @@ import {
   setActiveTerrainGrid,
   setVerticalExaggeration,
   vector3DToGeo,
+  WORLD_SCALE,
 } from "../lib/geo/projection";
 import { parseValidatedTerrainGrid } from "../lib/digital-twin/dem-grid";
 import {
@@ -20,6 +21,7 @@ import {
 import {
   applyIndustrialTraceHighlight,
   buildIndustrialLayer,
+  pointOnRoute,
   INDUSTRIAL_UNITS_GEO,
   resolveIndustrialUnitHit,
   resolveOutfallHit,
@@ -237,6 +239,42 @@ test("Phase 3A.3E.3: Instanced raycast hit resolution, outfall LineSegments look
   sSibling.setFromMatrixScale(mSibling);
   assert.ok(Math.abs(sSelected.x - 1.0) < 1e-5);
   assert.ok(Math.abs(sSibling.x - 1.0) < 1e-5);
+});
+
+test("3D twin draws no pathway, particles or sensor links beyond the 2,500 m limit", () => {
+  const ctx = loadRealisticContext();
+  const industrial = buildIndustrialLayer(ctx);
+  const connected = new Set(industrial.outfallConnections.map((c) => c.unit.unit_id));
+
+  assert.equal(industrial.unitInstances.length, 12);
+  assert.equal(industrial.outfallConnections.length, 11);
+  assert.ok(!connected.has("sim_unit_009"));
+  const refused = industrial.outfallRoutes.get("sim_unit_009");
+  assert.equal(refused?.status, "TOO_FAR");
+  assert.ok(Math.abs(refused!.distanceMeters! - 3740) < 10);
+  assert.equal(
+    industrial.outfallInstances.find((r) => r.unit.unit_id === "sim_unit_009")?.connectionLabel,
+    "NO PATHWAY DRAWN",
+  );
+
+  const transport = buildSimulatedSourceTransport(industrial.outfallConnections);
+  assert.ok(transport.particles.every((p) => p.connection.unit.unit_id !== "sim_unit_009"));
+
+  // Every route runs along the terrain from the outfall's own waterway to the main river.
+  assert.ok(industrial.outfallConnections.every((c) => c.joinsMainRiver));
+  const onTributary = industrial.outfallConnections.filter((c) => !c.waterwayName.startsWith("Noyyal"));
+  assert.equal(onTributary.length, 5);
+  assert.ok(onTributary.every((c) => c.tributaryLength > 0));
+  for (const { route, outfallPosition, overlandDistanceMeters } of industrial.outfallConnections) {
+    const drawn = Math.hypot(route.points[0].x - outfallPosition.x, route.points[0].z - outfallPosition.z) / WORLD_SCALE;
+    assert.ok(Math.abs(drawn - overlandDistanceMeters) < 5 + overlandDistanceMeters * 0.01, `${drawn} vs ${overlandDistanceMeters}`);
+    assert.ok(pointOnRoute(route, 0).distanceTo(route.points[0]) < 1e-9);
+    assert.ok(pointOnRoute(route, 1).distanceTo(route.points[route.points.length - 1]) < 1e-9);
+  }
+
+  // Without mapped waterways nothing is drawn, even when a fallback river curve exists.
+  const unmapped = buildIndustrialLayer({ ...ctx, hydrologyDataset: null });
+  assert.equal(unmapped.outfallConnections.length, 0);
 });
 
 test("Phase 3A.3E.3: disposeObject3DResources disposes InstancedMesh and LineSegments geometries/materials cleanly", () => {

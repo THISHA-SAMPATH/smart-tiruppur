@@ -305,6 +305,39 @@ export function sampleGridElevation(
   return sampleTiruppurElevation(lat, lon, verticalExaggeration);
 }
 
+/** Low to high ground. Light enough for risk fills, roads and labels to stay readable on top. */
+export const ELEVATION_TINT_STOPS: ReadonlyArray<[fraction: number, hex: number]> = [
+  [0, 0xcfe3c4],
+  [0.25, 0xe4edcf],
+  [0.5, 0xf8f3e1],
+  [0.75, 0xf3e0c4],
+  [1, 0xdcb898],
+];
+/** Hills above this height share the top colour, so the city's gentle relief stays visible. */
+export const ELEVATION_TINT_TOP_METERS = 430;
+
+function buildElevationTint(sampler: TerrainSurfaceSampler, grid: TerrainGrid): THREE.BufferAttribute {
+  const low = elevationMetersToWorldY(grid.minElevation, sampler.verticalExaggeration);
+  const high = elevationMetersToWorldY(
+    Math.max(grid.minElevation + 1, Math.min(grid.maxElevation, ELEVATION_TINT_TOP_METERS)),
+    sampler.verticalExaggeration,
+  );
+  const stops = ELEVATION_TINT_STOPS.map(([at, hex]) => ({ at, color: new THREE.Color(hex) }));
+  // Bytes, not floats: the source-matched mesh has a strict memory budget.
+  const colors = new Uint8Array(sampler.vertexWorldY.length * 4);
+  const color = new THREE.Color();
+  for (let i = 0; i < sampler.vertexWorldY.length; i++) {
+    const t = Math.min(1, Math.max(0, (sampler.vertexWorldY[i] - low) / (high - low)));
+    let k = 1;
+    while (k < stops.length - 1 && t > stops[k].at) k++;
+    color
+      .copy(stops[k - 1].color)
+      .lerp(stops[k].color, (t - stops[k - 1].at) / (stops[k].at - stops[k - 1].at));
+    colors.set([Math.round(color.r * 255), Math.round(color.g * 255), Math.round(color.b * 255), 255], i * 4);
+  }
+  return new THREE.BufferAttribute(colors, 4, true);
+}
+
 /**
  * Builds the 3D DEM Terrain mesh (contours disabled until DEM-extracted isolines exist).
  */
@@ -352,8 +385,13 @@ export function buildTerrainLayer(
   }
   geometry.computeVertexNormals();
 
+  // Height tint for the real DEM only; the procedural fallback stays plain so it is not read as data.
+  const tinted = activeGrid.sourceType === "REAL";
+  if (tinted) geometry.setAttribute("color", buildElevationTint(sampler, activeGrid));
+
   const terrainMat = new THREE.MeshStandardMaterial({
-    color: 0xf1f5f9,
+    color: tinted ? 0xffffff : 0xf1f5f9,
+    vertexColors: tinted,
     roughness: 0.85,
     metalness: 0.02,
     flatShading: false,

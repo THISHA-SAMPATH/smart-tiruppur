@@ -243,6 +243,10 @@ npm test
 
 `npm test` runs the offline suite. `npm run test:postgres` and `npm run test:e2e` have database safety requirements; use only a dedicated test database after verifying its identity and following the existing guards. Do not point tests at production.
 
+### 5. Offline 3D showcase
+
+`npm run showcase` writes `dist-showcase/noyyal-3d-showcase.html`: one file with a guided 3D story of the basin for talks. It opens from disk in Chrome or Edge without a server, login or internet connection. Facilities in it are simulated, building heights are estimated, and it contains no live readings.
+
 ## Repository map
 
 ```text

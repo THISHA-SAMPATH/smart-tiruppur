@@ -345,8 +345,10 @@
   top: 56px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 21;
-  max-width: calc(100% - 32px);
+  z-index: 23;
+  width: max-content;
+  /* Fits between the layer panel and the inspector on a laptop screen */
+  max-width: min(calc(100% - 32px), 600px);
   flex-wrap: wrap;
   justify-content: center;
   background: rgba(255, 255, 255, 0.95);
@@ -686,6 +688,7 @@
     left: 8px;
     right: 8px;
     transform: none;
+    width: auto;
     max-width: none;
     padding: 4px 8px;
     gap: 4px 6px;
@@ -774,5 +777,42 @@
     padding-left: 0;
     border-left: none;
     font-size: 10px;
+  }
+}
+
+/* Clean view: map, trace result, provenance and scale only */
+.dt-clean :is(.dt-header, .dt-toolbar, .dt-icon-rail, .dt-panel-left, .dt-subpanel, .dt-panel-right, .dt-legend, .dt-minimap, .dt-camera-presets, .dt-footer-strip) {
+  display: none;
+}
+
+.dt-clean .dt-trace-caption {
+  top: 16px;
+}
+
+.dt-clean-bar {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.dt-clean-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #1f2933;
+  font-size: 11px;
+}
+
+@media (max-width: 1023px) {
+  .dt-clean .dt-trace-caption {
+    top: 116px;
   }
 }

@@ -112,11 +112,11 @@ export default function DigitalTwinLegend({
                 <span>Source Unit (Simulated Demo)</span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span style={{ width: "14px", height: "0px", borderTop: "2px dashed #06b6d4" }} />
+                <span style={{ width: "14px", height: "0px", borderTop: "2px dashed #d55e00" }} />
                 <span>Outfall Link (Simulated Path)</span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span style={{ width: "14px", height: "3px", borderRadius: "2px", background: "#06b6d4" }} />
+                <span style={{ width: "14px", height: "3px", borderRadius: "2px", background: "#d55e00" }} />
                 <span>River Trace Route (Mapped OSM)</span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>

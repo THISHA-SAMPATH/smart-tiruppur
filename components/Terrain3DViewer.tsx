@@ -1,6 +1,9 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { Line2 } from "three/examples/jsm/lines/Line2.js";
+import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import type { GroundwaterZone, LedgerUnit } from "@/lib/types";
 import type { SteriCityOverview } from "@/lib/steri/types";
 import { CGWB_TIRUPPUR_FIRKAS } from "@/lib/groundwater/firka-registry";
@@ -8,7 +11,8 @@ import {
   buildFigureExportMetadata,
   isTraceVisualActive,
 } from "@/lib/digital-twin/integrity-controls";
-import type { IndustrialOutfallConnection } from "@/lib/digital-twin/industrial";
+import type { IndustrialOutfallConnection, OutfallRouteSummary } from "@/lib/digital-twin/industrial";
+import { MAX_OUTFALL_SNAP_METERS, parseWaterwayLines } from "@/lib/digital-twin/waterway-network";
 import { BuildingGISDataset, LayerBuilderContext, HydrologyGISDataset, RoadGISDataset, TerrainGrid } from "@/lib/digital-twin/types";
 import { buildTerrainLayer } from "@/lib/digital-twin/terrain";
 import {
@@ -33,6 +37,7 @@ import { STERI_SECTORS } from "@/lib/steri/dynamic";
 import {
   applyIndustrialTraceHighlight,
   buildIndustrialLayer,
+  pointOnRoute,
   resolveIndustrialUnitHit,
   resolveOutfallHit,
 } from "@/lib/digital-twin/industrial";
@@ -51,6 +56,7 @@ import { buildCanonicalProvenance } from "@/lib/provenance/adapters";
 import {
   elevationMetersToWorldY,
   geoTo3D,
+  getVerticalExaggeration,
   inspectTerrainElevation,
   sampleTiruppurElevation,
   setActiveTerrainGrid,
@@ -76,6 +82,35 @@ export {
   sampleTiruppurElevation,
   vector3DToGeo,
 } from "@/lib/geo/projection";
+
+/** Constant-width line that stays visible on a projector; WebGL's own lines are 1 px. */
+function buildTraceLine(points: THREE.Vector3[]): Line2 {
+  const line = new Line2(
+    new LineGeometry().setPositions(points.flatMap((p) => [p.x, p.y + 0.03, p.z])),
+    new LineMaterial({ color: 0xd55e00, linewidth: 5, transparent: true, opacity: 0.95 }),
+  );
+  line.name = "Trace_Route_Line";
+  line.renderOrder = 6;
+  return line;
+}
+
+function describeRoute(summary: OutfallRouteSummary | undefined): string {
+  if (!summary) return "";
+  const metres = Math.round(summary.distanceMeters ?? 0).toLocaleString("en-US");
+  const limit = MAX_OUTFALL_SNAP_METERS.toLocaleString("en-US");
+  switch (summary.status) {
+    case "AVAILABLE":
+      return `Nearest mapped waterway: ${summary.waterwayName}, ${metres} m away. The route follows mapped lines downstream.`;
+    case "TOO_FAR":
+      return `No route drawn. The nearest mapped waterway is ${metres} m away, beyond the ${limit} m limit.`;
+    default:
+      return "No route drawn. No mapped waterway data is loaded.";
+  }
+}
+
+/** Round distances for the scale bar, in kilometres. */
+const SCALE_BAR_STEPS_KM = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20];
+const SCALE_BAR_MAX_PX = 90;
 
 export type LightingPreset = "day" | "dusk" | "night";
 export type UserRoleOverlay = "REGULATOR" | "GROUNDWATER_OFFICER" | "INDUSTRY" | "CITIZEN" | "ADMIN";
@@ -261,6 +296,13 @@ export default function Terrain3DViewer({
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
   const riverCurveRef = useRef<THREE.CatmullRomCurve3 | null>(null);
   const outfallConnectionByUnitIdRef = useRef<Map<string, IndustrialOutfallConnection>>(new Map());
+  const outfallRoutesRef = useRef<Map<string, OutfallRouteSummary>>(new Map());
+  const [traceNote, setTraceNote] = useState("");
+  /** Changes after each scene build, so an active trace is redrawn on the new routes. */
+  const [sceneRevision, setSceneRevision] = useState(0);
+  const minimapCameraRef = useRef<SVGGElement | null>(null);
+  const scaleBarRef = useRef<HTMLDivElement | null>(null);
+  const scaleLabelRef = useRef<HTMLDivElement | null>(null);
   const interactionModeRef = useRef<InteractionAnalysisMode>(interactionMode);
   interactionModeRef.current = interactionMode;
   const activeTerrainGridRef = useRef<TerrainGrid | null>(null);
@@ -496,6 +538,21 @@ export default function Terrain3DViewer({
     hoverTargetsRef.current = partitioned.hoverTargets;
   }, [gisDatasets, groundwaterZones, groundwaterUnavailable]);
 
+  const minimapPaths = useMemo(
+    () =>
+      parseWaterwayLines(hydroGisDataset).map((line, index) => ({
+        key: `${line.id}-${index}`,
+        main: line.name.startsWith("Noyyal"),
+        d: line.points
+          .map(([lon, lat], i) => {
+            const p = geoTo3D(lat, lon, 0);
+            return `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.z.toFixed(1)}`;
+          })
+          .join(""),
+      })),
+    [hydroGisDataset],
+  );
+
   const traceActive = isTraceVisualActive({ interactionMode, selectedNode, layers });
 
   // TRACE Mode Highlight & Visually De-emphasize Unrelated Objects
@@ -522,41 +579,12 @@ export default function Terrain3DViewer({
         targetLookAtRef.current = new THREE.Vector3(activeUnitPos.x, activeUnitPos.y, activeUnitPos.z);
       }
 
-      // 3. Highlight outfall discharge link and downstream Noyyal River route from target unit's actual outfall waterwayT
-      const unitConnection = outfallConnectionByUnitIdRef.current.get(selectedUnitId);
-      if (unitConnection) {
-        const outfallLineGeo = new THREE.BufferGeometry().setFromPoints([
-          unitConnection.outfallPosition.clone().setY(unitConnection.outfallPosition.y + 0.06),
-          unitConnection.waterwayPosition.clone().setY(unitConnection.waterwayPosition.y + 0.08),
-        ]);
-        traceGroup.add(
-          new THREE.Line(
-            outfallLineGeo,
-            new THREE.LineBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.95 }),
-          ),
-        );
+      // 3. Draw the route only when the shared distance rule allows one, along mapped waterways.
+      const connection = outfallConnectionByUnitIdRef.current.get(selectedUnitId);
+      if (connection) {
+        traceGroup.add(buildTraceLine([connection.outfallPosition, ...connection.route.points]));
       }
-
-      if (riverCurveRef.current) {
-        const curve = riverCurveRef.current;
-        const pts: THREE.Vector3[] = [];
-        const steps = 80;
-        const startT = unitConnection ? Math.max(0, Math.min(0.95, unitConnection.waterwayT)) : 0.2;
-        for (let i = 0; i <= steps; i++) {
-          const t = startT + (1.0 - startT) * (i / steps);
-          const p = curve.getPoint(Math.min(0.999, t));
-          p.y += 0.08;
-          pts.push(p);
-        }
-        const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-        const lineMat = new THREE.LineBasicMaterial({
-          color: 0x06b6d4,
-          transparent: true,
-          opacity: 0.95,
-        });
-        const traceLine = new THREE.Line(lineGeo, lineMat);
-        traceGroup.add(traceLine);
-      }
+      setTraceNote(describeRoute(outfallRoutesRef.current.get(selectedUnitId)));
     } else {
       // Restore normal visual presentation (deduplicated across shared materials)
       setSubtreeMaterialOpacity(buildingsGroupRef.current, { transparent: false, opacity: 1.0 });
@@ -574,8 +602,9 @@ export default function Terrain3DViewer({
       });
 
       applyIndustrialTraceHighlight(unitsGroupRef.current, null);
+      setTraceNote("");
     }
-  }, [traceActive, selectedNode]);
+  }, [traceActive, selectedNode, sceneRevision]);
 
   // Selection Ring Overlay for active selected entity
   useEffect(() => {
@@ -914,6 +943,8 @@ export default function Terrain3DViewer({
     outfallConnectionByUnitIdRef.current = new Map(
       industrialRes.outfallConnections.map((conn) => [conn.unit.unit_id, conn]),
     );
+    outfallRoutesRef.current = industrialRes.outfallRoutes;
+    setSceneRevision((revision) => revision + 1);
     unitsGroupRef.current.clear();
     unitsGroupRef.current.add(industrialRes.unitsGroup);
     dischargePathsGroupRef.current.clear();
@@ -1162,7 +1193,7 @@ export default function Terrain3DViewer({
             const { unit, outfall, sourceStrength, normalizedSourceStrength, connectionLabel, downstreamSensorCount } = outfallData;
             selectNode({
               id: outfall.outfall_id,
-              name: `${outfall.outfall_id} — Simulated Discharge Path`,
+              name: `${outfall.outfall_id} — Simulated Outfall`,
               type: "outfall",
               designation: connectionLabel || "SIMULATED DISCHARGE PATH",
               status: "SIMULATED",
@@ -1538,7 +1569,10 @@ export default function Terrain3DViewer({
             const outfallData = resolveOutfallHit(hit.object, hit.instanceId, hit.index);
             if (outfallData) {
               name = `${outfallData.outfall.outfall_id} (Simulated Outfall)`;
-              value = "Simulated Discharge Path (Modelled placeholder)";
+              value =
+                outfallData.connectionLabel === "NO PATHWAY DRAWN"
+                  ? "No pathway drawn (beyond the distance limit)"
+                  : "Simulated Discharge Path (Modelled placeholder)";
               badgeType = "SIMULATED";
             }
           } else if (uData.type === "steri_risk") {
@@ -1769,6 +1803,26 @@ export default function Terrain3DViewer({
         }
 
         controls.update();
+
+        // Keep the minimap marker and the scale bar true to the current camera.
+        const { x: lookX, z: lookZ } = controls.target;
+        const heading = THREE.MathUtils.radToDeg(
+          Math.atan2(lookX - camera.position.x, camera.position.z - lookZ),
+        );
+        minimapCameraRef.current?.setAttribute(
+          "transform",
+          `translate(${lookX.toFixed(1)} ${lookZ.toFixed(1)}) rotate(${heading.toFixed(0)})`,
+        );
+        const pixelsPerKm =
+          (renderer.domElement.clientHeight * 1000 * WORLD_SCALE) /
+          (2 * camera.position.distanceTo(controls.target) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+        const barKm =
+          SCALE_BAR_STEPS_KM.filter((km) => km * pixelsPerKm <= SCALE_BAR_MAX_PX).pop() ?? SCALE_BAR_STEPS_KM[0];
+        if (scaleBarRef.current) scaleBarRef.current.style.width = `${(barKm * pixelsPerKm).toFixed(0)}px`;
+        const scaleText = barKm < 1 ? `${barKm * 1000} m` : `${barKm} km`;
+        if (scaleLabelRef.current && scaleLabelRef.current.textContent !== scaleText) {
+          scaleLabelRef.current.textContent = scaleText;
+        }
       }
 
       // Animate River Flow Particles (Static under prefers-reduced-motion)
@@ -1796,10 +1850,9 @@ export default function Terrain3DViewer({
             const { instanceIndex, connection, phase } = simulatedTransportParticles[idx];
             const cycle = (elapsedTime * 0.12 + phase) % 1;
             if (cycle < 0.2) {
-              transportPos.lerpVectors(connection.outfallPosition, connection.waterwayPosition, cycle / 0.2);
+              transportPos.lerpVectors(connection.outfallPosition, connection.route.points[0], cycle / 0.2);
             } else {
-              const t = Math.min(0.999, connection.waterwayT + ((cycle - 0.2) / 0.8) * (1 - connection.waterwayT));
-              riverCurve.getPoint(t, transportPos);
+              pointOnRoute(connection.route, (cycle - 0.2) / 0.8, transportPos);
             }
             transportPos.y += TRANSPORT_PARTICLE_SURFACE_OFFSET;
             transportMatrix.makeTranslation(transportPos.x, transportPos.y, transportPos.z);
@@ -2067,13 +2120,9 @@ export default function Terrain3DViewer({
             <SourceBadge type="SIMULATED" />
           </div>
           <div style={{ height: "14px", width: "1px", background: "#cbd5e1" }} />
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "11px", color: "#334155" }}>
-            <span><strong>1.</strong> Source</span>
-            <span style={{ color: "#94a3b8" }}>➜</span>
-            <span><strong>2.</strong> River path</span>
-            <span style={{ color: "#94a3b8" }}>➜</span>
-            <span><strong>3.</strong> Downstream sensors</span>
-          </div>
+          <span role="status" data-testid="dt-trace-note" style={{ fontSize: "12px", color: "#1f2933", flex: "1 1 300px" }}>
+            {traceNote}
+          </span>
           <div style={{ height: "14px", width: "1px", background: "#cbd5e1" }} />
           <button
             type="button"
@@ -2192,18 +2241,22 @@ export default function Terrain3DViewer({
         <div style={{ fontSize: "9.5px", fontWeight: 700, color: "#475569", letterSpacing: "0.5px" }}>
           SUB-BASIN MINIMAP
         </div>
-        <svg width="120" height="75" style={{ background: "#f8fafc", borderRadius: "4px", border: "1px solid #e2e8f0" }}>
-          {/* Outer City Extent Bounding Box */}
-          <rect x="10" y="8" width="100" height="58" fill="none" stroke="#cbd5e1" strokeWidth="1" strokeDasharray="2,2" />
-          {/* Noyyal River Curve Thumbnail */}
-          <path d="M 12 38 Q 45 48, 70 34 T 108 36" fill="none" stroke="#0284c7" strokeWidth="2.5" />
-          {/* Urban Center Indicator */}
-          <circle cx="60" cy="38" r="4" fill="#0d9488" opacity="0.8" />
-          {/* Active Camera Frustum Cone */}
-          <polygon points="60,38 48,20 72,20" fill="rgba(13, 148, 136, 0.2)" stroke="#0d9488" strokeWidth="1" />
-          <text x="60" y="62" textAnchor="middle" fontSize="7.5" fill="#64748b" fontWeight="600">
-            Tiruppur Urban Basin
-          </text>
+        {/* Same ground units as the 3D scene: x east, y south. */}
+        <svg
+          width="120"
+          height="75"
+          viewBox="-70 -44 140 88"
+          role="img"
+          aria-label="Mapped waterways and current view"
+          style={{ background: "#f8fafc", borderRadius: "4px", border: "1px solid #e2e8f0" }}
+        >
+          {minimapPaths.map((path) => (
+            <path key={path.key} d={path.d} fill="none" stroke={path.main ? "#0b6aa8" : "#7fb2d2"} strokeWidth={path.main ? 2.4 : 1.2} />
+          ))}
+          <g ref={minimapCameraRef}>
+            <polygon points="0,0 -10,-20 10,-20" fill="rgba(13, 148, 136, 0.28)" />
+            <circle r="3.4" fill="#0d9488" />
+          </g>
         </svg>
       </div>
 
@@ -2237,21 +2290,11 @@ export default function Terrain3DViewer({
           </div>
         </div>
 
-        {/* Graphic Scale Bar (~5 km) */}
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "2px" }}>
-          <span style={{ fontSize: "9.5px", color: "#64748b", fontWeight: 600 }}>SCALE</span>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-            <div style={{ width: "90px", height: "4px", background: "#0f172a", borderRadius: "1px", position: "relative" }}>
-              <div style={{ position: "absolute", left: 0, top: "-3px", width: "1px", height: "10px", background: "#0f172a" }} />
-              <div style={{ position: "absolute", left: "50%", top: "-3px", width: "1px", height: "10px", background: "#0f172a" }} />
-              <div style={{ position: "absolute", right: 0, top: "-3px", width: "1px", height: "10px", background: "#0f172a" }} />
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", width: "90px", fontSize: "8.5px", color: "#475569", marginTop: "4px" }}>
-              <span>0</span>
-              <span>2.5km</span>
-              <span>5km</span>
-            </div>
-          </div>
+        {/* Scale bar, measured at the centre of the view */}
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "2px" }} title="Scale at the centre of the view">
+          <div ref={scaleBarRef} style={{ height: "7px", border: "2px solid #0f172a", borderTop: "none" }} />
+          <div ref={scaleLabelRef} style={{ fontSize: "10.5px", color: "#1f2933", fontWeight: 600 }} />
+          <span style={{ fontSize: "10px", color: "#64748b" }}>Heights ×{getVerticalExaggeration()}</span>
         </div>
       </div>
     </div>

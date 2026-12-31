@@ -384,8 +384,10 @@ export function buildSensorLayer(
       if (!entry.nearest) return;
       const stationChainage = entry.nearest.t * curveLength;
       outfallConnections.forEach((connection) => {
-        const downstream = entry.nearest!.t > connection.waterwayT;
-        const riverDistance = Math.max(0, stationChainage - connection.waterwayT * curveLength);
+        const downstream = connection.joinsMainRiver && entry.nearest!.t > connection.waterwayT;
+        const riverDistance =
+          connection.tributaryLength +
+          Math.max(0, stationChainage - connection.waterwayT * curveLength);
         const influence = downstream
           ? connection.normalizedSourceStrength *
             Math.exp(-riverDistance / Math.max(curveLength * 0.25, 0.001))

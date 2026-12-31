@@ -1,3 +1,9 @@
+import {
+  distanceMeters,
+  parseWaterwayLines,
+  traceOutfall,
+  type LonLatPoint,
+} from "./waterway-network";
 import * as THREE from "three";
 import { getTerrainCanvasBounds } from "./terrain";
 import { isPointWithinBounds, sampleGroundedWorldPosition } from "./sensors";
@@ -87,12 +93,35 @@ export const INDUSTRIAL_OUTFALLS: IndustrialOutfall[] = INDUSTRIAL_UNITS_GEO.map
   confidence: unit.confidence,
 }));
 
+/** Result of the shared 2,500 m rule for one simulated outfall. */
+export interface OutfallRouteSummary {
+  status: "AVAILABLE" | "TOO_FAR" | "NO_WATERWAY";
+  /** Straight-line distance to the nearest mapped waterway. */
+  distanceMeters: number | null;
+  waterwayName: string | null;
+}
+
+/** Mapped downstream route in world space, clipped to the terrain canvas. */
+export interface WaterwayRoutePath {
+  points: THREE.Vector3[];
+  /** Cumulative world length at each point. */
+  distances: number[];
+}
+
 export interface IndustrialOutfallConnection {
   unit: IndustrialUnitGeo;
   outfall: IndustrialOutfall;
   outfallPosition: THREE.Vector3;
   waterwayPosition: THREE.Vector3;
+  /** Position on the main river curve where this route reaches it. */
   waterwayT: number;
+  /** False when the mapped network does not connect this route to the main river curve. */
+  joinsMainRiver: boolean;
+  /** World length travelled on tributaries before the main river. */
+  tributaryLength: number;
+  route: WaterwayRoutePath;
+  overlandDistanceMeters: number;
+  waterwayName: string;
   sourceStrength: number;
   normalizedSourceStrength: number;
   connectionLabel: "SIMULATED DISCHARGE PATH";
@@ -103,7 +132,8 @@ export interface IndustrialUnitInstanceData {
   outfall: IndustrialOutfall;
   sourceStrength: number;
   normalizedSourceStrength: number;
-  connectionLabel: "SIMULATED DISCHARGE PATH";
+  connectionLabel: "SIMULATED DISCHARGE PATH" | "NO PATHWAY DRAWN";
+  routeSummary?: OutfallRouteSummary;
   groundElevationMeters: number | null;
   downstreamSensorCount?: number;
   position: THREE.Vector3;
@@ -114,7 +144,8 @@ export interface IndustrialOutfallInstanceData {
   outfall: IndustrialOutfall;
   sourceStrength: number;
   normalizedSourceStrength: number;
-  connectionLabel: "SIMULATED DISCHARGE PATH";
+  connectionLabel: "SIMULATED DISCHARGE PATH" | "NO PATHWAY DRAWN";
+  routeSummary?: OutfallRouteSummary;
   groundElevationMeters: number | null;
   downstreamSensorCount?: number;
 }
@@ -123,6 +154,8 @@ export interface IndustrialBuilderResult {
   unitsGroup: THREE.Group;
   dischargePathsGroup: THREE.Group;
   outfallConnections: IndustrialOutfallConnection[];
+  /** Rule outcome for every rendered outfall, including those refused a route. */
+  outfallRoutes: Map<string, OutfallRouteSummary>;
   unitInstances: IndustrialUnitInstanceData[];
   outfallInstances: IndustrialOutfallInstanceData[];
   renderedCount: number;
@@ -150,7 +183,77 @@ function nearestPointOnCurve(curve: THREE.CatmullRomCurve3, point: THREE.Vector3
       nearestDistance = distance;
     }
   }
-  return { position: nearest, t: nearestT };
+  // Measure to the segments beside the best sample; 512 samples are about 80 m apart.
+  let horizontalDistance = Infinity;
+  for (const other of [Math.max(0, nearestT - 1 / steps), Math.min(1, nearestT + 1 / steps)]) {
+    const end = curve.getPoint(other);
+    const dx = end.x - nearest.x;
+    const dz = end.z - nearest.z;
+    const lengthSq = dx * dx + dz * dz;
+    const f =
+      lengthSq > 0
+        ? Math.min(1, Math.max(0, ((point.x - nearest.x) * dx + (point.z - nearest.z) * dz) / lengthSq))
+        : 0;
+    horizontalDistance = Math.min(
+      horizontalDistance,
+      Math.hypot(point.x - nearest.x - f * dx, point.z - nearest.z - f * dz),
+    );
+  }
+  return { position: nearest, t: nearestT, horizontalDistance };
+}
+
+/** World position at a fraction (0..1) of the route's length. */
+export function pointOnRoute(
+  route: WaterwayRoutePath,
+  fraction: number,
+  target = new THREE.Vector3(),
+): THREE.Vector3 {
+  const { points, distances } = route;
+  const wanted = Math.min(1, Math.max(0, fraction)) * distances[distances.length - 1];
+  let low = 0;
+  let high = points.length - 1;
+  while (high - low > 1) {
+    const middle = (low + high) >> 1;
+    if (distances[middle] <= wanted) low = middle;
+    else high = middle;
+  }
+  const span = distances[high] - distances[low];
+  return target.lerpVectors(points[low], points[high], span > 0 ? (wanted - distances[low]) / span : 0);
+}
+
+const ROUTE_SURFACE_CLEARANCE = 0.06;
+const ROUTE_SAMPLE_METERS = 60;
+/** A route counts as joining the main river curve within this world distance (about 90 m). */
+const MAIN_RIVER_JOIN_UNITS = 0.3;
+
+/** Drapes a lon/lat route on the terrain and stops where the terrain canvas stops. */
+function drapeRoute(
+  lonLat: LonLatPoint[],
+  ctx: LayerBuilderContext,
+  bounds: GeographicBounds,
+): WaterwayRoutePath {
+  const points: THREE.Vector3[] = [];
+  const distances: number[] = [];
+  const add = (lon: number, lat: number): boolean => {
+    if (!isPointWithinBounds(lat, lon, bounds)) return false;
+    const ground = sampleGroundedWorldPosition(lat, lon, ctx, ROUTE_SURFACE_CLEARANCE);
+    if (!ground.available) return false;
+    const previous = points[points.length - 1];
+    distances.push(previous ? distances[distances.length - 1] + previous.distanceTo(ground.position) : 0);
+    points.push(ground.position);
+    return true;
+  };
+  if (!add(lonLat[0][0], lonLat[0][1])) return { points, distances };
+  for (let i = 1; i < lonLat.length; i++) {
+    const a = lonLat[i - 1];
+    const b = lonLat[i];
+    const steps = Math.max(1, Math.ceil(distanceMeters(a, b) / ROUTE_SAMPLE_METERS));
+    for (let step = 1; step <= steps; step++) {
+      const f = step / steps;
+      if (!add(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)) return { points, distances };
+    }
+  }
+  return { points, distances };
 }
 
 /**
@@ -241,6 +344,9 @@ export function buildIndustrialLayer(
 
   const bounds = options.bounds ?? getTerrainCanvasBounds();
   const connections: IndustrialOutfallConnection[] = [];
+  const outfallRoutes = new Map<string, OutfallRouteSummary>();
+  // Only mapped lines can carry a route. Without them no pathway is drawn.
+  const waterways = parseWaterwayLines(ctx.hydrologyDataset);
   const strengths = INDUSTRIAL_OUTFALLS.map((outfall) => outfall.flow_rate * outfall.concentration);
   const maxStrength = Math.max(...strengths, 1);
 
@@ -311,14 +417,45 @@ export function buildIndustrialLayer(
     outfallInstances.push(outfallRecord);
     outfallPositions.push(outfallGround.position.clone());
 
-    if (ctx.activeWaterwayCurve) {
-      const nearest = nearestPointOnCurve(ctx.activeWaterwayCurve, outfallGround.position);
+    const trace = traceOutfall(waterways, [outfall.lon, outfall.lat]);
+    const summary: OutfallRouteSummary = {
+      status: trace.status,
+      distanceMeters: trace.status === "NO_WATERWAY" ? null : trace.snap.distanceMeters,
+      waterwayName: trace.status === "NO_WATERWAY" ? null : waterways[trace.snap.lineIndex].name,
+    };
+    outfallRoutes.set(unit.unit_id, summary);
+    unitRecord.routeSummary = summary;
+    outfallRecord.routeSummary = summary;
+    if (trace.status !== "AVAILABLE") {
+      unitRecord.connectionLabel = "NO PATHWAY DRAWN";
+      outfallRecord.connectionLabel = "NO PATHWAY DRAWN";
+    }
+
+    const route =
+      trace.status === "AVAILABLE" ? drapeRoute(trace.route.points, ctx, bounds) : null;
+    if (trace.status === "AVAILABLE" && route && route.points.length > 1 && ctx.activeWaterwayCurve) {
+      // Every followed line but the last is a tributary of the next.
+      const joinPoint = trace.route.points[trace.route.lineStarts[trace.route.lineStarts.length - 1]];
+      const joinWorld = ctx.geoTo3D(joinPoint[1], joinPoint[0], 0);
+      let joinIndex = 0;
+      route.points.forEach((p, i) => {
+        const best = route.points[joinIndex];
+        if (Math.hypot(p.x - joinWorld.x, p.z - joinWorld.z) < Math.hypot(best.x - joinWorld.x, best.z - joinWorld.z)) {
+          joinIndex = i;
+        }
+      });
+      const nearest = nearestPointOnCurve(ctx.activeWaterwayCurve, route.points[joinIndex]);
       const connection: IndustrialOutfallConnection = {
         unit,
         outfall,
         outfallPosition: outfallGround.position,
-        waterwayPosition: nearest.position,
+        waterwayPosition: route.points[0],
         waterwayT: nearest.t,
+        joinsMainRiver: nearest.horizontalDistance <= MAIN_RIVER_JOIN_UNITS,
+        tributaryLength: route.distances[joinIndex],
+        route,
+        overlandDistanceMeters: trace.snap.distanceMeters,
+        waterwayName: waterways[trace.snap.lineIndex].name,
         sourceStrength: strengths[index],
         normalizedSourceStrength: strengths[index] / maxStrength,
         connectionLabel: "SIMULATED DISCHARGE PATH",
@@ -329,9 +466,9 @@ export function buildIndustrialLayer(
         outfallGround.position.x,
         outfallGround.position.y,
         outfallGround.position.z,
-        nearest.position.x,
-        nearest.position.y,
-        nearest.position.z,
+        route.points[0].x,
+        route.points[0].y,
+        route.points[0].z,
       );
       lineOutfallRecords.push(outfallRecord);
     }
@@ -493,6 +630,7 @@ export function buildIndustrialLayer(
     unitsGroup,
     dischargePathsGroup,
     outfallConnections: connections,
+    outfallRoutes,
     unitInstances,
     outfallInstances,
     renderedCount: unitInstances.length,

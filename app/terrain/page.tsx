@@ -101,6 +101,9 @@ export default function Terrain3DPage() {
   const [stationsCoverage, setStationsCoverage] = useState<TNPCBStationsCoverageSummary | null>(null);
   const [buildingProvenance, setBuildingProvenance] = useState<BuildingDatasetCountSummary | null>(null);
 
+  // Hides the panels so the map can be shown on a projector
+  const [cleanView, setCleanView] = useState(false);
+
   // Focus Position for Camera Lerp
   const [focusPosition, setFocusPosition] = useState<{ x: number; y: number; z: number } | null>(null);
 
@@ -271,6 +274,11 @@ export default function Terrain3DPage() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (cleanView) {
+        e.preventDefault();
+        setCleanView(false);
+        return;
+      }
       const action = resolveEscapePriority({
         isModalOpen: isProvenanceOpen,
         isSearchOpen,
@@ -298,7 +306,7 @@ export default function Terrain3DPage() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeTask, handleExitTrace, interactionMode, isProvenanceOpen, isSearchOpen, selectedNode]);
+  }, [activeTask, cleanView, handleExitTrace, interactionMode, isProvenanceOpen, isSearchOpen, selectedNode]);
 
 
 
@@ -482,7 +490,7 @@ export default function Terrain3DPage() {
   };
 
   return (
-    <div className="twin-page dt-container">
+    <div className={`twin-page dt-container${cleanView ? " dt-clean" : ""}`}>
       {/* -------------------------------------------------------------------- */}
       {/* 1. RESPONSIVE NAVIGATION HEADER                                      */}
       {/* -------------------------------------------------------------------- */}
@@ -639,6 +647,11 @@ export default function Terrain3DPage() {
 
           {/* Clean Camera Fit & Role Controls */}
           <div className="dt-toolbar-actions">
+            {viewMode !== "TABLE" && (
+              <button type="button" className="dt-btn" style={{ padding: "4px 8px", fontSize: "10.5px", borderRadius: "6px" }} onClick={() => setCleanView(true)} title="Hide the panels (Esc brings them back)">
+                Clean view
+              </button>
+            )}
             <button type="button" className="dt-btn" style={{ padding: "4px 8px", fontSize: "10.5px", borderRadius: "6px" }} onClick={handleLocateMe} title="Fit Tiruppur Urban Center">
               📍 Fit Tiruppur
             </button>
@@ -714,6 +727,20 @@ export default function Terrain3DPage() {
             onSelectNode={setSelectedNode}
             onExitTrace={handleExitTrace}
           />
+
+          {cleanView && (
+            <div className="dt-clean-bar">
+              <button type="button" className="dt-btn" onClick={() => setCleanView(false)}>
+                Show panels (Esc)
+              </button>
+              {(layers.units || layers.dischargePaths || layers.pollution || layers.sourceSensorInfluence || layers.infrastructure || layers.vegetation) && (
+                <span className="dt-clean-note">
+                  <SourceBadge type="SIMULATED" /> Demo overlays, not real facilities
+                </span>
+              )}
+              <span className="dt-clean-note">Map © OpenStreetMap contributors</span>
+            </div>
+          )}
 
           {/* Compact On-Map Legend Card */}
           <DigitalTwinLegend
