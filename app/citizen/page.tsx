@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireServerPageAuth } from "@/lib/server-auth";
 import CitizenReportSection from "@/components/CitizenReportSection";
-import CitizenWorkspaceClient from "@/components/CitizenWorkspaceClient";
+import DailyWaterSafetyCard from "@/components/DailyWaterSafetyCard";
 import CitizenRecordsDisclosure from "@/components/CitizenRecordsDisclosure";
 
 export const dynamic = "force-dynamic";
@@ -27,8 +27,8 @@ export default async function CitizenDashboardPage() {
         </Link>
       </header>
 
-      {/* Example water readings and rewards */}
-      <CitizenWorkspaceClient />
+      {/* Example water readings */}
+      <DailyWaterSafetyCard />
 
       {/* Intro Cards */}
       <section className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "18px", marginBottom: "32px" }}>

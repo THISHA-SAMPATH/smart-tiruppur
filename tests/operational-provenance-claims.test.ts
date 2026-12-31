@@ -5,7 +5,7 @@ import test, { before } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import RegulatorEventSummary from "../components/RegulatorEventSummary";
-import CitizenWorkspaceClient from "../components/CitizenWorkspaceClient";
+import DailyWaterSafetyCard from "../components/DailyWaterSafetyCard";
 import CitizenRecordsDisclosure from "../components/CitizenRecordsDisclosure";
 import { simulatedEnforcementAction } from "../lib/simulated-enforcement";
 
@@ -71,7 +71,7 @@ test("citizen disclosure describes environmental records and provenance without 
 });
 
 test("citizen water card is labelled as example data and makes no safety claim", () => {
-  const html = renderToStaticMarkup(React.createElement(CitizenWorkspaceClient));
+  const html = renderToStaticMarkup(React.createElement(DailyWaterSafetyCard));
   assert.match(html, /Example data, not real water readings/);
   assert.match(html, /Do not use this card to decide whether water is safe/);
   assert.doesNotMatch(html, /Safe for|Excellent|Updated:|Is My Water Safe|WhatsApp/i);
